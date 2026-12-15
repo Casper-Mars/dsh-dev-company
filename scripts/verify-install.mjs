@@ -1,0 +1,249 @@
+/**
+ * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 49 个领域 Skill 的
+ * `SKILL.md` 与 CTO 角色的随包文件齐全且非空。
+ *
+ * 检查目标是**包内**资产，与是否安装到 profile 无关。
+ * 退出码：全 PASS 为 0，有 FAIL 为 1，参数 / 环境错误为 2。
+ */
+import { realpathSync, statSync } from 'node:fs'
+import path from 'node:path'
+import process from 'node:process'
+import { fileURLToPath } from 'node:url'
+
+/** 各角色的领域 Skill（与 src/roles/<role>/domain.ts 一致）。 */
+export const ROLE_SKILLS = {
+  cto: [
+    'cto-adr',
+    'architect-tech-spec',
+    'cto-brief',
+    'cto-arch-review',
+    'cto-code-review',
+    'cto-tech-debt',
+    'cto-security-review',
+    'cto-incident-review',
+    'cto-standards',
+    'cto-harness-audit',
+    'dev-task-plan',
+    'maintainer',
+  ],
+  pm: [
+    'pm-discovery',
+    'pm-prd',
+    'pm-brief',
+    'pm-prioritize',
+    'pm-handoff',
+    'pm-metrics',
+    'pm-competitive',
+    'pm-launch',
+    'pm-repo-ops',
+    'pm-stakeholder',
+    'pm-retro',
+  ],
+  dev: [
+    'dev-environment',
+    'dev-dispatch-contract',
+    'dev-quality-gate',
+    'dev-worktree-git',
+    'dev-implementation-plan',
+    'dev-code-review',
+    'dev-systematic-debugging',
+    'dev-release',
+    'dev-observability',
+    'dev-ui-verify',
+    'dev-ui-review',
+    'dev-retro',
+    'node-ts',
+    'react',
+    'react-ui',
+    'go',
+    'python',
+    'harmony-arkts',
+  ],
+  uiux: [
+    'uiux-discovery',
+    'uiux-pro',
+    'uiux-design-system',
+    'uiux-frontend-design',
+    'uiux-wireframe',
+    'uiux-prototype',
+    'uiux-design-review',
+    'uiux-handoff',
+  ],
+}
+
+/** 期望的 49 个领域 Skill，路径形如 `cto/cto-adr`。 */
+export const EXPECTED_SKILLS = Object.entries(ROLE_SKILLS).flatMap(([role, names]) =>
+  names.map((name) => `${role}/${name}`),
+)
+
+export const EXPECTED_ASSETS = [
+  { skill: 'cto/cto-adr', file: 'assets/adr-template.md' },
+  { skill: 'cto/cto-adr', file: 'assets/roadmap-template.md' },
+  { skill: 'cto/architect-tech-spec', file: 'assets/doc-template.md' },
+  { skill: 'cto/cto-brief', file: 'assets/brief-template.md' },
+  { skill: 'cto/cto-arch-review', file: 'assets/review-report.md' },
+  { skill: 'cto/cto-code-review', file: 'assets/pr-review.md' },
+  { skill: 'cto/cto-tech-debt', file: 'assets/debt-register.md' },
+  { skill: 'cto/cto-security-review', file: 'assets/threat-model.md' },
+  { skill: 'cto/cto-incident-review', file: 'assets/postmortem.md' },
+  { skill: 'cto/cto-standards', file: 'assets/rfc-template.md' },
+  { skill: 'cto/cto-harness-audit', file: 'assets/harness-report.md' },
+  { skill: 'cto/dev-task-plan', file: 'assets/task-plan-template.md' },
+  { skill: 'cto/maintainer', file: 'assets/triage-note.md' },
+]
+
+export const EXPECTED_REFERENCES = [
+  { skill: 'cto/cto-adr', file: 'references/checklists.md' },
+  { skill: 'cto/cto-adr', file: 'references/decision-catalog.md' },
+  { skill: 'cto/cto-adr', file: 'references/option-matrix.md' },
+  { skill: 'cto/cto-adr', file: 'references/risk-register.md' },
+  { skill: 'cto/architect-tech-spec', file: 'references/checklists.md' },
+  { skill: 'cto/architect-tech-spec', file: 'references/data-and-api.md' },
+  { skill: 'cto/architect-tech-spec', file: 'references/example.md' },
+  { skill: 'cto/cto-brief', file: 'references/brief-vs-spec.md' },
+  { skill: 'cto/cto-arch-review', file: 'references/review-checklist.md' },
+  { skill: 'cto/cto-arch-review', file: 'references/failure-modes.md' },
+  { skill: 'cto/cto-code-review', file: 'references/review-dimensions.md' },
+  { skill: 'cto/cto-tech-debt', file: 'references/debt-taxonomy.md' },
+  { skill: 'cto/cto-security-review', file: 'references/security-checklist.md' },
+  { skill: 'cto/cto-incident-review', file: 'references/rca.md' },
+  { skill: 'cto/cto-standards', file: 'references/standard-writing.md' },
+  { skill: 'cto/cto-harness-audit', file: 'references/harness-domains.md' },
+  { skill: 'cto/dev-task-plan', file: 'references/checklists.md' },
+  { skill: 'cto/maintainer', file: 'references/checklist.md' },
+]
+
+export const EXPECTED_FILES = [...EXPECTED_ASSETS, ...EXPECTED_REFERENCES]
+
+export const EXPECTED_CHECK_COUNT = EXPECTED_SKILLS.length + EXPECTED_FILES.length
+
+const isDir = (target) => {
+  try {
+    return statSync(target).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+const describeError = (error) => (error instanceof Error ? error.message : String(error))
+
+function check(kind, name, file) {
+  let reason = '缺少文件'
+  try {
+    const info = statSync(file)
+    reason = info.isFile() ? (info.size === 0 ? '文件为空' : '') : '不是普通文件'
+  } catch {
+    /* 缺失即 FAIL */
+  }
+  return { kind, name, path: file, ok: reason === '', reason }
+}
+
+export function verifyInstall({ skillsRoot, source = 'package' }) {
+  if (typeof skillsRoot !== 'string' || skillsRoot === '') {
+    throw new TypeError('verifyInstall 需要非空的 skillsRoot')
+  }
+  const checks = [
+    ...EXPECTED_SKILLS.map((name) =>
+      check('skill', name, path.join(skillsRoot, ...name.split('/'), 'SKILL.md')),
+    ),
+    ...EXPECTED_FILES.map((item) =>
+      check(
+        'file',
+        `${item.skill}/${item.file}`,
+        path.join(skillsRoot, ...item.skill.split('/'), ...item.file.split('/')),
+      ),
+    ),
+  ]
+  const passed = checks.filter((item) => item.ok).length
+  return {
+    skillsRoot,
+    source,
+    checks,
+    passed,
+    failed: checks.length - passed,
+    ok: passed === checks.length,
+  }
+}
+
+export function formatReport(result) {
+  const lines = [`# verify-install：skills=${result.skillsRoot} 来源=${result.source}`]
+  if (result.source === 'assets') {
+    lines.push(`# 手工资产目录核查（--assets）：${result.skillsRoot}`)
+  }
+  for (const item of result.checks) {
+    lines.push(
+      item.ok
+        ? `PASS ${item.kind} ${item.name} ${item.path}`
+        : `FAIL ${item.kind} ${item.name} ${item.reason}：${item.path}`,
+    )
+  }
+  lines.push(`# 结果：${result.passed}/${result.checks.length} 通过，退出码 ${exitCode(result)}`)
+  return lines
+}
+
+export function exitCode(result) {
+  return result.ok ? 0 : 1
+}
+
+export function resolveSkillsRoot({ assets, repoRoot, cwd = process.cwd() }) {
+  if (assets) return { skillsRoot: path.resolve(cwd, assets), source: 'assets' }
+  return { skillsRoot: path.join(repoRoot, 'skills'), source: 'package' }
+}
+
+function parseArgs(argv) {
+  const options = {}
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index]
+    if (flag !== '--assets') throw new Error(`未知参数 "${flag}"（可用：--assets <dir>）`)
+    const value = argv[index + 1]
+    if (!value || value.startsWith('--')) throw new Error(`参数 "${flag}" 缺少取值`)
+    options.assets = value
+    index += 1
+  }
+  return options
+}
+
+export function main(argv) {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  let options
+  try {
+    options = parseArgs(argv)
+  } catch (error) {
+    console.error(`[verify-install] ${describeError(error)}`)
+    return 2
+  }
+
+  const targets = resolveSkillsRoot({ ...options, repoRoot })
+  if (!isDir(targets.skillsRoot)) {
+    const label = targets.source === 'assets' ? '--assets 指定的目录' : '包内 skills 目录'
+    console.error(`[verify-install] ${label}不存在：${targets.skillsRoot}`)
+    return 2
+  }
+
+  try {
+    const result = verifyInstall(targets)
+    for (const line of formatReport(result)) console.log(line)
+    return exitCode(result)
+  } catch (error) {
+    console.error(`[verify-install] 自检异常：${describeError(error)}`)
+    return 2
+  }
+}
+
+function isDirectRun() {
+  const invoked = process.argv[1]
+  if (invoked === undefined) return false
+  const self = fileURLToPath(import.meta.url)
+  try {
+    return realpathSync(invoked) === realpathSync(self)
+  } catch {
+    try {
+      const [a, b] = [statSync(invoked), statSync(self)]
+      return a.dev === b.dev && a.ino === b.ino
+    } catch {
+      return path.resolve(invoked) === path.resolve(self)
+    }
+  }
+}
+
+if (isDirectRun()) process.exitCode = main(process.argv.slice(2))

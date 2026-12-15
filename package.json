@@ -1,0 +1,120 @@
+{
+  "name": "@casper-mars/dsh-dev-company",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "研发公司角色包（dsh）：CTO / PM / Dev / UI/UX 合一插件，7 个 agent preset、49 个只读 Skill",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis-plugin",
+    "dev-company",
+    "roles",
+    "domain"
+  ],
+  "author": "Casper <solitaryreach@163.com>",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": ">=22.19.0",
+    "pnpm": ">=11.7.0",
+    "dsh": ">=0.2.1-rc.2 <0.3.0"
+  },
+  "main": "dist-server/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist-server/types/index.d.ts",
+      "default": "./dist-server/index.js"
+    },
+    "./assets/cto": {
+      "types": "./dist-server/types/roles/cto/assets.d.ts",
+      "default": "./dist-server/roles/cto/assets.js"
+    },
+    "./assets/pm": {
+      "types": "./dist-server/types/roles/pm/assets.d.ts",
+      "default": "./dist-server/roles/pm/assets.js"
+    },
+    "./assets/uiux": {
+      "types": "./dist-server/types/roles/uiux/assets.d.ts",
+      "default": "./dist-server/roles/uiux/assets.js"
+    },
+    "./assets/dev-leader": {
+      "types": "./dist-server/types/roles/dev/assets-leader.d.ts",
+      "default": "./dist-server/roles/dev/assets-leader.js"
+    },
+    "./assets/dev-developer": {
+      "types": "./dist-server/types/roles/dev/assets-developer.d.ts",
+      "default": "./dist-server/roles/dev/assets-developer.js"
+    },
+    "./assets/dev-tester": {
+      "types": "./dist-server/types/roles/dev/assets-tester.d.ts",
+      "default": "./dist-server/roles/dev/assets-tester.js"
+    },
+    "./assets/dev-reviewer": {
+      "types": "./dist-server/types/roles/dev/assets-reviewer.d.ts",
+      "default": "./dist-server/roles/dev/assets-reviewer.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist-server/**/*.js",
+    "dist-server/types/**/*.d.ts",
+    "dist-server/**/*.md",
+    "dist-server/cordis.patch.yml",
+    "scripts/verify-install.mjs",
+    "skills/",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "pnpm clean && pnpm typecheck && tsc -p tsconfig.server.json && node scripts/copy-assets.mjs",
+    "build:server": "pnpm clean && tsc -p tsconfig.server.json && node scripts/copy-assets.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "verify:install": "node scripts/verify-install.mjs",
+    "clean": "rm -rf dist dist-server",
+    "prepublishOnly": "pnpm build",
+    "compat": "bash scripts/dsh-compat.sh"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.0.5 <5.0.0",
+    "@deepseek-ai/dsh-llm": ">=0.2.1-rc.2 <0.3.0",
+    "@deepseek-ai/dsh-skill": ">=0.2.1-rc.2 <0.3.0",
+    "@deepseek-ai/dsh-skill-filesystem": ">=0.2.1-rc.2 <0.3.0",
+    "@deepseek-ai/dsh-tools": ">=0.2.1-rc.2 <0.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-skill": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-skill-filesystem": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-llm": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-skill": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-skill-filesystem": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.1",
+    "@types/node": "^22.13.0",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0",
+    "yaml": "^2.9.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Casper-Mars/dsh-dev-company.git"
+  }
+}

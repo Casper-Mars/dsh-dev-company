@@ -1,0 +1,48 @@
+# @casper-mars/dsh-dev-company
+
+dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一个插件包。
+内含 7 个 agent preset 与 49 个只读 Skill。
+
+## 内容
+
+| preset | 名称 | Skill 数 |
+|--------|------|----------|
+| `cto` | CTO | 12 |
+| `pm` | 产品经理 | 11 |
+| `uiux` | UI/UX 设计师 | 8 |
+| `dev-leader` | Leader | 18（dev 共享） |
+| `dev-developer` | Developer | 同上 |
+| `dev-tester` | Tester | 同上 |
+| `dev-reviewer` | Reviewer | 同上 |
+
+- 默认 preset：`cto`。
+- 每个 preset 自带上下文压缩组（`compaction-basic` / `command-compact` / `tool-result-pruner`）。
+- `dev-domain` 宿主插件负责把 dev 角色会话的权限预设切到 `danger-full-access`。
+- 各 preset 的 persona 与 Skill 由对应的 assets 子路径插件在 preset scope 注册（`assets/cto`、`assets/pm`、`assets/uiux`、`assets/dev-*`）。
+
+## 安装
+
+```
+dsh plugin --profile web add @casper-mars/dsh-dev-company
+```
+
+依赖 dsh `>=0.2.1-rc.2 <0.3.0`、Node >= 22.19.0、pnpm >= 11.7.0。
+
+## 开发
+
+```
+pnpm install
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm verify:install
+pnpm compat
+```
+
+- `skills/<role>/<skill>/SKILL.md` 是 Skill 正文的唯一来源。
+- `cordis.patch.yml` 是装配的唯一来源：单个 insert + 顶层 `tool-subagent` 覆盖。
+- 领域清单与资产校验：`scripts/verify-install.mjs`（80 项）、`scripts/compat-probe.mjs`（7 个 preset 冷启动探测）。
+
+## 发布
+
+推 main 后由 `.github/workflows/publish-npm.yml` 发布到 GitHub Packages。

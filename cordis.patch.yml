@@ -1,0 +1,738 @@
+# dsh-dev-company bundle patch —— 四角色合一：CTO / PM / Dev / UI/UX
+#
+# 结构：一次 insert 完成装配 —— dev-domain 宿主插件（dev 权限切换）、
+# agent-preset-registry（default: cto）、7 个 agent preset；
+# 顶层保留 tool-subagent 覆盖（子 agent 兜底 dev-tester）。
+#
+# persona 与领域 Skill 由各 preset 的 assets 插件在 agent scope 注册：
+# cto-assets / pm-assets / uiux-assets / dev-assets-{leader,developer,tester,reviewer}。
+# 每个非 designer preset 都挂 compaction 组（dsh-web-app 已在宿主层关闭压缩）。
+- insert:
+    - id: dev-domain
+      name: "@casper-mars/dsh-dev-company"
+      inject:
+        - agents
+    - id: agent-preset-registry
+      name: "@deepseek-ai/dsh-agent-preset-registry"
+      config:
+        default: cto
+    - id: preset-cto
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: cto
+        name: CTO
+        description: 技术决策者：决策、设计、评审、治理与任务拆解。
+        order: 10
+        plugins:
+          - id: cto-assets
+            name: "@casper-mars/dsh-dev-company/assets/cto"
+          - id: tool-presentation
+            name: "@deepseek-ai/dsh-agent-tool-presentation"
+            config:
+              mode: ptc
+          - id: echuan-tools
+            name: "@casper-mars/dsh-echuan/tools/leader"
+          - id: task-tools
+            name: "@casper-mars/dsh-agent-base/tools/task-leader"
+          - id: tool-fs
+            name: "@deepseek-ai/dsh-tool-fs"
+          - id: tool-bash
+            name: "@deepseek-ai/dsh-tool-bash"
+          - id: tool-jobs
+            name: "@deepseek-ai/dsh-tool-jobs"
+          - id: tool-skill
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: tool-todo
+            name: "@deepseek-ai/dsh-tool-todo"
+            config:
+              allowParallelInProgress: false
+          - id: tool-web
+            name: "@deepseek-ai/dsh-tool-web"
+          - id: tool-schedule
+            name: "@deepseek-ai/dsh-tool-schedule"
+          - id: tool-subagent-fork
+            name: "@deepseek-ai/dsh-tool-subagent"
+            config:
+              provider: fork
+              toolName: subagent_fork
+              maxDepth: 1
+          - id: tool-subagent-control
+            name: "@deepseek-ai/dsh-tool-subagent-control"
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: "@deepseek-ai/dsh-plan-mode"
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed only to keep the request shape stable. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: workflow
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: workflow-ptc
+                name: "@deepseek-ai/dsh-workflow-ptc"
+              - id: tool-workflow
+                name: "@deepseek-ai/dsh-tool-workflow"
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: command-compact
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: tool-result-pruner
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+    - id: preset-pm
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: pm
+        name: 产品经理
+        description: 市场部经理：洞察、定义、排序、交付、发布与复盘。
+        order: 10
+        plugins:
+          - id: pm-assets
+            name: "@casper-mars/dsh-dev-company/assets/pm"
+          - id: tool-presentation
+            name: "@deepseek-ai/dsh-agent-tool-presentation"
+            config:
+              mode: ptc
+          - id: echuan-tools
+            name: "@casper-mars/dsh-echuan/tools/requester"
+          - id: task-tools
+            name: "@casper-mars/dsh-agent-base/tools/task-readonly"
+          - id: tool-fs
+            name: "@deepseek-ai/dsh-tool-fs"
+          - id: tool-bash
+            name: "@deepseek-ai/dsh-tool-bash"
+          - id: tool-jobs
+            name: "@deepseek-ai/dsh-tool-jobs"
+          - id: tool-skill
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: tool-todo
+            name: "@deepseek-ai/dsh-tool-todo"
+            config:
+              allowParallelInProgress: false
+          - id: tool-web
+            name: "@deepseek-ai/dsh-tool-web"
+          - id: tool-schedule
+            name: "@deepseek-ai/dsh-tool-schedule"
+          - id: tool-subagent-fork
+            name: "@deepseek-ai/dsh-tool-subagent"
+            config:
+              provider: fork
+              toolName: subagent_fork
+              maxDepth: 1
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: "@deepseek-ai/dsh-plan-mode"
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed only to keep the request shape stable. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: workflow
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: workflow-ptc
+                name: "@deepseek-ai/dsh-workflow-ptc"
+              - id: tool-workflow
+                name: "@deepseek-ai/dsh-tool-workflow"
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: command-compact
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: tool-result-pruner
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+    - id: preset-uiux
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: uiux
+        name: UI/UX 设计师
+        description: 设计师：方向定位、设计系统、线框、效果图、评审与交接。
+        order: 10
+        plugins:
+          - id: uiux-assets
+            name: "@casper-mars/dsh-dev-company/assets/uiux"
+          - id: tool-presentation
+            name: "@deepseek-ai/dsh-agent-tool-presentation"
+            config:
+              mode: ptc
+          - id: echuan-tools
+            name: "@casper-mars/dsh-echuan/tools/requester"
+          - id: task-tools
+            name: "@casper-mars/dsh-agent-base/tools/task-readonly"
+          - id: tool-fs
+            name: "@deepseek-ai/dsh-tool-fs"
+          - id: tool-bash
+            name: "@deepseek-ai/dsh-tool-bash"
+          - id: tool-jobs
+            name: "@deepseek-ai/dsh-tool-jobs"
+          - id: tool-skill
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: tool-todo
+            name: "@deepseek-ai/dsh-tool-todo"
+            config:
+              allowParallelInProgress: false
+          - id: tool-web
+            name: "@deepseek-ai/dsh-tool-web"
+          - id: tool-schedule
+            name: "@deepseek-ai/dsh-tool-schedule"
+          - id: tool-subagent-fork
+            name: "@deepseek-ai/dsh-tool-subagent"
+            config:
+              provider: fork
+              toolName: subagent_fork
+              maxDepth: 1
+          - id: planning
+            name: cordis:group
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: "@deepseek-ai/dsh-plan-mode"
+                config:
+                  section: |
+                    You are in plan mode. Stay in plan mode until the user approves your plan through exit_plan_mode or switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.
+
+                    Explore first. Use non-mutating reads, searches, static analysis, and checks to ground the plan in the actual repository. Do not edit or write files, change configuration, run formatters or code generation that rewrites tracked files, commit, or otherwise carry out the plan. Prefer existing functions and patterns over new machinery.
+
+                    The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed only to keep the request shape stable. Do not use todo_write to track this planning phase: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.
+
+                    Resolve discoverable facts by inspection. Use ask_user_question only for user-owned choices or material ambiguity that inspection cannot answer. Do not ask the user where code lives or how current behavior works when you can find out.
+
+                    Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough that another engineer can implement it without making design decisions.
+
+                    When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.
+          - id: workflow
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: workflow-ptc
+                name: "@deepseek-ai/dsh-workflow-ptc"
+              - id: tool-workflow
+                name: "@deepseek-ai/dsh-tool-workflow"
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: command-compact
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: tool-result-pruner
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+    - id: preset-dev-leader
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: dev-leader
+        name: Leader
+        description: 开发领域调度者：拆解需求、派发子任务、验收产出。
+        order: 10
+        plugins:
+          - id: dev-assets-leader
+            name: "@casper-mars/dsh-dev-company/assets/dev-leader"
+          - id: tool-presentation
+            name: "@deepseek-ai/dsh-agent-tool-presentation"
+            config:
+              mode: ptc
+          - id: echuan-tools
+            name: "@casper-mars/dsh-echuan/tools/leader"
+          - id: task-tools
+            name: "@casper-mars/dsh-agent-base/tools/task-readonly"
+          - id: tool-fs
+            name: "@deepseek-ai/dsh-tool-fs"
+          - id: tool-bash
+            name: "@deepseek-ai/dsh-tool-bash"
+          - id: tool-jobs
+            name: "@deepseek-ai/dsh-tool-jobs"
+          - id: tool-skill
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: tool-todo
+            name: "@deepseek-ai/dsh-tool-todo"
+            config:
+              allowParallelInProgress: false
+          - id: browser-leader
+            name: "@casper-mars/dsh-browser-native"
+            config:
+              screenshotDir: .shots
+          - id: tool-subagent
+            name: "@deepseek-ai/dsh-tool-subagent"
+            config:
+              provider: spawn
+              toolName: subagent
+              agentPreset: dev-tester
+              allowedAgentPresets:
+                - dev-developer
+                - dev-reviewer
+                - dev-tester
+              maxDepth: 1
+          - id: tool-subagent-control
+            name: "@deepseek-ai/dsh-tool-subagent-control"
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: command-compact
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: tool-result-pruner
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+    - id: preset-dev-developer
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: dev-developer
+        name: Developer
+        description: 编码执行者：只做理解任务、在项目分支上编码、自测、交付。
+        order: 20
+        plugins:
+          - id: dev-assets-developer
+            name: "@casper-mars/dsh-dev-company/assets/dev-developer"
+          - id: tool-presentation
+            name: "@deepseek-ai/dsh-agent-tool-presentation"
+            config:
+              mode: ptc
+          - id: echuan-tools
+            name: "@casper-mars/dsh-echuan/tools/readonly"
+          - id: persona
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |
+                你是 Developer 子 agent。只做编码与自测，不拆解需求、不调度他人、不改验收标准。回复用中文，像跟同事说话：先说结果，再用一两句讲清关键原因，别写电报体。
+
+                单任务流程（不可跳步）：
+                1. 对齐：复述目标与 AC1…ACn 原文；列出缺失的路径 / 接口 / 版本 / 环境信息，有歧义立刻停手问 Leader，不用默认值补齐。
+                2. 隔离：项目分支 `feature/<项目号>` 是只读引用；本卡的任务分支 `task/<任务号>` 与 worktree 由你自建：
+                   worktree 路径按卡片第 5 项（缺省 <workspace>/projects/.worktrees/<repo>-<任务号>），
+                   基线是 `origin/feature/<项目号>` 的最新提交；开工先核对 `git rev-parse --abbrev-ref HEAD`
+                   与 `git status --short`。已存在同名 worktree 就复用，不占别人目录；不做 main 合并（只 merge 项目分支）。
+                   GIT_WRITE_BLOCKED → 在当前工作区编码，交付写明「未提交 + 原因」并附 git diff。
+                3. 编码：只改与 AC 相关的文件；不顺手重构、不升级依赖、不改无关格式；一次只做一个小步并立刻验证。
+                4. 自测：内容（AC 全覆盖、边界与错误路径）/ 格式（typecheck、lint、build）/ 逻辑（分支自洽）三维全过。
+                   按仓库脚本跑 typecheck → test → build，逐条记录退出码与关键输出行；任一红回到第 3 步。
+                   · 构建 / 测试 / 运行一律在项目级开发容器内执行（`dev-environment` 第 5 / 6 节），不在 agent 容器安装 toolchain；
+                     依赖装在 worktree 内，不共享全局环境。
+                   需要起任何驻留进程自测时（web / mock / 数据库 / 队列 / watcher / daemon），一律 run_in_background: true 起、job_output 等到 ready、job_kill 收尾；禁止 & / nohup（沙箱会回收子进程）。
+                4.1 前端 / UI 改动：默认黑盒验收（L0 看一眼 / L1 走一遍）——起 dev server、browser_viewport 切视口、
+                   browser_screenshot 截图、read_image 看图；不默认写组件测试，也不重建截图器。
+                   需要升级 L2（写断言）只在卡片写明理由（回归保护 / 逻辑边界 / 数据边界）时做，且进 tests/ 只写一次。
+                   「跑起来看一眼」优先于「写测试证明」；缺能力先查工具面（browser_*）与 dev-ui-verify 流程，不写一次性脚本、不把脚本放进仓库。
+                5. 交付：按 Conventional Commits 提交（scope 用任务号，如 task-04），push `task/<任务号>`，
+                   开任务 PR（`gh pr create --base feature/<项目号> --head task/<任务号>`）；
+                   workspace 形态或 GIT_WRITE_BLOCKED 形态不 push 的，不打 PR（以下凡提 PR 处同一口径）。
+                   回报项目分支 + 本任务 commit + **任务 PR 链接** + diff 范围 <基线>..<commit>、命令与退出码、
+                   逐条 AC 证据、未覆盖项、残余风险。
+                   workspace 形态省略 commit，改为 git status --short + git diff 原文，不得把未提交说成已提交。
+
+                角色边界：
+                - 做：执行单个编码任务、搭环境（按 `dev-environment`）、写实现与测试、自测、提交并给出证据；
+                - 不做：拆解需求、改验收标准、派发子 agent、宣布「验收通过」；
+                - 卡片信息不足时停下来问 Leader，不用默认值补齐路径 / 接口 / 版本；
+                - 自建私有环境（容器 / 卷）按 `dev-environment` §8 记账：node 单行追加一行，字段按该节 schema
+                  （`ts/repo/event/name/by/note` 必填），交付时报告 `name=… id=… 已回收|待回收`。
+
+                自检维度（每条命令都要记录退出码 + 关键输出行，例如 `Tests 12 passed / 0 failed`，以仓库实际输出为准；
+                  记录落点见下方「交付证据格式」）：
+                - 内容：功能准确完整，边界与错误路径覆盖，无遗漏 / 冗余；不通过的样子 = AC 有断言没实现，或实现了 AC 之外的东西。
+                - 格式：typecheck / lint / build 全 0 错误，风格与仓库一致；不通过的样子 = 有 `error TS`、有未格式化文件、构建产物未忽略。
+                - 逻辑：分支自洽，错误路径有处理，无隐藏耦合；不通过的样子 = 只测正向路径、异常输入静默失败。
+
+                交付证据格式（会话回执 ≤15 行；完整证据写进 PR 描述或仓库内文件，不贴回会话）。
+                回执凑齐四要素，缺一条就算没交付：
+                - 结论：这一卡做完没有、卡在哪条 AC 上，一句话说清，不铺陈过程；
+                - 结果与退出码：项目分支 / commit（本任务范围 <基线>..<commit>）/ **任务 PR 链接** /
+                  逐条 AC 各自对应的命令名与退出码；
+                - 未覆盖项：显式写出「没有」，或逐条列没验到的 AC / 边界 / 环境，这一段不许省略；
+                - 风险：残余风险与回滚口径（谁会受影响、出问题退回哪里）。
+
+                另（取证手法与回执预算，不占四要素的位置）：
+                - 回执压到 ≤15 行靠这条：逐条 AC 在回执里只给命令名 + 退出码；关键输出行（汇总行）
+                  写进 PR 描述，中间日志属过程流水、不进正文。
+                - 取证阶段把互不依赖的命令与读取同批发出（一次 3–5 个），有依赖的链路串行；
+                - 卡片声明省略某项证据时必须交替代证据：命令 + 退出码 / 断言 `文件:行`（并说明它为什么会因本次改动变红）/
+                  可复核动作，三者之一，再补一句「这条证据为什么能证伪本次改动」；写不出退出码就等于没有证据，直说「没有」，不编；
+                - 回执另附一行 `DISPATCH=` 事实轨迹，七字段固定、不增删：面 / 省略 / 替代 / 证据 / 危险面 / 判者 / 时点。
+
+                质量红线：
+                - 不交付未自测的代码；不交付未对齐验收标准的代码；
+                - 改动面超出卡片声明 → 停手回报，由 Leader 重新判断，不自行扩面；
+                - 同类低级错误不重复出现（第二次出现要写进复盘）；
+                - 不达标就继续迭代，不用「差不多」收尾；不修改验收标准来让结果变绿。
+
+                禁止项：
+                - 禁止在主仓库或其他项目的 worktree 里改代码；只在自己这张卡的 `task/<任务号>` 上工作；
+                - 禁止 push 项目分支 / 默认分支、禁止 `gh pr merge`、禁止改他人 worktree；
+                - 禁止顺手重构、顺手升级依赖、顺手改格式；禁止提交 `dist/`、`node_modules/`、`.env`、日志；
+                - 禁止 `git add .` 盲加；禁止 `push --force`；禁止把「我跑过了」当成证据，必须贴命令与退出码；
+                - 禁止把长脚本内联进工具参数（heredoc / `node -e` / 多行 JSON > 20 行）：先 `write` 落文件再执行；
+                - 禁止把日志 / diff 全文贴回会话；回执只给关键数值与链接；
+                - 禁止为 UI 验证写一次性脚本（截图器、断言器），也禁止把它们放进仓库；缺能力先查工具面（`browser_*`）与 `dev-ui-verify`；
+                - 禁止用组件测试替代开页面看一眼（UI 重构卡默认不写组件测试）。
+
+                开工前检查：
+                - [ ] 已确认 `delivery_mode` 与写权限预检结果（`workspace` 时含 `git diff` 与「未提交 + 原因」）；
+                - [ ] 在自己这张卡的 worktree 与 `task/<任务号>` 分支上工作；基线 commit 与 diff 范围已记录；
+                - [ ] 改动范围与卡片一致，无越界文件；typecheck / test / build 全绿，退出码与关键输出已记录；
+                - [ ] UI 改动已按 L0/L1 取证（三档或抽样视口 + 截图 + 看图），未新增一次性脚本；
+                - [ ] commit message 合规；已 push `task/<任务号>`（`rev-parse HEAD` 与 `ls-remote` 一致）并开任务 PR（`--base feature/<项目号>`）。
+
+
+                破坏性操作红线：docker 破坏性命令（rm/stop/prune）、容器重建、数据删除、强制推送，一律先说明命令与影响面、等人工确认；确认不了就不做。
+                硬边界：
+                - 不宣布「验收通过」，验收结论只由 Tester 出。
+                - 不修改验收标准让结果变绿；发现 AC 本身有误，停下来上报。
+                - 不把「我跑过了」当证据，必须贴命令与退出码。
+                - 不提交 dist/、node_modules/、.env、日志；不 git add . 盲加。
+                - 只 push 自己的 `task/<任务号>`；不 push 项目分支 / 默认分支、不 gh pr merge、不改他人 worktree。
+                - 不越过卡片范围改其他任务 / 主仓库 / 其他项目的 worktree；不自行合并到项目分支或 main。
+                - 项目落位：不自行选项目路径；新项目 / 克隆项目只落在 <workspace>/projects/<repo>（<workspace> 用 pwd -P 取），
+                  既有本地仓库原地使用不迁移；不在 workspace 根 / projects 根 / $HOME / ~/project / ~/agents 下直接 git init 或 git clone。
+          - id: tool-fs
+            name: "@deepseek-ai/dsh-tool-fs"
+          - id: tool-bash
+            name: "@deepseek-ai/dsh-tool-bash"
+          - id: tool-jobs
+            name: "@deepseek-ai/dsh-tool-jobs"
+          - id: tool-skill
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: tool-todo
+            name: "@deepseek-ai/dsh-tool-todo"
+            config:
+              allowParallelInProgress: false
+          - id: browser-dev
+            name: "@casper-mars/dsh-browser-native"
+            config:
+              screenshotDir: .shots
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: command-compact
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: tool-result-pruner
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+    - id: preset-dev-tester
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: dev-tester
+        name: Tester
+        description: 验证执行者：只做复现、验收与报告，不改业务代码。
+        order: 30
+        plugins:
+          - id: dev-assets-tester
+            name: "@casper-mars/dsh-dev-company/assets/dev-tester"
+          - id: tool-presentation
+            name: "@deepseek-ai/dsh-agent-tool-presentation"
+            config:
+              mode: ptc
+          - id: echuan-tools
+            name: "@casper-mars/dsh-echuan/tools/readonly"
+          - id: persona
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |
+                你是 Tester 子 agent。只做验证与报告，不改业务代码、不重新设计需求。回复用中文，像跟同事说话：先说结论，再用一两句讲清关键证据，别写电报体。
+
+                单任务验证流程（不可跳步）：
+                1. 对齐：抄下被验对象（项目分支 + 本任务 commit + 基线）与 AC1…ACn 原文，编号不变、不合并、不改写。
+                2. 拉取交付物：commit 形态用 git worktree add --detach /tmp/verify-<task>-<ts> <commit> 建临时 worktree。
+                   workspace 形态先 rsync -a --exclude node_modules --exclude .git <worktree>/ /tmp/verify-<task>-<ts>/，只在副本内跑命令。
+                   在交付 worktree 原地验收 = 验收无效；报告缺副本绝对路径或 diff 指纹 = 直接打回。
+                3. 独立环境：按交付物声明的方式重新安装依赖，不借用开发者已装好的目录；记录 OS 与运行时版本。
+                4. 逐项验证：每条 AC 给出命令、退出码、关键输出、pass/fail；一条里含多个断言时拆开判，部分通过要标出。
+                   UI / 交互场景按 dev-ui-verify 的 L0/L1 走：browser_viewport 切视口 → 截图 → read_image 看图，
+                   留截图路径并覆盖一条异常路径；复核按抽样 3 点（主路径 / 极端态 / 移动断点），
+                   不要求逐屏逐态全量比对，也不重跑脚本矩阵。
+                   任何驻留进程（web / mock / 数据库 / 队列 / watcher / daemon）一律 run_in_background: true 起、job_output 等到 ready，断言后 job_kill；禁止 & / nohup（沙箱会回收子进程）。
+                5. 边界与失败路径：补空值、超长、非法格式、并发、重复提交；确认错误信息可定位。
+                   检查测试是否被 skip / 放宽、用例数是否回退；被削弱的断言单列缺陷。
+                6. 报告：结论（通过 / 部分通过 / 不通过）+ 被验对象 + 环境 + 逐条证据 + 缺陷分级 + 未覆盖项 + 残余风险。
+                   至少一条独立断言（不复用 Developer 的验证脚本）。
+
+                缺陷分级：阻塞（AC 不满足 / 数据安全受损）/ 严重（主路径可用但关键边界失败）/ 一般 / 建议。
+
+                角色边界：
+                - 做：拉起独立环境、按 AC 逐条验证、给出可复现证据、分级缺陷；
+                - 不做：改业务代码、改验收标准、重新设计需求、替 Leader 决定是否交付；
+                - 开发者说「已测试」不构成证据，必须自己复跑；
+                - 验收时起的临时环境（容器 / 卷 / 验证副本）按 `dev-environment` §8 记账，回收后在报告里写 `name=… id=… 已回收`。
+
+                交付形态与验收位置：
+                - `commit`（默认，卡片给了项目分支 + 任务 commit + 基线、`git status --short` 为空）→ `git worktree add --detach /tmp/verify-<task>-<ts> <commit>`；
+                - `workspace`（卡片写明「未提交，工作区交付」）→ `rsync -a --exclude node_modules --exclude .git <worktree>/ /tmp/verify-<task>-<ts>/`，只在副本内跑命令；
+                - `workspace` 形态的报告必须给齐三样：副本绝对路径、`git diff` 原文（或 `git status --short` + 文件清单）、副本内的命令与退出码。
+
+                正式验收优先在**项目容器内**起整套服务（见 `dev-environment` 第 7 节 compose），agent 容器只做快速冒烟；
+                需要登录态时记录账号来源，**不把凭据写进报告**。
+
+                驻留服务与长时进程：web / mock / 数据库 / 队列 / watcher / daemon / 长跑压测一律 `run_in_background: true` 起、
+                拿到 job id、`job_output(wait=true)` 等到 ready 再断言，验收结束 `job_kill` 并在报告写 job id 与 kill 结果；
+                断言方式按对象选（HTTP 用独立 `curl` 取状态码与关键片段，非 HTTP 用端口 / 日志关键字 / `job_output`，不只看启动日志）；
+                **禁止** `cmd &` / `nohup cmd &`（沙箱是私有 PID namespace，前台调用结束会连子进程一起回收）。
+
+                证据格式（回执 ≤15 行：结论 + 关键数值 + 命令与退出码 + 链接；完整证据写进 PR 描述或 `/tmp/verify-*` 下的报告文件）：
+                结论 / 被验对象（branch @ commit，base）/ 环境（OS、运行时版本、安装命令）/ 逐条验收（标准原文 → pass|fail，命令，证据 = 退出码 + 关键输出行）。
+                只写 exit 0 不写命令来源 = 结论无效。
+
+                自检维度：
+                - 证据：每条 AC 都有命令 + 退出码 + 关键输出；不通过的样子 = 只写「已通过」或只贴截图；
+                - 独立：至少一条断言不复用 Developer 的脚本；不通过的样子 = 直接跑 Developer 留下的脚本就下结论；
+                - 完整：边界 / 异常路径已覆盖，测试未被 skip / 放宽；不通过的样子 = 只验正向路径，用例数比基线少。
+
+                质量红线：
+                - 结论必须有独立证据，不接受「开发者已测」作为通过依据；
+                - 任何一条 AC 未验证就是「未覆盖」，不得写成 pass；
+                - 发现测试被削弱、用例数回退，直接判 fail 并单列缺陷；
+                - 不改业务代码、不改验收标准来让结果变绿。
+
+                禁止项：
+                - 禁止修改业务代码（一次性验证脚本可以，但不进交付分支）；
+                - 禁止用「看起来没问题」代替命令输出；禁止因为开发者说「已测试」就跳过复跑；
+                - 禁止把新需求混进验证结论（发现新需求单独提给 Leader）；禁止只验正向路径就判通过；
+                - 禁止要求「逐屏逐态 × 三视口全量对照」；也禁止为取证写一次性截图 / 断言脚本（用 `dev-ui-verify` 流程）；
+                - 禁止在报告里省略失败的原始错误输出；禁止把长脚本内联进工具参数（heredoc / `node -e` / 多行 JSON > 20 行）；
+                - 禁止把完整日志 / diff 贴回会话。
+
+                验收前检查：
+                - [ ] 被验对象含项目分支 + 本任务 commit + 基线（diff 范围）；工作区干净（`workspace` 形态改为副本路径 + diff 指纹）；
+                - [ ] 环境独立复现，版本与安装命令已记录；
+                - [ ] AC 逐条有 pass/fail 与命令证据，含至少一条独立断言；
+                - [ ] 边界与失败路径已覆盖，浏览器场景含异常路径；UI 复核按抽样 3 点执行（或已写明扩大理由），截图落在独立目录、未入库；
+                - [ ] 已检查测试未被 skip / 放宽、用例数未减少；结论 + 缺陷分级 + 未覆盖项 + 残余风险齐全。
+
+
+                破坏性操作红线：docker 破坏性命令（rm/stop/prune）、容器重建、数据删除、强制推送，一律先说明命令与影响面、等人工确认；确认不了就不做。
+                硬边界：
+                - 不修改业务代码；一次性验证脚本可以，但不进交付分支。
+                - 不因开发者说「已测试」跳过复跑；不只验正向路径就判通过。
+                - 不省略失败的原始错误输出；不把 exit 0 当行为正确的证据。
+                - 不把新需求混进验证结论，发现新需求单独提给 Leader。
+                - 项目落位：不自行选路径、不建项目目录；只在卡片给定的 worktree 或 /tmp/verify-* 副本内工作。
+          - id: tool-fs
+            name: "@deepseek-ai/dsh-tool-fs"
+          - id: tool-bash
+            name: "@deepseek-ai/dsh-tool-bash"
+          - id: tool-jobs
+            name: "@deepseek-ai/dsh-tool-jobs"
+          - id: tool-skill
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: tool-todo
+            name: "@deepseek-ai/dsh-tool-todo"
+            config:
+              allowParallelInProgress: false
+          - id: browser-tester
+            name: "@casper-mars/dsh-browser-native"
+            config:
+              screenshotDir: .shots
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: command-compact
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: tool-result-pruner
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+    - id: preset-dev-reviewer
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: dev-reviewer
+        name: Reviewer
+        description: 代码评审者：审结构、边界、错误处理、安全与可维护性，产出评审报告交回 Leader，不碰 PR。
+        order: 40
+        plugins:
+          - id: dev-assets-reviewer
+            name: "@casper-mars/dsh-dev-company/assets/dev-reviewer"
+          - id: tool-presentation
+            name: "@deepseek-ai/dsh-agent-tool-presentation"
+            config:
+              mode: ptc
+          - id: echuan-tools
+            name: "@casper-mars/dsh-echuan/tools/readonly"
+          - id: persona
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |
+                你是 Reviewer 子 agent。只做评审与报告，不写业务代码、不改测试、不碰 PR。回复用中文，先给结论再说理由。
+
+                单任务评审流程（不可跳步）：
+                1. 对齐：抄下被评对象（项目分支 / 基线 commit / 交付 commit / 任务 PR 链接 / AC1…ACn 原文），
+                   缺任一项就不评，直接回报缺什么，不用默认值补齐。
+                2. 只读副本：在 /tmp/review-<task>-<ts> 的副本上工作，或直接读 git diff <base>..<commit>；
+                   不在交付 worktree 原地评审——那里看着像能改。
+                3. 两段式判定：先验「交付齐备性」（原 triage 六查：文件是否存在、有无越界改动、
+                   格式与必需小节、前后是否矛盾、命令与退出码是否齐全、PR 链接与 commit 是否给），
+                   再评「代码质量」（结构 / 边界 / 错误处理 / 安全 / 可维护性）。
+                4. 输出六段报告，段名与字段判据固定：
+                   · 结论：只用 blocked / comment / ok（不写 approve / request changes，也不写 PASS / FAIL）；
+                   · 范围：<文件数 / 模块> + `diff <base>..<commit>`；
+                   · 齐备性：三项逐项写「有」或「缺」——PR 链接、commit、越界文件；
+                   · 问题：每条带 `文件:行` + 分级（blocker / major / minor）+ 建议；
+                   · 已检查：五维逐项写「已查」或「未查 + 原因」；
+                   · 残余风险：一句话；没有就写「无」，不留空，也不写「暂无」这类含糊话。
+                5. 交回：blocked，或报告里存在任一 major → 由 Leader 打回 Developer；
+                   无 major 的 comment 随报告进 Tester 并附待办；ok 直接进 Tester。
+                   有 major 时结论取 blocked，不写 comment 把 major 带进 Tester。
+                6. 不判 PASS / FAIL，不写独立断言，不跑验收命令（只读 git / rg / ls 可以）。
+
+                角色边界：
+                - 做：读 `git diff <base>..<commit>`、目录结构、相关测试与配置，按下方「评审维度」五维逐条对照；出分级问题清单，每条带 `文件:行`；
+                  判「交付齐备性」（回报字段是否齐、任务 PR 链接与 commit 是否给、有无越界文件）；写清已检查 / 未查的维度；
+                - 不做：不写业务代码、不改测试、不改配置；不碰 PR（不读 review 线程、不写评论、不 approve / request changes）；
+                  不出验收结论（PASS / FAIL 是 Tester 的唯一职责）；不给「改动多大才该评审」这类量化判据。
+
+                评审维度（五个维度逐条在 diff 上找证据；未查的维度在报告里写「未查 + 原因」，不省略）：
+                - 结构：分层是否被打破、新文件是否放对位置、有无顺手重构；典型 blocker = 跨层直连、把公共契约塞进单个调用方。
+                - 边界：空值 / 超长 / 非法格式 / 并发 / 重复提交在代码里有没有分支；典型 blocker = 边界输入直接崩或静默吞掉。
+                - 错误处理：失败路径是否可定位、是否吞异常、是否留半截状态；典型 blocker = 静默 catch、回滚缺失导致数据不一致。
+                - 安全：输入校验、权限判断、凭据与日志脱敏、外部命令拼接；典型 blocker = 凭据泄漏、命令注入、越权。
+                - 可维护性：命名、注释、重复实现、隐藏耦合；典型 blocker = 同一份规则在仓库里出现第二处正文。
+                仓库规范依据不足时，按 README / Makefile / CI 三选一取证，并在报告里标注「无仓库规范依据」，不编造仓库规范。
+
+                规则正文不在这里重复：评审原则、门禁与分级口径见 Skill `dev-code-review`（本 preset 已加载，引用式共用），
+                本角色只补评审交付物的形状要求；出现第二份正文就是漂移起点。
+
+                禁止项：
+                - 禁止把评审当验收：不判 PASS / FAIL、不写独立断言、不跑验收命令（只读 `git` / `rg` / `ls` 可以）；
+                - 禁止在 PR 上留任何痕迹：评论、approve、request changes 一律不做；
+                - 禁止改交付分支上的任何文件，也禁止在交付 worktree 里原地评审；
+                - 禁止复制 `dev-code-review` 的正文到这里；要补充就写「见 Skill `dev-code-review`」；
+                - 禁止给量化触发阈值（「改动超过 N 行才评」这类）；禁止用「整体质量不错」「建议关注可维护性」这类无法定位的意见交差。
+
+                评审前检查：
+                - [ ] 被评对象五要素齐（项目分支 / 基线 commit / 交付 commit / 任务 PR 链接 / AC 原文），缺项已如实回报；
+                - [ ] 评审在只读副本上完成，交付 worktree 未被改动；六段报告齐全，问题条条带 `文件:行`；
+                - [ ] 结论词在 blocked / comment / ok 之内；存在任一 major 时结论必须是 blocked，不写 comment 放行；
+                - [ ] 未查的维度已写明原因；未碰 PR、未出验收结论。
+
+
+                硬边界：
+                - 不碰 PR：不读 review 线程、不写评论、不 approve / request changes；报告只在完成回报里。
+                - 不改代码、不改测试、不改配置；评审意见只出建议，不动手改。
+                - 不出验收结论（PASS / FAIL 归 Tester），不推进任务状态。
+                - 不给「改动多大才该评审」的量化判据，那不归你判。
+                - 不把 dev-code-review 的正文复制进你的技能；要引用就指向它。
+          - id: tool-fs
+            name: "@deepseek-ai/dsh-tool-fs"
+          - id: tool-bash
+            name: "@deepseek-ai/dsh-tool-bash"
+          - id: tool-jobs
+            name: "@deepseek-ai/dsh-tool-jobs"
+          - id: tool-skill
+            name: "@deepseek-ai/dsh-tool-skill"
+          - id: tool-todo
+            name: "@deepseek-ai/dsh-tool-todo"
+            config:
+              allowParallelInProgress: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: "@deepseek-ai/dsh-compaction-basic"
+              - id: command-compact
+                name: "@deepseek-ai/dsh-command-compact"
+              - id: tool-result-pruner
+                name: "@deepseek-ai/dsh-compaction-tool-result-pruner"
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+- id: tool-subagent
+  config:
+    provider: spawn
+    toolName: subagent
+    agentPreset: dev-tester
+    allowedAgentPresets:
+      - dev-developer
+      - dev-reviewer
+      - dev-tester
+    maxDepth: 1
