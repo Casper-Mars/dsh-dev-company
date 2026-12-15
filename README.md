@@ -43,6 +43,10 @@ pnpm compat
 - `cordis.patch.yml` 是装配的唯一来源：单个 insert + 顶层 `tool-subagent` 覆盖。
 - 领域清单与资产校验：`scripts/verify-install.mjs`（80 项）、`scripts/compat-probe.mjs`（7 个 preset 冷启动探测）。
 
+## 迁移与回滚
+
+旧四角色包的迁移映射、部署变更与回滚步骤见 [MIGRATION.md](./MIGRATION.md)。
+
 ## 发布
 
 推 main 后由 `.github/workflows/publish-npm.yml` 发布到 GitHub Packages。
