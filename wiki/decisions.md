@@ -14,7 +14,7 @@
 - 决定：角色只住 persona、技术栈只住栈 Skill；人设层不写按栈命令、不给能力路由。
 - 代价：人设要守预算（三段 prefix 各 ≤120 行 / ≤6500 字符、Leader 正文 ≤64 KB），细则只能住别处；子 agent 得自己加载对应栈 Skill，Leader 不预读也不代做。
 - 可逆性：部分不可逆（六条机检护栏与指纹表都按这条写，退回去会红一片）。
-- 护栏：`tests/knowledge-layering.spec.ts` 的六条断言；指纹表 `tests/persona-routing-fingerprints.ts`；`tests/deliverable-contract.spec.ts` 的全仓反向断言。
+- 护栏：`tests/knowledge-layering.spec.ts` 里 7 个 describe、8 个 it（编号 1–6 的那六条判据）；指纹表 `tests/persona-routing-fingerprints.ts`；`tests/deliverable-contract.spec.ts` 的全仓反向断言。
 - 来源：未记载卡号；指纹表注释记录了 #19 / #26 撤除的字段与卡片 `t_26dev_9` 的取舍。
 
 ## ADR-3 装配只有一处
