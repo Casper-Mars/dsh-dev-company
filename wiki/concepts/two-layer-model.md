@@ -17,7 +17,7 @@
 
 结论四：栈 skill 必须自带「检测信号」首节——判栈与「什么时候读我」都在这节，缺了机检就红。
 
-结论五：预算也要守：三段子 agent 人设 prefix 各 ≤120 行 / ≤6500 字符，Leader 的 `LEADER.md` ≤64 KB；超了说明把技能正文搬进了人设。
+结论五：预算也要守：三段子 agent 人设 prefix 各 ≤120 行 / ≤6500 字符，Leader 的 `LEADER.md` ≤64 KB；预算断言遍历锚点段里 `SIDES` 的三段 prefix、用 `prefixOf` 取正文、对 `LEADER_FILE` 量 64 KB；超了说明把技能正文搬进了人设。
 
 ## 锚点
 
@@ -27,3 +27,6 @@
 - `src/roles/dev/skills.ts#LEADER_SKILLS` — Leader 的技能面（面外 Skill 名必须说明是派发）
 - `src/roles/dev/persona/LEADER.md` — Leader 人设正文
 - `skills/dev/node-ts/SKILL.md#检测信号（什么时候读我）` — 栈 skill 必带的检测信号节
+- `tests/knowledge-layering.spec.ts#SIDES` — 预算断言遍历的三段人设 prefix（各 ≤120 行 / ≤6500 字符）
+- `tests/knowledge-layering.spec.ts#prefixOf` — 按段取人设 prefix 正文，预算就量在它返回的文本上
+- `tests/knowledge-layering.spec.ts#LEADER_FILE` — ≤64 KB 预算的目标文件（Leader 人设）
