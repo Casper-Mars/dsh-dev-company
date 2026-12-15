@@ -70,7 +70,12 @@ async function loadDependencies() {
   return { typescript, yaml }
 }
 
-/** 逐行状态：围栏代码块（三个反引号或波浪线）内的行标 fenced。 */
+/**
+ * 逐行状态：围栏代码块（三个及以上反引号或波浪线）内的行标 fenced。
+ *
+ * 闭合按**开启时的字符与长度**判：开四个反引号，就得四个及以上反引号闭合；
+ * 闭合行除同字符与空白外不得有其它内容（带尾随文字的行不算闭合）。
+ */
 function lineStates(text) {
   const lines = text.split(/\r?\n/)
   const fenced = new Array(lines.length).fill(false)
@@ -80,20 +85,28 @@ function lineStates(text) {
     if (open === null) {
       const match = /^(`{3,}|~{3,})/.exec(trimmed)
       if (match) {
-        open = match[1][0]
+        open = { char: match[1][0], length: match[1].length }
         fenced[index] = true
       }
       continue
     }
     fenced[index] = true
-    if (trimmed.startsWith(open.repeat(3))) open = null
+    const closing = new RegExp('^' + open.char + '{' + open.length + ',}\\s*$')
+    if (closing.test(trimmed)) open = null
   }
   return { lines, fenced }
 }
 
-/** 去掉标题前的编号（4. / 2.1 / 3、 之类）。 */
+/**
+ * 去掉标题前的编号（4. / 2.1 / 3、 之类）。
+ *
+ * 只在数字确实是**编号**时才剥：单级编号必须紧跟 . / 、 / ) / ）；多级编号（2.1）
+ * 允许后面只有空白。「3D 打印」「2024 年总结」这类以数字开头的标题原样保留，
+ * 免得符号写成被剥后的残缺文本还判绿。
+ */
 function stripHeadingNumber(title) {
-  return title.replace(/^\d+(?:\.\d+)*[.、)）]?\s*/, '').trim()
+  const match = /^(?:\d+(?:\.\d+)+[.、)）]?|\d+[.、)）])\s*/.exec(title)
+  return match ? title.slice(match[0].length).trim() : title
 }
 
 /** 收集 ATX 标题（跳过围栏代码块）。 */
@@ -159,10 +172,10 @@ function resolveExact(root, relPath) {
   }
 }
 
-/** 目录里真正的子目录名（不跟符号链接）。 */
+/** 目录里真正的子目录名（跳过隐藏目录，不跟符号链接；§7.2）。 */
 function subdirectories(absDir) {
   return readdirSync(absDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+    .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink() && !entry.name.startsWith('.'))
     .map((entry) => entry.name)
     .sort()
 }
@@ -211,7 +224,9 @@ function checkDirectories(ctx) {
   try {
     rootDirs = subdirectories(root)
   } catch (error) {
-    throw new CommandError('读不到仓库根：' + messageOf(error))
+    // 结构失败不是「命令没跑成」：I/O 异常归检查 1，不冒到 main 变成退出码 2。
+    addFailure(1, '目录', '.', null, '读不到仓库根：' + messageOf(error))
+    return false
   }
   const caseVariants = rootDirs.filter((name) => name !== 'wiki' && name.toLowerCase() === 'wiki')
   for (const name of caseVariants) {
@@ -222,7 +237,13 @@ function checkDirectories(ctx) {
     return false
   }
   const wikiDir = path.join(root, 'wiki')
-  const cats = subdirectories(wikiDir)
+  let cats
+  try {
+    cats = subdirectories(wikiDir)
+  } catch (error) {
+    addFailure(1, '目录', 'wiki', null, '读不到 wiki 目录：' + messageOf(error))
+    return false
+  }
   const allowed = new Set(CATEGORY_DIRS)
   const present = new Set()
   for (const name of cats) {
@@ -241,7 +262,14 @@ function checkDirectories(ctx) {
   for (const name of CATEGORY_DIRS) {
     if (!present.has(name)) continue
     const walk = (absDir, relDir) => {
-      for (const child of subdirectories(absDir)) {
+      let children
+      try {
+        children = subdirectories(absDir)
+      } catch (error) {
+        addFailure(1, '目录', relDir, null, '读不到目录：' + messageOf(error))
+        return
+      }
+      for (const child of children) {
         addFailure(1, '目录', relDir + '/' + child, null, '分类目录下不允许子目录')
         walk(path.join(absDir, child), relDir + '/' + child)
       }
@@ -575,6 +603,28 @@ function tableDataRows(text) {
   return rows
 }
 
+/** 索引里算「页面表」的五个二级节（§7.3 检查 3 只查页面表的数据行）。 */
+const INDEX_PAGE_SECTIONS = ['概念', '模块', '运维', '陷阱', '决策']
+
+/** 只取五个页面表节里的数据行；别节的表格不算页面表，不参与列数 / 主锚点判定。 */
+function indexPageTableRows(text) {
+  const headings = headingsOf(text)
+  const spans = []
+  headings.forEach((heading, index) => {
+    if (heading.level !== 2) return
+    let endLine = Infinity
+    for (const next of headings.slice(index + 1)) {
+      if (next.level <= 2) {
+        endLine = next.line
+        break
+      }
+    }
+    spans.push({ title: stripHeadingNumber(heading.title), line: heading.line, endLine })
+  })
+  const tables = spans.filter((span) => INDEX_PAGE_SECTIONS.includes(span.title))
+  return tableDataRows(text).filter((row) => tables.some((span) => row.line > span.line && row.line < span.endLine))
+}
+
 /** 页面里的 Markdown 链接（跳过围栏代码块与行内代码）。 */
 function extractLinks(text) {
   const { lines, fenced } = lineStates(text)
@@ -604,7 +654,7 @@ function checkAnchors(ctx, deps, pages) {
     const text = ctx.readRel(page)
     if (text === null) continue
     if (page === INDEX_PAGE) {
-      for (const row of tableDataRows(text)) {
+      for (const row of indexPageTableRows(text)) {
         if (row.cells.length < 3) {
           ctx.addFailure(3, '锚点', page, row.line, '索引页面表列数少于 3（页面 / 一句话 / 主锚点）')
           continue
@@ -682,7 +732,7 @@ function checkIndexAndLinks(ctx, pages) {
     }
   }
   if (indexText !== null) {
-    for (const row of tableDataRows(indexText)) {
+    for (const row of indexPageTableRows(indexText)) {
       if (row.cells.length < 3) continue
       const rowText = row.cells[0] + ' ' + row.cells[1] + ' ' + row.cells[2]
       const rowLinks = extractLinks(rowText).filter(
@@ -699,11 +749,11 @@ function checkIndexAndLinks(ctx, pages) {
       if (raw === null) continue
       const sections = anchorSections(targetText)
       if (sections.length === 0) continue
-      const { lines } = lineStates(targetText)
-      const section = sections[0]
-      const last = Number.isFinite(section.endLine) ? section.endLine - 1 : lines.length
-      const body = lines.slice(section.line, last).join('\n')
-      if (!body.includes(raw.trim())) {
+      // 精确比对：只认该页锚点段条目里的行内代码原文（子串包含不算，scripts 不能冒充 scripts.compat）。
+      const claimed = anchorItems(targetText, sections[0])
+        .map((item) => firstInlineCode(item.text))
+        .filter((code) => code !== null)
+      if (!claimed.includes(raw.trim())) {
         ctx.addFailure(
           4,
           '索引',
@@ -762,7 +812,13 @@ async function main(argv) {
     const hasWiki = checkDirectories(ctx)
     let pages = []
     if (hasWiki) {
-      pages = listPages(path.join(root, 'wiki'))
+      try {
+        pages = listPages(path.join(root, 'wiki'))
+      } catch (error) {
+        // 枚举失败按结构失败（检查 2）记一条，不让它冒成退出码 2。
+        ctx.addFailure(2, '标题', 'wiki', null, '读不到 wiki 目录，无法枚举页面：' + messageOf(error))
+        pages = []
+      }
       checkHeadings(ctx, pages)
       checkAnchors(ctx, deps, pages)
       checkIndexAndLinks(ctx, pages)
@@ -779,6 +835,9 @@ async function main(argv) {
       return 0
     }
     for (const failure of failures) console.log(formatFailure(failure))
+    // 结果行口径：通过项数 = 执行过的检查项数 − 有失败记录的项数（全过时那一行走 PASS_LINE，不在这里）。
+    // 方案 §7.4 的示例行把「4 项检查通过」与「共 7 处失败」写在一起，示例与描述矛盾；本脚本取
+    // 「4 项里通过的项数」这一口径，wiki/ 缺失时只算检查 1 执行过（totalChecks = 1）。
     const failedChecks = new Set(failures.map((failure) => failure.check))
     const totalChecks = hasWiki ? 4 : 1
     console.log('结果：' + (totalChecks - failedChecks.size) + ' 项检查通过 / 共 ' + failures.length + ' 处失败')
