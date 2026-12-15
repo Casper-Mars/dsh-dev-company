@@ -12,6 +12,16 @@
 | Skill 加载 | `src/firmware.ts` | SKILL.md 读取与 frontmatter 解析 |
 | Skill 正文 | `skills/<role>/<skill>/SKILL.md` | 唯一来源，只读 |
 | 装配 | `cordis.patch.yml` | 单 insert：dev-domain + registry + 7 preset；顶层 tool-subagent 覆盖 |
+| 知识库 | `wiki/` | agent 维护的项目知识层；唯一入口 `wiki/index.md`，规则见本文「知识库（wiki/）」 |
+
+## 文档导航
+
+| 文档 | 说明 |
+|------|------|
+| [README.md](README.md) | 对外说明书：装什么、怎么装、怎么发 |
+| [MIGRATION.md](MIGRATION.md) | 迁移与回滚：旧四包合并到本包 |
+| [AGENTS.md](AGENTS.md) | 本文件：仓库结构与协作规则（schema） |
+| [wiki/index.md](wiki/index.md) | 知识库唯一入口：先读它，再进页 |
 
 ## 命令
 
@@ -23,6 +33,7 @@
 | `pnpm build` | 产出 `dist-server/` |
 | `pnpm verify:install` | 80 项包内资产自检 |
 | `pnpm compat` | 安装准入 → patch 组合 → 冷启动探针 |
+| `pnpm lint:wiki` | 知识库结构校验四项（目录名 / 一级标题 / 锚点存活 / 索引与链接一致） |
 
 ## 规则
 
@@ -33,3 +44,59 @@
 5. 默认 preset 是 `cto`（`agent-preset-registry.default`）。
 6. 兼容性声明只有 `package.json` 的 `engines.dsh` 一处。
 7. 发布前跑 `pnpm build && pnpm test && pnpm verify:install`。
+
+## 知识库（wiki/）
+
+`wiki/` 是 agent 维护的项目知识层：只写读不出来的东西（为什么、边界、别碰哪儿），不复制代码与说明正文。唯一入口是 `wiki/index.md`。
+
+### 三层
+
+| 层 | 在本仓是什么 | 谁改 |
+|---|---|---|
+| 原始层 | 代码、`skills/` 正文、配置、脚本，以及 issue 与交付记录 | 谁改代码谁动 |
+| 知识层 | `wiki/` 下的 markdown 页 | agent 写，人复核 |
+| schema | 本文件（`AGENTS.md`） | 人与 agent 一起维护 |
+
+### 三种操作
+
+- **查询**：开工先读本文件，再读 `wiki/index.md`，按索引进入相关页；回答带页与锚点。库里没有就明说「库里没有这一条」。
+- **摄取**：每张改到本仓的卡，交付前回答「这一轮的结论要不要进库」：要，就在同一张卡里改页、挂回索引、写清提交说明并跑校验；不要，就在交付说明里写一句理由。
+- **体检**：交付前跑 `pnpm lint:wiki`（四项，见下）；读页那半（矛盾、过时、缺口）本期不做，由人复核。
+
+### 页规范
+
+- 第一行是唯一的一级标题 `# 标题`；下一行写「这页回答：……」，一句话说清这页解决什么问题。
+- 正文先结论后理由，只写读不出来的东西；不复制代码，不整段搬 Skill 或说明文档。
+- 页尾必须有 `## 锚点` 段，一条一行：`<路径>#<符号>` — 这条锚点证明什么（不带 `#` 是文件级锚点，只证明文件在）。索引例外：索引的锚点在页面表第三列。
+- `wiki/index.md` 是唯一入口：除索引外每页都要挂上去，一行 `| [页](路径.md) | 一句话 | <主锚点> |`；主锚点必须写在该页锚点段里。
+- 不设日志文件：时间线用 git 提交历史，变更用提交说明写清「这一轮的结论、动了哪几页、为什么」。
+- Skill 增删时，同步 `concepts/skills-<role>.md` 的小节与源锚点。
+
+### 锚点写法
+
+- 一律 `路径#符号`，路径写仓库相对路径，不写行号；不带 `#` 时是文件级锚点。
+- 符号按文件类型分三类：
+  - 代码（.ts / .tsx / .mjs / .js / .cjs）：文件顶层声明的名字（函数 / 类 / 变量 / 类型 / 接口 / 枚举，不要求 export）；.sh 用函数名；
+  - 配置（.json / .yml / .yaml）：键路径，用 . 分段，数组用 [序号] 或 [键=值] 选择，如 `scripts.verify:install`、`insert[id=preset-cto].config.default`；
+  - Markdown（.md）：ATX 标题原文，可省略标题前的编号。
+- 不指 `dist/`、`dist-server/`、`node_modules/`、`.git/` 这类生成或依赖路径；锚点只写在页尾锚点段与索引第三列。
+- 路径写错、符号被删、标题被改，`pnpm lint:wiki` 都会红。
+
+### 校验
+
+`pnpm lint:wiki` 查四项，失败会指出页、锚点或链接：
+
+1. 目录名只允许小写 `wiki/`，四个分类目录只能是 `concepts` / `modules` / `ops` / `pitfalls`；
+2. 每个 `wiki/**/*.md` 有且只有一个一级标题，且在第一行；
+3. 锚点存活：锚点段与索引里的锚点，路径存在、符号按上一节规则能在目标文件里找到；
+4. 索引与链接一致：除索引外每页都挂在 `wiki/index.md`，索引与页内链接都指向存在的页，索引第三列的主锚点在该页锚点段里。
+
+**校验查不出描述过时**：页里结论写错、页间说法打架、代码变了页没改，它照样全绿。不拿「校验全绿」当「内容还准」；这半靠评审时人读。
+
+### 与代码冲突
+
+`wiki/`、`README.md`、`MIGRATION.md` 与代码冲突时以代码为准，然后回来改对应页；改代码时顺手核对锚点指向的页是否还成立。
+
+### 本期有意悬空的三处要求，别顺手改
+
+`skills/dev/dev-dispatch-contract/SKILL.md`（「Wiki 维护」「Wiki 检索关键词」）与 `src/roles/dev/persona/LEADER.md`（Leader 白名单的「维护 Wiki」）里的三处要求本期不落地到角色包：不动 preset、Skill、人设、派发卡片模板与交付门禁。它们仍然悬空，是有意的；顺手改会撞 AC12 的差异比对。

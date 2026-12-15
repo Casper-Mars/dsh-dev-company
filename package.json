@@ -80,6 +80,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "verify:install": "node scripts/verify-install.mjs",
+    "lint:wiki": "node scripts/lint-wiki.mjs",
     "clean": "rm -rf dist dist-server",
     "prepublishOnly": "pnpm build",
     "compat": "bash scripts/dsh-compat.sh"
