@@ -25,7 +25,7 @@
 
 - `skills/dev/dev-dispatch-contract/SKILL.md#步骤` — 派发契约正文：选 preset、填卡片、调用方式、派发后动作、回报核对（主锚点）
 - `skills/dev/dev-dispatch-contract/SKILL.md#2.1 验收形态与证据分级` — L0 / L1 / L2 三档与 L2 理由要求
-- `skills/dev/dev-dispatch-contract/SKILL.md#2.2 切卡规则` — 什么情况必须切卡
+- `skills/dev/dev-dispatch-contract/SKILL.md#2.2 切分任务规则` — 什么情况必须切分任务
 - `skills/dev/dev-dispatch-contract/SKILL.md#调度轨迹（一行，给外部系统读）` — 七字段轨迹行格式
 - `skills/dev/dev-dispatch-contract/SKILL.md#禁止项` — 派发红线（不写按栈命令正文、不点名验证手段、不塞多任务）
 - `cordis.patch.yml#insert[id=preset-dev-leader].config.plugins[id=tool-subagent].config.allowedAgentPresets` — 可派发的 preset 枚举

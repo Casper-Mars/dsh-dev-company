@@ -1,7 +1,7 @@
 ---
 name: dev-worktree-git
-description: 两级分支规范：项目集成分支 feature/<project_id> 收口，每张 dev 卡一条 task/<任务号> 分支与独立 worktree；任务 PR 合入项目分支，收尾一个 PR 合入默认分支。
-whenToUse: 项目立项建集成分支、dev 卡开工建任务 worktree、任务交付开 PR、项目收尾与清理时使用。
+description: 两级分支规范：项目集成分支 feature/<project_id> 收口，每个开发任务一条 task/<任务号> 分支与独立 worktree；任务 PR 合入项目分支，收尾一个 PR 合入默认分支。
+whenToUse: 项目立项建集成分支、开发任务开工建任务 worktree、任务交付开 PR、项目收尾与清理时使用。
 ---
 
 # 两级分支与 Git 规范
@@ -21,7 +21,7 @@ whenToUse: 项目立项建集成分支、dev 卡开工建任务 worktree、任�
 | 分支 | 命名 | 作用 |
 |------|------|------|
 | 项目集成分支 | `feature/<project_id>` | 项目的收口分支，所有任务提交最终汇入这里 |
-| 任务分支 | `task/<任务号>` | 单张 dev 卡的工作分支；任务号为平台 `w_` 前缀（V3 起 `t_`） |
+| 任务分支 | `task/<任务号>` | 单个开发任务的工作分支；任务号由派发方给出，照卡片写死的值用 |
 
 - 任务 PR 的 base 是**项目分支**，不是默认分支；
 - 项目收尾时只开一个 PR：`feature/<project_id>` → 默认分支；
@@ -30,7 +30,7 @@ whenToUse: 项目立项建集成分支、dev 卡开工建任务 worktree、任�
 ## 触发条件
 
 - 接到新项目，准备写第一行代码（建项目集成分支）；
-- 一张 dev 卡开工（建任务 worktree）；
+- 一个开发任务开工（建任务 worktree）；
 - 任务完成，需要提交、推送、开任务 PR；
 - 全部任务验收通过，需要开收尾 PR；
 - PR 合并后需要清理 worktree 与分支。
@@ -61,7 +61,7 @@ esac
 | 两者都不可行 | 切换「工作区交付」：不建 worktree、不 commit，交付 `git status --short` + `git diff` + 建议 commit message；Tester 按自己的人设里「交付形态与验收位置」那条验收。 |
 
 > 禁止在 `GIT_WRITE_BLOCKED` 下假装已建分支/已提交；也禁止把 `git switch -c` 失败后的重试当成进展。
-> 预检只做一次，结果写进项目卡片第 5 项与首个任务卡第 9 项。
+> 预检只做一次，结果写进项目卡片第 5 项与首个任务第 9 项。
 
 项目位于 `<workspace>/projects/<repo>` 时，worktree 与本项目的 `git-common-dir` 都在 `<workspace>` 内，
 预检结果应当是 `GIT_WRITE_OK`。若仍得到 `GIT_WRITE_BLOCKED`，说明项目不在 `<workspace>/projects` 下
@@ -91,7 +91,7 @@ git ls-remote --heads origin "feature/<project_id>" | grep -q . \
 | 对象 | 格式 | 示例 |
 |------|------|------|
 | 项目集成分支 | `feature/<project_id>` | `feature/APP-12` |
-| 任务分支 | `task/<任务号>` | `task/w_01M7N20QF1FYKWK33308A6K2GC` |
+| 任务分支 | `task/<任务号>` | `task/t_01M7N20QF1FYKWK33308A6K2GC` |
 
 禁止：`dev`、`test`、`tmp`、`my-branch`、中文分支名、带空格、带大写；禁止给任务分支加 type 前缀。
 
@@ -161,7 +161,7 @@ git -C "$ws/projects/<repo>" worktree add \
 <可选正文：为什么改、影响范围、验证方式>
 ```
 
-- `scope` **必填**，用任务号（`w_...` / `task-04`）或模块名；需要同时体现时用 `task-04/skills`。
+- `scope` **必填**，用任务号（如 `t_...`）或模块名；需要同时体现时用 `task-04/skills`。
 - 标题 ≤ 72 字符，祈使句，结尾不加句号。
 - 正文写「为什么」，不写「改了什么」——改了什么看 diff。
 - 破坏性变更用 `!`，并在正文写迁移方式。
@@ -222,7 +222,7 @@ EOF
 )
 ```
 
-- 只有最后一张 dev 卡（没有下游 dev 依赖）负责建收尾 PR；其余卡只建任务 PR。
+- 只有最后一个开发任务（没有下游 dev 依赖）负责建收尾 PR；其余卡只建任务 PR。
 - 项目没有 dev 任务时（纯需求/方案/拆分），不产生任何分支与 PR。
 - 合并用 `gh pr merge <n> --merge`，不用 squash；**合并前必须有人确认**。
 - Leader 可以开 PR，不得自行合并；合并后删远端项目分支。

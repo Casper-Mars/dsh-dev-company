@@ -11,7 +11,7 @@
 
 ### dev-dispatch-contract
 
-- 干什么：Leader 派发契约：11 字段上下文卡片、切卡规则、preset 选择表、证据分级、回报与失败格式、DISPATCH= 轨迹行。
+- 干什么：Leader 派发契约：11 字段上下文卡片、切分任务规则、preset 选择表、证据分级、回报与失败格式、DISPATCH= 轨迹行。
 - 什么时候读：准备调用 subagent 派发任务之前，或收到子 agent 回报要核对格式时。
 - 边界：只管派发契约，不承载评审与验收判据（那是 dev-quality-gate）。
 
@@ -23,8 +23,8 @@
 
 ### dev-worktree-git
 
-- 干什么：两级分支规范：项目集成分支 `feature/<项目号>` 收口，每张 dev 卡一条 `task/<任务号>` 分支与独立 worktree，任务 PR 合入项目分支，收尾一个 PR 合入默认分支。
-- 什么时候读：项目立项建集成分支、dev 卡开工建任务 worktree、任务交付开 PR、项目收尾与清理时。
+- 干什么：两级分支规范：项目集成分支 `feature/<项目号>` 收口，每个开发任务一条 `task/<任务号>` 分支与独立 worktree，任务 PR 合入项目分支，收尾一个 PR 合入默认分支。
+- 什么时候读：项目立项建集成分支、开发任务开工建任务 worktree、任务交付开 PR、项目收尾与清理时。
 - 边界：只管分支、worktree、提交与 PR 的规范与顺序，不改验收标准与业务实现。
 
 ### dev-implementation-plan

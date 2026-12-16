@@ -9,7 +9,7 @@
 | [role-and-preset](concepts/role-and-preset.md) | 四个角色、七个 preset 各是什么，谁能派给谁，默认哪个 | `cordis.patch.yml#insert[id=agent-preset-registry]` |
 | [two-layer-model](concepts/two-layer-model.md) | 为什么人设只留路由、栈命令只住进栈 Skill | `tests/knowledge-layering.spec.ts#PERSONA_FORBIDDEN_COMMANDS` |
 | [skill-anatomy](concepts/skill-anatomy.md) | 一条 Skill 长什么样：frontmatter 三字段、只读、什么时候读它 | `src/firmware.ts#parseFirmwareSkillMarkdown` |
-| [dispatch-model](concepts/dispatch-model.md) | Leader 怎么派活：卡片字段、切卡规则、preset 选择表、元操作与交付动作的界线 | `skills/dev/dev-dispatch-contract/SKILL.md#步骤` |
+| [dispatch-model](concepts/dispatch-model.md) | Leader 怎么派活：卡片字段、切分任务规则、preset 选择表、元操作与交付动作的界线 | `skills/dev/dev-dispatch-contract/SKILL.md#步骤` |
 | [evidence-and-gates](concepts/evidence-and-gates.md) | 四类证据、证据分级、省略要留痕，评审与独立验收的分工 | `skills/dev/dev-quality-gate/SKILL.md#独立证据（默认不可省）` |
 | [platform-independence](concepts/platform-independence.md) | 为什么卡片与 Skill 里不许出现平台工具名 | `package.json#peerDependencies` |
 | [skills-cto](concepts/skills-cto.md) | CTO 的 12 条 Skill：每条干什么、什么时候读、边界在哪 | `skills/cto/cto-adr/SKILL.md` |
@@ -46,7 +46,7 @@
 | [skill-sync](pitfalls/skill-sync.md) | 新增或删除一条 Skill 要同步的几处，漏一处哪里红 | `scripts/verify-install.mjs#ROLE_SKILLS` |
 | [build-paths](pitfalls/build-paths.md) | 源码态与编译态双路径的语义，改了资产怎么算生效 | `src/roles/dev/persona.ts#LEADER_PERSONA` |
 | [test-fingerprints](pitfalls/test-fingerprints.md) | 改文案会让文本指纹断言变红：哪些字不能随手改 | `tests/persona-routing-fingerprints.ts#PERSONA_ROUTING_FINGERPRINTS` |
-| [platform-coupling](pitfalls/platform-coupling.md) | 别把平台工具名写进卡片或 Skill | `skills/dev/dev-dispatch-contract/SKILL.md#禁止项` |
+| [platform-coupling](pitfalls/platform-coupling.md) | 别把平台工具名、任务类型名与执行机制名写进卡片或 Skill | `skills/dev/dev-dispatch-contract/SKILL.md#禁止项` |
 
 ## 决策
 

@@ -38,7 +38,7 @@ whenToUse: 改动落在组件 / 样式 / 设计契约（tsx、jsx、vue、css、
 | tablet | 1024 × 768 | 2 | false | false |
 | mobile | 390 × 844 | 3 | true | true |
 
-抽样规则：普通卡默认 **desktop + 一个移动档**；只有「响应式专项卡」才跑三档。
+抽样规则：普通卡默认 **desktop + 一个移动档**；只有「响应式专项任务」才跑三档。
 跑完调 `browser_viewport({ reset: true })` 复位，别把视口状态带到下一张图。
 
 ### 截图

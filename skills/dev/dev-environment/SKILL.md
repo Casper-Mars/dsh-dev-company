@@ -56,7 +56,7 @@ profile 级目录，跨进程不稳定，也不方便人工查看与清理。
 - 镜像：golang:1.26-alpine（含 go1.26.4）/ node:22 / 自建 dsh-env:<stack>
 - 额外依赖：bash jq curl lsof（镜像内缺时 apk/apt 装，记下命令）
 - 容器名：dsh-<repo>-dev（devcontainer 形态记 containerId 前 12 位）
-- label：dsh.repo=<repo> dsh.owner=agent dsh.created_by=<第一张卡的 work_id>
+- label：dsh.repo=<repo> dsh.owner=agent dsh.created_by=<第一个任务的编号>
 - 挂载：<WS>/projects → /work（rw，一 repo 一容器靠它复用）
 - 卷：dsh-<repo>-gomodcache → /go/pkg/mod；dsh-<repo>-npmcache → /root/.npm
 - 工作目录：/work/<repo>
@@ -421,7 +421,7 @@ docker ps -a --filter "label=devcontainer.local_folder=${WF}" --format '{{.Names
 3. git worktree prune；删项目分支（-d 保护，确认 PR 已合并）
 ```
 
-项目级收尾（最后一张卡 + 合并 PR 合并后）才动「镜像 / 全局缓存卷」；中途只删本项目的容器与
+项目级收尾（最后一个任务 + 合并 PR 合并后）才动「镜像 / 全局缓存卷」；中途只删本项目的容器与
 服务，保留缓存以复用。
 
 ## 11. 子 agent 协议（派发/被派发时都要遵守）

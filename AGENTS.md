@@ -44,6 +44,7 @@
 5. 默认 preset 是 `cto`（`agent-preset-registry.default`）。
 6. 兼容性声明只有 `package.json` 的 `engines.dsh` 一处。
 7. 发布前跑 `pnpm build && pnpm test && pnpm verify:install`。
+8. Skill 与人设只用角色词，不用平台的任务类型名与执行机制名（`dev 卡` / `design 卡` / `requirement 卡` / `派单` / `租约` / `工作项` 这类）；映射表见 `wiki/pitfalls/platform-coupling.md`，机检 `tests/platform-terms.spec.ts`，例外写进它的白名单并注明理由。
 
 ## 知识库（wiki/）
 
