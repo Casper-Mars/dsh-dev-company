@@ -49,6 +49,14 @@
 - 护栏：派发契约的「步骤」（卡片自包含）与「禁止项」；`package.json` 的 `peerDependencies`。
 - 来源：未记载卡号与日期；落点是派发契约正文与 Leader 人设的「入口无关」一节。
 
+## ADR-7 子会话继承 dev 全权限（接受）
+
+- 决定：dev 会话被切到 `danger-full-access` 后，它派生的子会话同样拿到这个预设——这是 dsh 的行为（`@deepseek-ai/dsh-subagent` 的 `captureDelegatedPolicyOverrides` 在派发时把父会话的 `danger-full-access` / `auto` 写进子会话），本包不额外降级。宿主插件的守卫只负责不对子会话重复 set，不负责也不阻止继承。
+- 代价：子 agent 在自己的容器里同样能改任意文件；凡是按「子 agent 权限更低」做的风险判断都不成立，写风险判断要按全权限算。
+- 可逆性：可逆——真要不继承，得在 `agent/created` 里对子会话主动 `set` 回较低档，并验证与平台写入时序不冲突。
+- 护栏：`tests/plugin.spec.ts` 的「子 agent 不由本插件切权限」用例保证不对子会话重复 set；继承本身没有机检，只有这条 ADR 记着。
+- 来源：2026-12-16 用户拍板（保持现状、接受继承）。
+
 ## 锚点
 
 - `AGENTS.md#规则` — 六条硬约束的规则原文（本页多条 ADR 的护栏锚点）
@@ -60,3 +68,4 @@
 - `tests/patch.spec.ts#INSERTS` — ADR-3 的机检护栏
 - `tests/knowledge-layering.spec.ts#prefixOf` — ADR-2 的预算护栏
 - `scripts/verify-install.mjs#ROLE_SKILLS` — ADR-1 的清单护栏
+- `src/host.ts#apply` — ADR-7 的落点：dev 会话权限切换的入口

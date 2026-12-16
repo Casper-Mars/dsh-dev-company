@@ -125,7 +125,8 @@ class LeaderPermissionSwitcher {
   }
 
   private applyRolePermission(agent: AgentLike): void {
-    // 子 agent 不继承 dev 的全权限，避免隐式提权。
+    // 子会话不走这段切换。权限继承由 dsh 在派生时处理（父会话是 danger-full-access，子会话也拿到），
+    // 本插件只负责根会话的默认档，不负责也不阻止继承——口径见 wiki/decisions 的 ADR-7。
     if ((agent.options?.subagentDepth ?? 0) > 0) return
     const presetId = composedPresetOf(agent)
     if (presetId === undefined || !DEV_PRESETS.has(presetId)) return

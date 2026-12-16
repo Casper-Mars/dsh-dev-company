@@ -17,7 +17,7 @@ dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一�
 
 - 默认 preset：`cto`。
 - 每个 preset 自带上下文压缩组（`compaction-basic` / `command-compact` / `tool-result-pruner`）。
-- `dev-domain` 宿主插件负责把 dev 角色会话的权限预设切到 `danger-full-access`。
+- `dev-domain` 宿主插件负责把 dev 角色会话的权限预设切到 `danger-full-access`；它派生的子会话由 dsh 继承同一权限（不是只给子会话只读）。
 - 各 preset 的 persona 与 Skill 由对应的 assets 子路径插件在 preset scope 注册（`assets/cto`、`assets/pm`、`assets/uiux`、`assets/dev-*`）。
 
 ## 安装

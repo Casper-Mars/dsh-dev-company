@@ -184,7 +184,7 @@ describe('宿主插件 dev-domain 权限切换', () => {
     expect(switched).toHaveLength(0)
   })
 
-  it('子 agent（subagentDepth > 0）不切权限', () => {
+  it('子 agent（subagentDepth > 0）不由本插件切权限（继承由平台处理）', () => {
     const { ctx, agent, switched } = setup()
     applyHost(ctx as never)
     agent.session.header = { agentPreset: 'dev-leader' }
