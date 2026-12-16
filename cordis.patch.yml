@@ -304,10 +304,6 @@
             name: "@deepseek-ai/dsh-tool-todo"
             config:
               allowParallelInProgress: false
-          - id: browser-leader
-            name: "@casper-mars/dsh-browser-native"
-            config:
-              screenshotDir: .shots
           - id: tool-subagent
             name: "@deepseek-ai/dsh-tool-subagent"
             config:
@@ -364,10 +360,6 @@
             name: "@deepseek-ai/dsh-tool-todo"
             config:
               allowParallelInProgress: false
-          - id: browser-dev
-            name: "@casper-mars/dsh-browser-native"
-            config:
-              screenshotDir: .shots
           - id: compaction
             name: cordis:group
             group: true
@@ -411,10 +403,6 @@
             name: "@deepseek-ai/dsh-tool-todo"
             config:
               allowParallelInProgress: false
-          - id: browser-tester
-            name: "@casper-mars/dsh-browser-native"
-            config:
-              screenshotDir: .shots
           - id: compaction
             name: cordis:group
             group: true

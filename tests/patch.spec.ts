@@ -76,9 +76,9 @@ describe('cordis.patch.yml preset 注册', () => {
       ['preset-cto', 'cto', 10, 15],
       ['preset-pm', 'pm', 10, 14],
       ['preset-uiux', 'uiux', 10, 14],
-      ['preset-dev-leader', 'dev-leader', 10, 12],
-      ['preset-dev-developer', 'dev-developer', 20, 9],
-      ['preset-dev-tester', 'dev-tester', 30, 9],
+      ['preset-dev-leader', 'dev-leader', 10, 11],
+      ['preset-dev-developer', 'dev-developer', 20, 8],
+      ['preset-dev-tester', 'dev-tester', 30, 8],
       ['preset-dev-reviewer', 'dev-reviewer', 40, 8],
     ]
     for (const [entryId, presetId, order, count] of rows) {
@@ -123,14 +123,14 @@ describe('cordis.patch.yml preset 注册', () => {
     }
   })
 
-  it('dev-leader 保留 tool-subagent 与 browser，且 agentPreset 兜底 dev-tester', () => {
+  it('dev-leader 保留 tool-subagent，且 agentPreset 兜底 dev-tester', () => {
     const plugins = presetPlugins('dev-leader')
     const subagent = plugins.find((item) => item.id === 'tool-subagent')
     expect(subagent).toBeDefined()
     expect(subagent?.config?.agentPreset).toBe('dev-tester')
     expect(subagent?.config?.allowedAgentPresets).toEqual(['dev-developer', 'dev-reviewer', 'dev-tester'])
     expect(subagent?.config?.maxDepth).toBe(1)
-    expect(plugins.some((item) => item.id === 'browser-leader')).toBe(true)
+    // 浏览器工具由宿主层的 dsh-browser-native 提供，本包 preset 里不再挂
   })
 
   it('顶层 tool-subagent 覆盖与 dev-leader 内一致', () => {

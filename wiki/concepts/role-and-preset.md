@@ -18,7 +18,7 @@
 
 结论四：Dev 域的会话权限在宿主层切换：`dev-domain` 只对「组成 preset 属于 dev 四个身份、且不是子会话」的会话设 `danger-full-access`。子会话的权限由 dsh 在派生时按父会话继承（父是 `danger-full-access`，子也是）——这一点已确认接受，别再写成「子 agent 不继承」，见 `decisions` 的 ADR-7。
 
-结论五：每个 preset 的工具面由它自己的 `plugins` 列表决定，角色差异（task-tools 档位、browser、子 agent 方式、compaction 组）全在这一层，不进人设正文。
+结论五：每个 preset 的工具面由它自己的 `plugins` 列表决定，角色差异（task-tools 档位、子 agent 方式、compaction 组）全在这一层，不进人设正文。
 
 ## 锚点
 
