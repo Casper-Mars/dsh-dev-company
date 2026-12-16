@@ -38,7 +38,7 @@
 ## 规则
 
 1. `skills/` 是唯一 Skill 来源；新增或删除 Skill 时同步 `src/roles/<role>/domain.ts`、`scripts/verify-install.mjs`、`scripts/compat-probe.mjs`、测试断言与 README。
-2. 每个 Skill 的 frontmatter 只有 `name` / `description` / `whenToUse` 三个单行字段，`name` 等于目录名。**模型只读得到 `description`**（dsh 的技能目录只渲染它，`whenToUse` 不进模型上下文），所以触发条件与「不用于」边界必须写进 `description`；`description` 与 `src/roles/<role>/domain.ts` 的声明逐字一致（测试钉着）。
+2. 每个 Skill 的 frontmatter 只有 `name` / `description` 两个单行字段，`name` 等于目录名。**`description` 是模型唯一看得到的字段**（dsh 的技能目录只渲染它），所以触发条件与「不用于」边界都写进这一行；领域清单 `src/roles/<role>/domain.ts` 只存 `name` 与目录，不重复存 `description`（测试钉着清单里没有多余字段）。
 3. `cordis.patch.yml` 只保留一个 insert；每个 preset 必须挂 compaction 组；顶层插件 id 唯一。
 4. persona 必须由 preset 层 assets 插件注册（`deployment:persona-prefix`），不回到宿主层注入。
 5. 默认 preset 是 `cto`（`agent-preset-registry.default`）。

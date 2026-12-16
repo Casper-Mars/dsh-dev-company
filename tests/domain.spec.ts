@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { parseFirmwareSkillMarkdown } from '../src/firmware.js'
+import { buildFirmwareSkillRegistration, parseFirmwareSkillMarkdown } from '../src/firmware.js'
 import { CTO_DOMAIN } from '../src/roles/cto/domain.js'
 import { PM_DOMAIN } from '../src/roles/pm/domain.js'
 import { DEV_DOMAIN } from '../src/roles/dev/domain.js'
@@ -50,35 +50,22 @@ describe('领域 Skill 清单', () => {
         const parsed = parseFirmwareSkillMarkdown(raw, skill.dir)
         expect(parsed.name).toBe(skill.name)
         expect(parsed.description.length).toBeGreaterThan(0)
+        expect(parsed.description).not.toContain('\n')
         expect(parsed.content.trim().length).toBeGreaterThan(0)
-        expect(skill.description.length).toBeGreaterThan(0)
       }
     }
   })
 
-  it('声明侧 description 与 frontmatter 逐字一致（模型只看得到声明侧那一份，漂了不报错）', () => {
+  it('注册信息里的 description 就是 frontmatter 那一句（领域清单不再存描述，没有第二处可漂）', () => {
     for (const [role, domain] of Object.entries(DOMAINS)) {
       for (const skill of domain.skills) {
         const raw = readFileSync(path.join(skill.dir, 'SKILL.md'), 'utf8')
         const parsed = parseFirmwareSkillMarkdown(raw, skill.dir)
-        expect(parsed.description, `${role}/${skill.name} 的 description 两处不一致`).toBe(skill.description)
+        expect(buildFirmwareSkillRegistration(skill).description, `${role}/${skill.name}`).toBe(parsed.description)
+        // 领域清单只留 name 与 dir——这是「description 只在 skill 里」的机检落点
+        expect(Object.keys(skill).sort()).toEqual(['dir', 'name'])
       }
     }
-  })
-
-  it('whenToUse 写了边界，description 也必须写（模型看不到 whenToUse，边界会丢）', () => {
-    let checked = 0
-    for (const [role, domain] of Object.entries(DOMAINS)) {
-      for (const skill of domain.skills) {
-        const raw = readFileSync(path.join(skill.dir, 'SKILL.md'), 'utf8')
-        const parsed = parseFirmwareSkillMarkdown(raw, skill.dir)
-        if (!/不用于|不用/.test(parsed.whenToUse)) continue
-        checked += 1
-        expect(/不用于|不用/.test(skill.description), `${role}/${skill.name} 的边界只写在 whenToUse 里`).toBe(true)
-      }
-    }
-    // 防空转：当前有几条 whenToUse 写了边界，就至少得查过几条
-    expect(checked).toBeGreaterThan(0)
   })
 
   it('四份 persona 非空且以 # 标题开头', () => {

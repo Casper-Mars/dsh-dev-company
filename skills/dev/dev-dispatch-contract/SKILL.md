@@ -1,7 +1,6 @@
 ---
 name: dev-dispatch-contract
-description: Leader 派发契约：11 字段上下文卡片（含行为清单与验收分级）、切分任务规则、preset 选择表、Developer/Tester 边界、派发即结束本轮与失败回报格式。
-whenToUse: 准备调用 subagent 派发任务之前，或收到子 agent 回报需要核对格式时使用。
+description: Leader 派发契约：11 字段上下文卡片（含行为清单与验收分级）、切分任务规则、preset 选择表、Developer/Tester 边界、派发即结束本轮与失败回报格式。准备调用 subagent 派发任务之前，或收到子 agent 回报需要核对格式时使用。
 ---
 
 # 派发契约

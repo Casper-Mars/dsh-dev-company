@@ -1,7 +1,6 @@
 ---
 name: cto-harness-audit
 description: 审查 Agent Harness 层是否覆盖开发、构建、测试、部署所需的工具能力，输出缺口与通过/不通过结论。只要用户提到 harness 审查、工具链覆盖、Agent 开发环境能力评估，就使用本技能。不用于具体技术选型或实施方案设计。
-whenToUse: harness 审查、工具链覆盖评估、Agent 开发环境能力盘点时使用；不用于技术选型与方案设计。
 ---
 
 # Agent Harness 审查

@@ -1,7 +1,6 @@
 ---
 name: react
-description: React 技术栈（package.json + react 依赖 + vite/next/CRA）：环境准备、构建、typecheck、组件测试与 e2e 命令、通过口径、失败判据与按栈评审要点。
-whenToUse: 目标仓库有 react 依赖与前端构建器、需要确定构建 / 静态检查 / 组件测试 / e2e 命令或按栈评审组件与数据层时加载。
+description: React 技术栈（package.json + react 依赖 + vite/next/CRA）：环境准备、构建、typecheck、组件测试与 e2e 命令、通过口径、失败判据与按栈评审要点。目标仓库有 react 依赖与前端构建器、需要确定构建 / 静态检查 / 组件测试 / e2e 命令或按栈评审组件与数据层时加载。
 ---
 
 # React 技术栈

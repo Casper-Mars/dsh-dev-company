@@ -1,7 +1,6 @@
 ---
 name: go
-description: Go 技术栈（go.mod）：环境准备与缓存兜底、构建、gofmt/go vet、go test 命令、通过口径、失败判据与按栈评审要点。
-whenToUse: 目标仓库根有 go.mod、需要确定构建 / 静态检查 / 测试命令或按栈评审分层与错误处理时加载。
+description: Go 技术栈（go.mod）：环境准备与缓存兜底、构建、gofmt/go vet、go test 命令、通过口径、失败判据与按栈评审要点。目标仓库根有 go.mod、需要确定构建 / 静态检查 / 测试命令或按栈评审分层与错误处理时加载。
 ---
 
 # Go 技术栈

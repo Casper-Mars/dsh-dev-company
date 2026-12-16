@@ -1,7 +1,6 @@
 ---
 name: pm-launch
 description: 写发布说明、做发布检查、决定灰度与回滚、准备销售与客服赋能材料时使用。不用于代码发布执行与 CI 配置。
-whenToUse: 写 release notes、发布前检查、灰度与回滚方案、发布赋能时使用；不用于代码发布执行与 CI 配置。
 ---
 
 # 发布与 GTM

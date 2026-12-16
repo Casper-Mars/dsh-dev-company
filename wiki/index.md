@@ -8,7 +8,7 @@
 |---|---|---|
 | [role-and-preset](concepts/role-and-preset.md) | 四个角色、七个 preset 各是什么，谁能派给谁，默认哪个 | `cordis.patch.yml#insert[id=agent-preset-registry]` |
 | [two-layer-model](concepts/two-layer-model.md) | 为什么人设只留路由、栈命令只住进栈 Skill | `tests/knowledge-layering.spec.ts#PERSONA_FORBIDDEN_COMMANDS` |
-| [skill-anatomy](concepts/skill-anatomy.md) | 一条 Skill 长什么样：frontmatter 三字段、只读、什么时候读它 | `src/firmware.ts#parseFirmwareSkillMarkdown` |
+| [skill-anatomy](concepts/skill-anatomy.md) | 一条 Skill 长什么样：frontmatter 两字段、只读、什么时候读它 | `src/firmware.ts#parseFirmwareSkillMarkdown` |
 | [dispatch-model](concepts/dispatch-model.md) | Leader 怎么派活：卡片字段、切分任务规则、preset 选择表、元操作与交付动作的界线 | `skills/dev/dev-dispatch-contract/SKILL.md#步骤` |
 | [evidence-and-gates](concepts/evidence-and-gates.md) | 四类证据、证据分级、省略要留痕，评审与独立验收的分工 | `skills/dev/dev-quality-gate/SKILL.md#独立证据（默认不可省）` |
 | [platform-independence](concepts/platform-independence.md) | 为什么卡片与 Skill 里不许出现平台工具名 | `package.json#peerDependencies` |

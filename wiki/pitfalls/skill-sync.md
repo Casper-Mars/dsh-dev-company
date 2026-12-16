@@ -16,7 +16,7 @@
   - 漏 `compat-probe.mjs`：测试断言探针侧清单与随包自检侧清单逐项相等，且当前为 47 项——两份有一份漏改就红。
   - 漏 `src/roles/dev/skills.ts`：那个 preset 面上看不见这条 Skill，或取名字时抛错。
   - 漏 README 与知识库家族页：没有机检兜底，只能靠人看，是最容易漂的两处。
-- 边界：新增 Skill 还要过 frontmatter 三条硬要求（见 `modules/skill-loader`），且 Skill 是只读文档、不写可执行入口。别为了对齐数量去改测试的期望值——数量断言是规则 1 的机检落点，改它等于把规则删了。
+- 边界：新增 Skill 还要过 frontmatter 两条硬要求（见 `modules/skill-loader`），且 Skill 是只读文档、不写可执行入口。别为了对齐数量去改测试的期望值——数量断言是规则 1 的机检落点，改它等于把规则删了。
 
 ## 锚点
 

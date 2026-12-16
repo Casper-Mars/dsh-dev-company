@@ -1,7 +1,6 @@
 ---
 name: uiux-prototype
 description: 产出确定性效果图：三视口 × 状态矩阵，作为人工验收与视觉回归的依据。已有设计契约与 tokens、需要出图时使用。
-whenToUse: 已有设计实例与 tokens，需要出截图供人工验收或做视觉回归时。
 ---
 
 # 出图：mock → 三视口 × 状态

@@ -3,7 +3,7 @@
 
 ## ADR-1 Skill 唯一来源
 
-- 决定：`skills/<role>/<skill>/SKILL.md` 是 Skill 正文的唯一来源；领域清单只存元数据（name / description / dir），正文由加载器按路径现读。
+- 决定：`skills/<role>/<skill>/SKILL.md` 是 Skill 正文的唯一来源；领域清单只存元数据（name / dir），正文由加载器按路径现读。
 - 代价：增删一条 Skill 要在多处同步（领域清单、随包自检、探针、测试、README、知识库家族页）；改正文是改文件不是改代码，静态检查抓不到正文里的过时描述。
 - 可逆性：部分不可逆（随包发布与资产自检都按这条口径，退回去要把正文搬回 `src/` 并改加载器）。
 - 护栏：`AGENTS.md` 规则 1；随包自检的角色清单与领域清单逐项一致的断言；`pnpm verify:install` 的 78 项。

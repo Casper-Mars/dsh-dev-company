@@ -14,7 +14,7 @@
 - 「Skill 没加载」先读注册期的 warn，四条含义不同：
   - `ctx.skills` 缺失或不支持注册 → 整批跳过注册，启动继续，日志里会说有多少个 Skill 在会话中不可见；
   - 跳过 N 个领域 Skill（声明内重名 / 注册表已有同名）→ 是去重，不是丢失；
-  - 固件 SKILL 缺少 YAML frontmatter、缺 `whenToUse` 等非空字段、声明名与 frontmatter.name 不一致 → 解析阶段直接抛错；
+  - 固件 SKILL 缺少 YAML frontmatter、缺 `name` / `description` 等非空字段、声明名与 frontmatter.name 不一致 → 解析阶段直接抛错；
   - 若报的是「读不到文件」→ 路径口径问题，见 `pitfalls/build-paths`。
 - 「人设没注入」只看一条 warn：preset scope 缺少 systemPrompt 服务时 persona 降级为不注入，Skill 注册不受影响。这不是 Skill 的问题，去查 systemPrompt 服务。
 - 「会话权限没切」看两条 warn：agents 服务不可用（跳过对已存在 agent 的切换）、或切换时抛错（日志里带 preset id）。子 agent 本来就不在切换范围内。

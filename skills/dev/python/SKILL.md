@@ -1,7 +1,6 @@
 ---
 name: python
 description: Python 技术栈（pyproject.toml / requirements.txt）：虚拟环境与锁文件、构建、ruff/mypy、pytest 命令、通过口径、失败判据与按栈评审要点。
-whenToUse: 目标仓库根有 pyproject.toml 或 requirements.txt、需要确定环境 / 静态检查 / 测试命令或按栈评审异常与安全时加载。
 ---
 
 # Python 技术栈

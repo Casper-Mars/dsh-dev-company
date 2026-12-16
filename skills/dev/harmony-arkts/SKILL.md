@@ -1,7 +1,6 @@
 ---
 name: harmony-arkts
-description: 鸿蒙 ArkTS 技术栈（build-profile.json5 / oh-package.json5）：DevEco 环境与降级口径、hvigorw 构建与测试、通过口径、失败判据与按栈评审要点。
-whenToUse: 目标仓库是 HarmonyOS / OpenHarmony 工程、需要确定构建 / 测试命令或按栈评审状态管理与权限时加载。
+description: 鸿蒙 ArkTS 技术栈（build-profile.json5 / oh-package.json5）：DevEco 环境与降级口径、hvigorw 构建与测试、通过口径、失败判据与按栈评审要点。目标仓库是 HarmonyOS / OpenHarmony 工程、需要确定构建 / 测试命令或按栈评审状态管理与权限时加载。
 ---
 
 # 鸿蒙 ArkTS 技术栈

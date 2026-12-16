@@ -1,7 +1,6 @@
 ---
 name: react-ui
-description: 前端 UI 专项（组件契约 / 状态模型 / 可访问性 + L0/L1 黑盒验收）：起 dev server、切视口、截图看图、判定是否升 L2，以及组件代码的按栈评审要点。
-whenToUse: 改动落在组件 / 样式 / 设计契约（tsx、jsx、vue、css、stories、design token），需要打开看一眼或评审组件契约与可访问性时加载。
+description: 前端 UI 专项（组件契约 / 状态模型 / 可访问性 + L0/L1 黑盒验收）：起 dev server、切视口、截图看图、判定是否升 L2，以及组件代码的按栈评审要点。改动落在组件 / 样式 / 设计契约（tsx、jsx、vue、css、stories、design token），需要打开看一眼或评审组件契约与可访问性时加载。
 ---
 
 # 前端 UI 专项（非技术栈路由目标）

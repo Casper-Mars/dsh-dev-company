@@ -1,7 +1,6 @@
 ---
 name: node-ts
-description: Node / TypeScript 技术栈（package.json、无前端框架）：环境准备、构建、typecheck、vitest/jest 命令、通过口径、失败判据与按栈评审要点。
-whenToUse: 目标仓库根有 package.json 且没有前端框架依赖、需要确定构建 / 静态检查 / 测试命令或按栈评审时加载。
+description: Node / TypeScript 技术栈（package.json、无前端框架）：环境准备、构建、typecheck、vitest/jest 命令、通过口径、失败判据与按栈评审要点。目标仓库根有 package.json 且没有前端框架依赖、需要确定构建 / 静态检查 / 测试命令或按栈评审时加载。
 ---
 
 # Node / TypeScript 技术栈

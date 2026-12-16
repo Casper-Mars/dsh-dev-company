@@ -9,7 +9,7 @@
 
 ## 结论
 
-- 正文只有一处：Skill 正文是 `skills/<role>/<skill>/SKILL.md`，四个角色的 Skill 清单写在 `src/roles/<role>/domain.ts`（如 `DEV_DOMAIN`），清单只存元数据（name / description / dir），正文不内联进 `src/`。人设正文在 `src/roles/<role>/persona.ts`；dev Leader 是例外——正文是同目录下的 `persona/LEADER.md`，由 `persona.ts` 读入后导出。
+- 正文只有一处：Skill 正文是 `skills/<role>/<skill>/SKILL.md`，四个角色的 Skill 清单写在 `src/roles/<role>/domain.ts`（如 `DEV_DOMAIN`），清单只存元数据（name / dir），正文不内联进 `src/`。人设正文在 `src/roles/<role>/persona.ts`；dev Leader 是例外——正文是同目录下的 `persona/LEADER.md`，由 `persona.ts` 读入后导出。
 - 注册发生在 preset 层，不在宿主层。工厂 `createAssetsPlugin` 接三个入参（插件 id、该 preset 的 Skill 清单、可选 persona），做两件事：给了 persona 就往 system prompt 里挂一段 `deployment:persona-prefix`（段序沿用宿主的 `DEPLOYMENT_PERSONA_PREFIX` 位置）；无论如何都把这批 Skill 注册进 `ctx.skills`，dispose 时按 LIFO 反注册。
 - 那批 Skill 的正文是注册时才读的：清单里只有 `dir`，加载器按 `dir/SKILL.md` 现读现解析（细节见 `modules/skill-loader`）。
 - 每个 preset 的第一个子插件就是对口角色的 assets 子路径插件（7 个 preset 对应 7 个 `assets/<角色>`）；dev 的四个 preset 共用 `DEV_DOMAIN` 的 18 条 Skill，各自只取自己面内那几条，名字写错由 `pickSkills` 直接抛错。

@@ -11,8 +11,6 @@ import type { SkillRegistration } from '@deepseek-ai/dsh-skill'
 
 export interface FirmwareSkill {
   readonly name: string
-  /** 声明侧的一句话描述（缺省时用 frontmatter.description）。 */
-  readonly description?: string
   readonly dir?: string
   readonly markdown?: string
 }
@@ -27,7 +25,6 @@ const FRONTMATTER_PATTERN = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?/
 export interface ParsedFirmwareSkill {
   readonly name: string
   readonly description: string
-  readonly whenToUse: string
   readonly content: string
 }
 
@@ -65,7 +62,7 @@ export function parseFirmwareSkillMarkdown(
     if (key !== '') fields.set(key, value)
   }
 
-  for (const key of ['name', 'description', 'whenToUse'] as const) {
+  for (const key of ['name', 'description'] as const) {
     const value = fields.get(key)?.trim()
     if (value === undefined || value === '') {
       throw new Error(`[dsh-dev-company] 固件 SKILL "${source}" 的 frontmatter 缺少非空字段 "${key}"`)
@@ -75,7 +72,6 @@ export function parseFirmwareSkillMarkdown(
   return {
     name: (fields.get('name') as string).trim(),
     description: (fields.get('description') as string).trim(),
-    whenToUse: (fields.get('whenToUse') as string).trim(),
     content: normalized.slice(match[0].length),
   }
 }
@@ -111,8 +107,7 @@ export function buildFirmwareSkillRegistration(skill: FirmwareSkill): SkillRegis
 
   return {
     name: skill.name,
-    description: skill.description ?? parsed.description,
-    whenToUse: parsed.whenToUse,
+    description: parsed.description,
     path,
     source: 'runtime',
     resourceBase: { kind: 'directory', path: dirname(path) },

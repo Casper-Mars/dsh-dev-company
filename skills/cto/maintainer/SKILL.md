@@ -1,7 +1,6 @@
 ---
 name: maintainer
-description: 仓库维护分诊：把 issue / 缺陷 / 小改动分成答疑、修复、需求、不做四类，按证据门槛决定出口，并约束对外动作。
-whenToUse: 用户让你检查、处理、修复、回复或关闭仓库 issue（GitHub issue / bug 报告 / 小改动请求）时，先读本 skill 再动手。
+description: 仓库维护分诊：把 issue / 缺陷 / 小改动分成答疑、修复、需求、不做四类，按证据门槛决定出口，并约束对外动作。用户让你检查、处理、修复、回复或关闭仓库 issue（GitHub issue / bug 报告 / 小改动请求）时，先读本 skill 再动手。
 ---
 
 # 技术维护分诊（CTO 入口）

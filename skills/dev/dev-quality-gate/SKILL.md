@@ -1,7 +1,6 @@
 ---
 name: dev-quality-gate
-description: 交付质量门：交付齐备性与代码评审（reviewer）和独立验收（Tester）的分工、按仓库脚本跑三件套、Tester 独立重跑、报告模板与 blocker/major/minor 判定。
-whenToUse: 收到子 agent 产物或 Tester 报告、准备 commit、准备把任务标为完成时使用。
+description: 交付质量门：交付齐备性与代码评审（reviewer）和独立验收（Tester）的分工、按仓库脚本跑三件套、Tester 独立重跑、报告模板与 blocker/major/minor 判定。收到子 agent 产物或 Tester 报告、准备 commit、准备把任务标为完成时使用。
 ---
 
 # 质量闸门

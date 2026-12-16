@@ -1,7 +1,6 @@
 ---
 name: dev-worktree-git
-description: 两级分支规范：项目集成分支 feature/<project_id> 收口，每个开发任务一条 task/<任务号> 分支与独立 worktree；任务 PR 合入项目分支，收尾一个 PR 合入默认分支。
-whenToUse: 项目立项建集成分支、开发任务开工建任务 worktree、任务交付开 PR、项目收尾与清理时使用。
+description: 两级分支规范：项目集成分支 feature/<project_id> 收口，每个开发任务一条 task/<任务号> 分支与独立 worktree；任务 PR 合入项目分支，收尾一个 PR 合入默认分支。项目立项建集成分支、开发任务开工建任务 worktree、任务交付开 PR、项目收尾与清理时使用。
 ---
 
 # 两级分支与 Git 规范

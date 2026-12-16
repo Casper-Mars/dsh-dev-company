@@ -1,7 +1,6 @@
 ---
 name: dev-ui-review
-description: 按风险抽样核对 UI 实现与设计契约：默认抽 3 点（主路径/极端态/移动断点），token、状态、对比度、可访问性；输出 file:line 偏差与 blocker/major/minor 分级。不用于功能回归与性能测试。
-whenToUse: 验收 UI 交付、对照 design_ref 检查实现偏差时使用；不用于功能回归与性能测试。
+description: 按风险抽样核对 UI 实现与设计契约：默认抽 3 点（主路径/极端态/移动断点），token、状态、对比度、可访问性；输出 file:line 偏差与 blocker/major/minor 分级。验收 UI 交付、对照 design_ref 检查实现偏差时使用。不用于功能回归与性能测试。
 ---
 
 # UI 一致性审查（抽样取证）

@@ -1,7 +1,6 @@
 ---
 name: uiux-design-review
 description: 设计评审与打分：按 rubric 检查结构、token 使用、状态覆盖、可访问性与反 AI-slop，产出可执行的修改清单。设计完成、合并前或验收实现时使用。
-whenToUse: 设计稿自检、他人评审、合并前把关，或验收 dev 实现与设计是否一致时。
 ---
 
 # 设计评审：把「看着不错」变成「逐条可查」
