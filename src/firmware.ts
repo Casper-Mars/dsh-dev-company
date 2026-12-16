@@ -6,12 +6,11 @@
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { SkillRegistration } from '@deepseek-ai/dsh-skill'
 
 export interface FirmwareSkill {
   readonly name: string
-  readonly dir?: string
+  readonly dir: string
   readonly markdown?: string
 }
 
@@ -76,15 +75,11 @@ export function parseFirmwareSkillMarkdown(
   }
 }
 
-export function firmwareSkillDir(name: string): string {
-  return fileURLToPath(new URL(`../skills/${name}`, import.meta.url))
-}
-
-export function firmwareSkillPath(name: string, dir = firmwareSkillDir(name)): string {
+export function firmwareSkillPath(name: string, dir: string): string {
   return join(dir, SKILL_FILE)
 }
 
-export function loadFirmwareMarkdown(name: string, dir?: string): string {
+export function loadFirmwareMarkdown(name: string, dir: string): string {
   const path = firmwareSkillPath(name, dir)
   try {
     return readFileSync(path, 'utf8')
@@ -95,7 +90,7 @@ export function loadFirmwareMarkdown(name: string, dir?: string): string {
 }
 
 export function buildFirmwareSkillRegistration(skill: FirmwareSkill): SkillRegistration {
-  const dir = skill.dir ?? firmwareSkillDir(skill.name)
+  const dir = skill.dir
   const path = firmwareSkillPath(skill.name, dir)
   const markdown = skill.markdown ?? loadFirmwareMarkdown(skill.name, dir)
   const parsed = parseFirmwareSkillMarkdown(markdown, path)

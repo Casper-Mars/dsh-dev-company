@@ -12,12 +12,13 @@
 # 三层判据：
 #   1. 安装准入：dsh 用包自带的 engines.dsh / peerDependencies 判定兼容性，
 #      不满足会直接拒绝安装并打印 requirements（这是 manifest 层）；
-#   2. patch 组合：`dsh --profile <p> --dump-config` 能把四条装配证据组进配置树：
+#   2. patch 组合：`dsh --profile <p> --dump-config` 能把装配证据组进配置树：
 #      preset 注册表（agent-preset-registry）、注册表默认值（default: cto）、
-#      唯一 agent preset（preset-cto）与 preset 首项资产插件（cto-assets）
+#      7 个 agent preset（preset-cto / preset-pm / preset-uiux / preset-dev-*）、
+#      以及各 preset 的首项资产插件（@casper-mars/dsh-dev-company/assets/<角色>）
 #      （这是装配层，schema 变更会在这里炸）；
-#   3. 运行时装配：冷启动 profile，断言 skills 服务契约可用、1 个 agent preset（cto）
-#      已注册且为主会话默认、该 preset 声明的子插件列表含 dsh-agent-cto/assets
+#   3. 运行时装配：冷启动 profile，断言 skills 服务契约可用、7 个 agent preset 已注册且
+#      默认 preset 为 cto、每个 preset 声明的子插件列表含对口 assets 与 compaction 组
 #      （经 `agentPresets/read` 读回；这是运行层，服务契约变更 / 模块解析失败会在这里暴露）。
 #
 # 退出码：全部目标通过为 0，任一目标失败为 1，用法错误为 2。

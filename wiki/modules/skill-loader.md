@@ -23,6 +23,6 @@
 - `src/firmware.ts#parseFirmwareSkillMarkdown` — frontmatter 正则、两字段必填、content 切片与报错文案
 - `src/firmware.ts#buildFirmwareSkillRegistration` — 声明名与 frontmatter.name 的一致性检查、source / resourceBase / invocation
 - `src/firmware.ts#SKILL_FILE` — 文件名常量：bundle 解析认的就是这个文件名
-- `src/firmware.ts#firmwareSkillDir` — `dir` 缺省时按模块位置推 Skill 目录
+- `src/firmware.ts#firmwareSkillPath` — 正文路径拼法：`<dir>/SKILL.md`（`dir` 必填，清单给）
 - `src/plugin.ts#registerDomainFirmwareSkills` — 把计划落到 `ctx.skills`：缺服务降级、失败原子回滚、warn 文案
 - `AGENTS.md#规则` — 规则 2：frontmatter 两字段单行，name 等于目录名

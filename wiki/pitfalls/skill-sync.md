@@ -16,6 +16,7 @@
   - 漏 `compat-probe.mjs`：测试断言探针侧清单与随包自检侧清单逐项相等，且当前为 47 项——两份有一份漏改就红。
   - 漏 `src/roles/dev/skills.ts`：那个 preset 面上看不见这条 Skill，或取名字时抛错。
   - 漏 README 与知识库家族页：没有机检兜底，只能靠人看，是最容易漂的两处。
+- 随包辅助文件（assets / references）不靠手写清单守：`tests/skill-references.spec.ts` 从 SKILL.md 正文反推——正文点到的文件必须存在，目录里的辅助 md 也必须被正文点到（防断链与孤立文件）。`pnpm verify:install` 的手写清单仍守着 47 份 SKILL.md + 31 个文件的底线，两者互补。
 - 边界：新增 Skill 还要过 frontmatter 两条硬要求（见 `modules/skill-loader`），且 Skill 是只读文档、不写可执行入口。别为了对齐数量去改测试的期望值——数量断言是规则 1 的机检落点，改它等于把规则删了。
 
 ## 锚点
@@ -29,3 +30,4 @@
 - `src/roles/dev/skills.ts#pickSkills` — 名字取不到就抛错的入口
 - `AGENTS.md#规则` — 规则 1：`skills/` 是唯一来源，增删要同步的那几处
 - `README.md#内容` — 各角色 Skill 数（纯人工同步）
+- `tests/skill-references.spec.ts` — 辅助文件引用完整性的机检（文件级锚点）

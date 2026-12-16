@@ -20,7 +20,7 @@
 - `src/roles/dev/persona.ts#LEADER_PERSONA` — 人设正文按模块相对路径读入，双路径语义的样板
 - `scripts/copy-assets.mjs#collectAssets` — 搬哪些资源：`src/**` 下扩展名为 `.md` 的文件
 - `scripts/copy-assets.mjs#copyAssetIdempotent` — 先写临时文件再 rename 的幂等写法
-- `src/firmware.ts#firmwareSkillDir` — Skill 目录按模块位置推（源码态 / 编译态同解）
+- `src/firmware.ts#firmwareSkillPath` — 正文路径 = `<dir>/SKILL.md`；`dir` 由领域清单给，不再按模块位置猜
 - `src/roles/cto/domain.ts#skillDir` — 领域清单里的同类路径推导
 - `package.json#files` — 发布清单覆盖 `dist-server/**/*.md` 与 `skills/`
 - `package.json#main` — 产物入口指向 `dist-server/index.js`

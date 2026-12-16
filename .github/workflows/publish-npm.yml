@@ -30,6 +30,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test
+      - run: pnpm verify:install
+      - run: pnpm lint:wiki
       - id: ver
         name: 读取包名与版本
         run: |

@@ -71,15 +71,8 @@ export function peekService(ctx: Context, serviceName: string): unknown {
   return readService(ctx, serviceName)
 }
 
-interface SkillDefinitionLike {
-  readonly name?: string
-  readonly provider?: string
-  readonly content?: string
-}
-
 interface SkillRegistryLike {
   register(skill: SkillRegistration): () => void
-  get?(name: string): Promise<SkillDefinitionLike | undefined>
 }
 
 function readSkillRegistry(ctx: Context): SkillRegistryLike | undefined {
@@ -116,45 +109,6 @@ function describeSkipped(skipped: readonly SkippedFirmwareSkill[]): string {
     .join('、')
 }
 
-function verifyRegistrationWinner(
-  registry: SkillRegistryLike,
-  registration: SkillRegistration,
-  logger: DomainLogger,
-): void {
-  const get = registry.get
-  if (typeof get !== 'function') return
-
-  let pending: Promise<SkillDefinitionLike | undefined>
-  try {
-    pending = Promise.resolve(get.call(registry, registration.name))
-  } catch {
-    return
-  }
-
-  void pending.then(
-    (found) => {
-      if (found === undefined) {
-        logger.warn(`固件 Skill "${registration.name}" 注册后仍不可见（skills.get() 返回 undefined）`)
-        return
-      }
-      if (typeof found.provider === 'string' && found.provider !== 'runtime') {
-        logger.warn(
-          `同名 Skill "${registration.name}" 已由 provider "${found.provider}" 提供，领域固件版本未生效（保留已有条目）`,
-        )
-        return
-      }
-      if (typeof found.content === 'string' && found.content !== registration.content) {
-        logger.warn(
-          `同名 Skill "${registration.name}" 的正文与领域固件版本不一致（可能已被其它来源抢先注册），保留已有条目`,
-        )
-      }
-    },
-    () => {
-      // 核验是尽力而为：`get()` 失败不应影响安装。
-    },
-  )
-}
-
 /**
  * 把领域声明的 Skill 静态注册进 `ctx.skills`；中途失败原子回滚，调用方按 LIFO 反注册。
  */
@@ -162,7 +116,6 @@ export function registerDomainFirmwareSkills(
   ctx: Context,
   skills: readonly FirmwareSkill[] | undefined,
   logger: DomainLogger = createDomainLogger(readService(ctx, 'logger'), 'dsh-dev-company'),
-  options: { readonly verifyWinner?: boolean } = {},
 ): Array<() => void> {
   const registry = readSkillRegistry(ctx)
   if (registry === undefined) {
@@ -191,7 +144,6 @@ export function registerDomainFirmwareSkills(
       unregisters.push(unregister)
       registered.push(registration.name)
       claimed.add(registration.name)
-      if (options.verifyWinner ?? true) verifyRegistrationWinner(registry, registration, logger)
     }
   } catch (error) {
     const rolledBack: string[] = []

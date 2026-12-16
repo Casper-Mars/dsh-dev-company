@@ -71,6 +71,7 @@ jobs:
       - run: pnpm build
       - run: pnpm test
       - run: pnpm verify:install
+      - run: pnpm lint:wiki
       - name: 发布内容清单
         run: npm pack --dry-run
 

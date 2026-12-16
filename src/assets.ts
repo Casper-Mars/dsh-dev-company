@@ -50,9 +50,7 @@ export function createAssetsPlugin(
       }
 
       ctx.effect(() => {
-        const unregisters = registerDomainFirmwareSkills(ctx, skills, logger, {
-          verifyWinner: false,
-        })
+        const unregisters = registerDomainFirmwareSkills(ctx, skills, logger)
 
         return () => {
           for (let index = unregisters.length - 1; index >= 0; index -= 1) {
