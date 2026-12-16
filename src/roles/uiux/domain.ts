@@ -24,10 +24,6 @@ export interface UIUXSkill {
 export interface UIUXDomain {
   /** 领域标识。 */
   readonly id: 'uiux'
-  /** 领域版本（与 package.json 版本解耦，随领域契约变更递增）。 */
-  readonly version: string
-  /** 展示名。 */
-  readonly displayName: string
   /** 设计师人设正文（主会话常驻）。 */
   readonly personaMarkdown: string
   /** 领域提供的全部 Skill（单一列表，顺序稳定便于 review diff）。 */
@@ -47,8 +43,6 @@ function skill(name: string): UIUXSkill {
 /** `uiux` 领域：8 个只读 Skill + 设计师人设。 */
 export const UIUX_DOMAIN: UIUXDomain = {
   id: 'uiux',
-  version: '0.1.0',
-  displayName: 'UI/UX Domain',
   personaMarkdown: UIUX_PERSONA,
   skills: [
     skill('uiux-discovery'),

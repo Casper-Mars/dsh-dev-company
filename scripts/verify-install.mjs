@@ -1,6 +1,6 @@
 /**
- * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 48 个领域 Skill 的
- * `SKILL.md` 与 CTO 角色的随包文件齐全且非空。
+ * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 47 个领域 Skill 的
+ * `SKILL.md` 与清单里列的随包文件齐全且非空。不接受任何参数。
  *
  * 检查目标是**包内**资产，与是否安装到 profile 无关。
  * 退出码：全 PASS 为 0，有 FAIL 为 1，参数 / 环境错误为 2。
@@ -165,9 +165,6 @@ export function verifyInstall({ skillsRoot, source = 'package' }) {
 
 export function formatReport(result) {
   const lines = [`# verify-install：skills=${result.skillsRoot} 来源=${result.source}`]
-  if (result.source === 'assets') {
-    lines.push(`# 手工资产目录核查（--assets）：${result.skillsRoot}`)
-  }
   for (const item of result.checks) {
     lines.push(
       item.ok
@@ -183,38 +180,16 @@ export function exitCode(result) {
   return result.ok ? 0 : 1
 }
 
-export function resolveSkillsRoot({ assets, repoRoot, cwd = process.cwd() }) {
-  if (assets) return { skillsRoot: path.resolve(cwd, assets), source: 'assets' }
-  return { skillsRoot: path.join(repoRoot, 'skills'), source: 'package' }
-}
-
-function parseArgs(argv) {
-  const options = {}
-  for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]
-    if (flag !== '--assets') throw new Error(`未知参数 "${flag}"（可用：--assets <dir>）`)
-    const value = argv[index + 1]
-    if (!value || value.startsWith('--')) throw new Error(`参数 "${flag}" 缺少取值`)
-    options.assets = value
-    index += 1
-  }
-  return options
-}
-
 export function main(argv) {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-  let options
-  try {
-    options = parseArgs(argv)
-  } catch (error) {
-    console.error(`[verify-install] ${describeError(error)}`)
+  if (argv.length > 0) {
+    console.error(`[verify-install] 未知参数 "${argv[0]}"：本命令不接受参数，每次检查包内 skills/`)
     return 2
   }
 
-  const targets = resolveSkillsRoot({ ...options, repoRoot })
+  const targets = { skillsRoot: path.join(repoRoot, 'skills'), source: 'package' }
   if (!isDir(targets.skillsRoot)) {
-    const label = targets.source === 'assets' ? '--assets 指定的目录' : '包内 skills 目录'
-    console.error(`[verify-install] ${label}不存在：${targets.skillsRoot}`)
+    console.error(`[verify-install] 包内 skills 目录不存在：${targets.skillsRoot}`)
     return 2
   }
 

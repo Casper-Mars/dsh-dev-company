@@ -6,8 +6,6 @@
     "rootDir": "src",
     "declaration": true,
     "declarationDir": "dist-server/types",
-    "declarationMap": true,
-    "sourceMap": true,
     "types": ["node"]
   },
   "include": ["src/**/*.ts"],

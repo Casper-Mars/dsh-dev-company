@@ -24,10 +24,6 @@ export interface PMSkill {
 export interface PMDomain {
   /** 领域标识。 */
   readonly id: 'pm'
-  /** 领域版本（与 package.json 版本解耦，随领域契约变更递增）。 */
-  readonly version: string
-  /** 展示名。 */
-  readonly displayName: string
   /** PM 人设正文（主会话常驻）。 */
   readonly personaMarkdown: string
   /** 领域提供的全部 Skill（单一列表，顺序稳定便于 review diff）。 */
@@ -47,8 +43,6 @@ function skill(name: string): PMSkill {
 /** `pm` 领域：11 个只读 Skill + PM 人设。 */
 export const PM_DOMAIN: PMDomain = {
   id: 'pm',
-  version: '0.5.0',
-  displayName: 'PM Domain',
   personaMarkdown: PM_PERSONA,
   skills: [
     skill('pm-discovery'),

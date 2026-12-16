@@ -1,8 +1,8 @@
 /**
  * 资源搬运脚本：把 `tsc` 不会产出的资源带进 `dist-server/`。
  *
- * 1. 仓库根的 `cordis.patch.yml` 复制到 `dist-server/cordis.patch.yml`；
- * 2. `src/**` 下的 Markdown（人设等）按原相对路径复制，保证编译态路径语义一致。
+ * 把 `src/**` 下的 Markdown（人设等）按原相对路径复制到 `dist-server/`，
+ * 保证编译态路径语义一致。`cordis.patch.yml` 只留包根一份（`dsh.bundle.patch` 与 `exports` 都指它）。
  */
 import {
   existsSync,
@@ -63,14 +63,6 @@ for (const rel of collectAssets(srcDir)) {
   const to = path.join(outDir, rel)
   copyAssetIdempotent(from, to)
   console.log(`[dsh-dev-company] ${path.relative(root, from)} -> ${path.relative(root, to)}`)
-  count += 1
-}
-
-const patch = path.join(root, 'cordis.patch.yml')
-if (existsSync(patch)) {
-  const to = path.join(outDir, 'cordis.patch.yml')
-  copyAssetIdempotent(patch, to)
-  console.log(`[dsh-dev-company] cordis.patch.yml -> ${path.relative(root, to)}`)
   count += 1
 }
 

@@ -24,10 +24,6 @@ export interface CTOSkill {
 export interface CTODomain {
   /** 领域标识。 */
   readonly id: 'cto'
-  /** 领域版本（与 package.json 版本解耦，随领域契约变更递增）。 */
-  readonly version: string
-  /** 展示名。 */
-  readonly displayName: string
   /** CTO 人设正文（主会话常驻）。 */
   readonly personaMarkdown: string
   /** 领域提供的全部 Skill（单一列表，顺序稳定便于 review diff）。 */
@@ -47,8 +43,6 @@ function skill(name: string): CTOSkill {
 /** `cto` 领域：12 个只读 Skill + CTO 人设。 */
 export const CTO_DOMAIN: CTODomain = {
   id: 'cto',
-  version: '0.5.0',
-  displayName: 'CTO Domain',
   personaMarkdown: CTO_PERSONA,
   skills: [
     skill('cto-adr'),

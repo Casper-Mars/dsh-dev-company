@@ -61,7 +61,6 @@
     "dist-server/**/*.js",
     "dist-server/types/**/*.d.ts",
     "dist-server/**/*.md",
-    "dist-server/cordis.patch.yml",
     "scripts/verify-install.mjs",
     "skills/",
     "cordis.patch.yml"
