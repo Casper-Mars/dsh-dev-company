@@ -9,7 +9,7 @@
 
 ## 结论
 
-- 环境侧的故障（容器、挂载、端口、镜像）先看 `dev-environment` 的「常见故障与处置」表，那是本页的前置；本页只管角色包自身。
+- 环境侧的故障（容器、挂载、端口、镜像）先看 `dev-environment` 的按需参考 `references/troubleshooting.md`，那是本页的前置；本页只管角色包自身。
 - 「装了没生效」分两步查：① profile 层有没有把装配组起来——看 `dsh --profile <p> --dump-config` 里的四条装配证据（注册表、默认 preset、7 个 preset、assets 插件），这正是 `pnpm compat` 组合层在查的东西；② 运行时有没有报 warn。别拿 `pnpm verify:install` 当生效证据，它查的是包内资产。
 - 「Skill 没加载」先读注册期的 warn，四条含义不同：
   - `ctx.skills` 缺失或不支持注册 → 整批跳过注册，启动继续，日志里会说有多少个 Skill 在会话中不可见；
@@ -23,7 +23,7 @@
 
 ## 锚点
 
-- `skills/dev/dev-environment/SKILL.md#常见故障与处置` — 环境侧故障（容器 / 挂载 / 端口 / 镜像）的症状与处置表
+- `skills/dev/dev-environment/references/troubleshooting.md` — 环境侧故障（容器 / 挂载 / 端口 / 镜像）的症状与处置表（文件级锚点）
 - `src/plugin.ts#registerDomainFirmwareSkills` — Skill 注册的降级、去重 warning 与原子回滚
 - `src/firmware.ts#parseFirmwareSkillMarkdown` — 解析失败的报错文案
 - `src/assets.ts#createAssetsPlugin` — persona 降级那条 warn 的出处

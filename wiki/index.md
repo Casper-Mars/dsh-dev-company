@@ -35,7 +35,7 @@
 | [install](ops/install.md) | 怎么装、依赖范围怎么声明、装完怎么确认真的生效 | `package.json#engines.dsh` |
 | [publish](ops/publish.md) | 推 main 之后发生什么，发布内容清单里有什么 | `package.json#files` |
 | [compat](ops/compat.md) | 兼容探测怎么跑：每日巡检、版本矩阵、不兼容时怎么冒出信号 | `package.json#scripts.compat` |
-| [troubleshooting](ops/troubleshooting.md) | 装了没生效、Skill 没加载、断言红了，各先看什么 | `skills/dev/dev-environment/SKILL.md#常见故障与处置` |
+| [troubleshooting](ops/troubleshooting.md) | 装了没生效、Skill 没加载、断言红了，各先看什么 | `skills/dev/dev-environment/references/troubleshooting.md` |
 
 ## 陷阱
 

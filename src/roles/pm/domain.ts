@@ -75,7 +75,7 @@ export const PM_DOMAIN: PMDomain = {
     ),
     skill(
       'pm-metrics',
-      '定义产品指标与口径、设计 A/B 实验、做上线读数时使用。只要用户提到指标、北极星、漏斗、实验、留存、转化或 readout，就使用本技能。',
+      '定义产品指标与口径、设计 A/B 实验、做上线读数时使用。只要用户提到指标、北极星、漏斗、实验、留存、转化或 readout，就使用本技能。不用于财务报表与基础设施监控。',
     ),
     skill(
       'pm-competitive',

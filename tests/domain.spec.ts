@@ -56,6 +56,31 @@ describe('领域 Skill 清单', () => {
     }
   })
 
+  it('声明侧 description 与 frontmatter 逐字一致（模型只看得到声明侧那一份，漂了不报错）', () => {
+    for (const [role, domain] of Object.entries(DOMAINS)) {
+      for (const skill of domain.skills) {
+        const raw = readFileSync(path.join(skill.dir, 'SKILL.md'), 'utf8')
+        const parsed = parseFirmwareSkillMarkdown(raw, skill.dir)
+        expect(parsed.description, `${role}/${skill.name} 的 description 两处不一致`).toBe(skill.description)
+      }
+    }
+  })
+
+  it('whenToUse 写了边界，description 也必须写（模型看不到 whenToUse，边界会丢）', () => {
+    let checked = 0
+    for (const [role, domain] of Object.entries(DOMAINS)) {
+      for (const skill of domain.skills) {
+        const raw = readFileSync(path.join(skill.dir, 'SKILL.md'), 'utf8')
+        const parsed = parseFirmwareSkillMarkdown(raw, skill.dir)
+        if (!/不用于|不用/.test(parsed.whenToUse)) continue
+        checked += 1
+        expect(/不用于|不用/.test(skill.description), `${role}/${skill.name} 的边界只写在 whenToUse 里`).toBe(true)
+      }
+    }
+    // 防空转：当前有几条 whenToUse 写了边界，就至少得查过几条
+    expect(checked).toBeGreaterThan(0)
+  })
+
   it('四份 persona 非空且以 # 标题开头', () => {
     expect(CTO_DOMAIN.personaMarkdown.startsWith('# ')).toBe(true)
     expect(PM_DOMAIN.personaMarkdown.startsWith('# ')).toBe(true)
