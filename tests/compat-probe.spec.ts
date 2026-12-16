@@ -16,9 +16,9 @@ import { EXPECTED_SKILLS as VERIFY_SKILLS } from '../scripts/verify-install.mjs'
 const PATCH_FILE = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url))
 
 describe('compat-probe 清单一致性', () => {
-  it('Skill 清单与 verify-install 一致（49 项）', () => {
+  it('Skill 清单与 verify-install 一致（48 项）', () => {
     expect(EXPECTED_SKILLS).toEqual(VERIFY_SKILLS)
-    expect(EXPECTED_SKILLS).toHaveLength(49)
+    expect(EXPECTED_SKILLS).toHaveLength(48)
   })
 
   it('7 个 preset 与 cordis.patch.yml 及默认值一致', () => {

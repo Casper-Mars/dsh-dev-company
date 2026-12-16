@@ -137,7 +137,7 @@ describe('preset 层资产插件', () => {
   it('缺少 systemPrompt 时不阻断 Skill 注册', () => {
     const skills = createSkillRegistry()
     applyPmAssets(new FakeCtx({ skills }) as never)
-    expect(skills.entries.size).toBe(11)
+    expect(skills.entries.size).toBe(10)
   })
 })
 

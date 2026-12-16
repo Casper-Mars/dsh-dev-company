@@ -49,7 +49,7 @@ function skill(name: string, description: string): PMSkill {
 /** `pm` 领域：11 个只读 Skill + PM 人设。 */
 export const PM_DOMAIN: PMDomain = {
   id: 'pm',
-  version: '0.4.0',
+  version: '0.5.0',
   displayName: 'PM Domain',
   personaMarkdown: PM_PERSONA,
   skills: [
@@ -84,10 +84,6 @@ export const PM_DOMAIN: PMDomain = {
     skill(
       'pm-launch',
       '写发布说明、做发布检查、决定灰度与回滚、准备销售与客服赋能材料时使用。不用于代码发布执行与 CI 配置。',
-    ),
-    skill(
-      'pm-repo-ops',
-      '收到 GitHub 仓库事件、处理 issue 与 PR、回复社区、维护需求池标签时使用。不评审代码、不合并 PR、不承诺排期。',
     ),
     skill(
       'pm-stakeholder',

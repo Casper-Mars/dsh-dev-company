@@ -18,7 +18,7 @@ export const ROLE_SKILLS = {
   ],
   pm: [
     'pm-discovery', 'pm-prd', 'pm-brief', 'pm-prioritize', 'pm-handoff', 'pm-metrics',
-    'pm-competitive', 'pm-launch', 'pm-repo-ops', 'pm-stakeholder', 'pm-retro',
+    'pm-competitive', 'pm-launch', 'pm-stakeholder', 'pm-retro',
   ],
   dev: [
     'dev-environment', 'dev-dispatch-contract', 'dev-quality-gate', 'dev-worktree-git',

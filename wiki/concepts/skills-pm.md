@@ -51,12 +51,6 @@
 - 什么时候读：写 release notes、发布前检查、灰度与回滚方案、发布赋能时。
 - 边界：不做代码发布执行与 CI 配置。
 
-### pm-repo-ops
-
-- 干什么：收到 GitHub 仓库事件时处理 issue 与 PR、回复社区、维护需求池标签、写 release note 条目。
-- 什么时候读：收到仓库巡检摘要或 webhook 事件、处理新 issue / 评论 / PR、回复社区时。
-- 边界：不评审代码、不合并 PR、不承诺排期。
-
 ### pm-stakeholder
 
 - 干什么：准备决策材料（决策备忘录）、写周报、处理跨部门冲突、组织评审会。
@@ -79,8 +73,7 @@
 - `skills/pm/pm-metrics/SKILL.md` — pm-metrics 的正文来源
 - `skills/pm/pm-competitive/SKILL.md` — pm-competitive 的正文来源
 - `skills/pm/pm-launch/SKILL.md` — pm-launch 的正文来源
-- `skills/pm/pm-repo-ops/SKILL.md` — pm-repo-ops 的正文来源
 - `skills/pm/pm-stakeholder/SKILL.md` — pm-stakeholder 的正文来源
 - `skills/pm/pm-retro/SKILL.md` — pm-retro 的正文来源
-- `src/roles/pm/domain.ts#PM_DOMAIN` — 11 条 Skill 的元数据清单
-- `tests/domain.spec.ts` — 数量 12 / 11 / 18 / 8 与清单一致的机检
+- `src/roles/pm/domain.ts#PM_DOMAIN` — 10 条 Skill 的元数据清单
+- `tests/domain.spec.ts` — 数量 12 / 10 / 18 / 8 与清单一致的机检

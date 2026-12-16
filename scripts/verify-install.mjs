@@ -1,5 +1,5 @@
 /**
- * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 49 个领域 Skill 的
+ * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 48 个领域 Skill 的
  * `SKILL.md` 与 CTO 角色的随包文件齐全且非空。
  *
  * 检查目标是**包内**资产，与是否安装到 profile 无关。
@@ -35,7 +35,6 @@ export const ROLE_SKILLS = {
     'pm-metrics',
     'pm-competitive',
     'pm-launch',
-    'pm-repo-ops',
     'pm-stakeholder',
     'pm-retro',
   ],
@@ -71,7 +70,7 @@ export const ROLE_SKILLS = {
   ],
 }
 
-/** 期望的 49 个领域 Skill，路径形如 `cto/cto-adr`。 */
+/** 期望的 48 个领域 Skill，路径形如 `cto/cto-adr`。 */
 export const EXPECTED_SKILLS = Object.entries(ROLE_SKILLS).flatMap(([role, names]) =>
   names.map((name) => `${role}/${name}`),
 )

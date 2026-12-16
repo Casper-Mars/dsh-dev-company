@@ -13,7 +13,7 @@
 | [evidence-and-gates](concepts/evidence-and-gates.md) | 四类证据、证据分级、省略要留痕，评审与独立验收的分工 | `skills/dev/dev-quality-gate/SKILL.md#独立证据（默认不可省）` |
 | [platform-independence](concepts/platform-independence.md) | 为什么卡片与 Skill 里不许出现平台工具名 | `package.json#peerDependencies` |
 | [skills-cto](concepts/skills-cto.md) | CTO 的 12 条 Skill：每条干什么、什么时候读、边界在哪 | `skills/cto/cto-adr/SKILL.md` |
-| [skills-pm](concepts/skills-pm.md) | PM 的 11 条 Skill：每条干什么、什么时候读、边界在哪 | `skills/pm/pm-prd/SKILL.md` |
+| [skills-pm](concepts/skills-pm.md) | PM 的 10 条 Skill：每条干什么、什么时候读、边界在哪 | `skills/pm/pm-prd/SKILL.md` |
 | [skills-dev](concepts/skills-dev.md) | Dev 的 18 条 Skill：每条干什么、什么时候读、边界在哪 | `skills/dev/dev-dispatch-contract/SKILL.md` |
 | [skills-uiux](concepts/skills-uiux.md) | UI/UX 的 8 条 Skill：每条干什么、什么时候读、边界在哪 | `skills/uiux/uiux-discovery/SKILL.md` |
 
