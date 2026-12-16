@@ -12,15 +12,15 @@
 - 一条 Skill 要被列名的地方：正文目录 `skills/<role>/<skill>/SKILL.md`；领域清单 `src/roles/<role>/domain.ts`；随包资产自检 `scripts/verify-install.mjs` 的 `ROLE_SKILLS`；运行时探针 `scripts/compat-probe.mjs` 的 `ROLE_SKILLS`；`README.md` 的内容表（各角色 Skill 数）；dev 还有一份预设面清单 `src/roles/dev/skills.ts`（Leader / Developer / Tester / Reviewer 各一条）。知识库侧的落点是角色家族页 `concepts/skills-<role>`。
 - 漏掉会怎样：
   - 漏 `domain.ts`：按名单取 Skill 的地方会直接抛「未知的领域 Skill」；领域清单的数量与逐项一致性断言红。
-  - 漏 `verify-install.mjs`：`pnpm verify:install` 报 FAIL（缺文件或计数漂）；测试钉着 48 + 13 + 18 = 79 这个总数与 79/79 的结果。
-  - 漏 `compat-probe.mjs`：测试断言探针侧清单与随包自检侧清单逐项相等，且当前为 48 项——两份有一份漏改就红。
+  - 漏 `verify-install.mjs`：`pnpm verify:install` 报 FAIL（缺文件或计数漂）；测试钉着 47 + 13 + 18 = 78 这个总数与 78/78 的结果。
+  - 漏 `compat-probe.mjs`：测试断言探针侧清单与随包自检侧清单逐项相等，且当前为 47 项——两份有一份漏改就红。
   - 漏 `src/roles/dev/skills.ts`：那个 preset 面上看不见这条 Skill，或取名字时抛错。
   - 漏 README 与知识库家族页：没有机检兜底，只能靠人看，是最容易漂的两处。
 - 边界：新增 Skill 还要过 frontmatter 三条硬要求（见 `modules/skill-loader`），且 Skill 是只读文档、不写可执行入口。别为了对齐数量去改测试的期望值——数量断言是规则 1 的机检落点，改它等于把规则删了。
 
 ## 锚点
 
-- `scripts/verify-install.mjs#ROLE_SKILLS` — 48 条 Skill 的角色分组清单（随包自检的判据）
+- `scripts/verify-install.mjs#ROLE_SKILLS` — 47 条 Skill 的角色分组清单（随包自检的判据）
 - `scripts/compat-probe.mjs#ROLE_SKILLS` — 探针侧同名清单，两份必须逐项相等
 - `scripts/verify-install.mjs#EXPECTED_CHECK_COUNT` — 检查项总数随 Skill 数联动的算法
 - `scripts/verify-install.mjs#EXPECTED_SKILLS` — 展平等比的期望清单（`role/skill` 形态）

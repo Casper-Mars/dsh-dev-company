@@ -132,4 +132,4 @@
 - `skills/dev/python/SKILL.md` — python 的正文来源
 - `skills/dev/harmony-arkts/SKILL.md` — harmony-arkts 的正文来源
 - `src/roles/dev/domain.ts#DEV_DOMAIN` — 18 条 Skill 的元数据清单
-- `tests/domain.spec.ts` — 数量 12 / 10 / 18 / 8 与清单一致的机检
+- `tests/domain.spec.ts` — 数量 12 / 10 / 18 / 7 与清单一致的机检

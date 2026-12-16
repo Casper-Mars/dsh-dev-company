@@ -23,9 +23,9 @@
 
 ### uiux-design-system
 
-- 干什么：搭建设计系统：语义 token（颜色 / 间距 / 圆角 / 阴影 / 字体）、组件契约与变体、状态矩阵。
-- 什么时候读：风格已定，需要产出 tokens、组件契约、状态矩阵，或为某个页面 / 组件补规范时。
-- 边界：先有语义再有数值；不产出效果图（那是 uiux-prototype）。
+- 干什么：搭建设计系统：语义 token（颜色 / 间距 / 圆角 / 阴影 / 字体）、组件契约与变体、状态矩阵，以及交付契约（design_ref 与 design/ 六项齐不齐）。
+- 什么时候读：风格已定，需要产出 tokens、组件契约、状态矩阵，为某个页面 / 组件补规范，或要确认交付物是否齐全时。
+- 边界：先有语义再有数值；不产出效果图（那是 uiux-prototype）；拆任务、派发与实现验收不由本角色做。
 
 ### uiux-prototype
 
@@ -38,12 +38,6 @@
 - 干什么：前端设计的品味层：字体选择、动效、背景与主题，专治千篇一律的 AI 味。
 - 什么时候读：界面已经能用但「一看就是 AI 做的」、缺品牌感，或要做落地页 / 营销页需要更强视觉表达时。
 - 边界：只做品味层（字体 / 动效 / 背景 / 主题），不替代 uiux-discovery 的定位与 uiux-design-system 的规范。
-
-### uiux-handoff
-
-- 干什么：设计交接契约：design_ref、屏与状态清单、验收口径，以及 dev 实现与 Tester 核对的一致性规则。
-- 什么时候读：设计完成准备提交 design 卡、拆 dev 卡、或验收 dev 实现时。
-- 边界：只定交接契约与验收口径，不做前端实现与功能验收。
 
 ### uiux-design-review
 
@@ -59,7 +53,6 @@
 - `skills/uiux/uiux-design-system/SKILL.md` — uiux-design-system 的正文来源
 - `skills/uiux/uiux-prototype/SKILL.md` — uiux-prototype 的正文来源
 - `skills/uiux/uiux-frontend-design/SKILL.md` — uiux-frontend-design 的正文来源
-- `skills/uiux/uiux-handoff/SKILL.md` — uiux-handoff 的正文来源
 - `skills/uiux/uiux-design-review/SKILL.md` — uiux-design-review 的正文来源
-- `src/roles/uiux/domain.ts#UIUX_DOMAIN` — 8 条 Skill 的元数据清单
-- `tests/domain.spec.ts` — 数量 12 / 10 / 18 / 8 与清单一致的机检
+- `src/roles/uiux/domain.ts#UIUX_DOMAIN` — 7 条 Skill 的元数据清单
+- `tests/domain.spec.ts` — 数量 12 / 10 / 18 / 7 与清单一致的机检

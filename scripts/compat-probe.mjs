@@ -28,7 +28,7 @@ export const ROLE_SKILLS = {
   ],
   uiux: [
     'uiux-discovery', 'uiux-pro', 'uiux-design-system', 'uiux-frontend-design',
-    'uiux-wireframe', 'uiux-prototype', 'uiux-design-review', 'uiux-handoff',
+    'uiux-wireframe', 'uiux-prototype', 'uiux-design-review',
   ],
 }
 

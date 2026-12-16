@@ -63,7 +63,7 @@ export const UIUX_DOMAIN: UIUXDomain = {
     ),
     skill(
       'uiux-design-system',
-      '搭建设计系统：语义 token（颜色/间距/圆角/阴影/字体）、组件契约与变体、状态矩阵。需要把视觉方向落成可复用、可交接的规范时使用。',
+      '搭建设计系统：语义 token（颜色/间距/圆角/阴影/字体）、组件契约与变体、状态矩阵，以及交付契约（design_ref 与 design/ 六项齐不齐）。把视觉方向落成可复用、可交接的规范，或要确认交付物是否齐全时使用。',
     ),
     skill(
       'uiux-frontend-design',
@@ -80,10 +80,6 @@ export const UIUX_DOMAIN: UIUXDomain = {
     skill(
       'uiux-design-review',
       '设计评审与打分：按 rubric 检查结构、token 使用、状态覆盖、可访问性与反 AI-slop，产出可执行的修改清单。设计完成、合并前或验收实现时使用。',
-    ),
-    skill(
-      'uiux-handoff',
-      '设计交接契约：design_ref、屏与状态清单、验收口径，以及 dev 实现与 tester 核对的一致性规则。提交 design 卡、拆 dev 卡或验收实现时使用。',
     ),
   ],
 }

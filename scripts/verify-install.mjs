@@ -66,7 +66,6 @@ export const ROLE_SKILLS = {
     'uiux-wireframe',
     'uiux-prototype',
     'uiux-design-review',
-    'uiux-handoff',
   ],
 }
 
