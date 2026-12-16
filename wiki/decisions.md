@@ -57,6 +57,14 @@
 - 护栏：`tests/plugin.spec.ts` 的「子 agent 不由本插件切权限」用例保证不对子会话重复 set；继承本身没有机检，只有这条 ADR 记着。
 - 来源：2026-12-16 用户拍板（保持现状、接受继承）。
 
+## ADR-8 平台工具插件移出本包
+
+- 决定：7 个 preset 不再挂 `echuan-tools`；本包不带平台适配层，也不要求 `echuan` 服务在场。下游要用平台工具，在 profile 里自己挂。
+- 代价：角色会话没有那 21 个 `echuan_*` 工具（收件箱、认领、上报、建项目 / 任务、产品等）；依赖平台动作的流程由下游兜。
+- 可逆性：可逆——把三档 `echuan-tools` 挂回对应 preset 即可，但那样等于回到「依赖平台」。
+- 护栏：`tests/patch.spec.ts` 的每 preset 插件数断言；`tests/platform-terms.spec.ts` 把 `echuan` 列为禁用词（扫描包含 `cordis.patch.yml`）。
+- 来源：2026-12-16 用户拍板（本包独立，不依赖 echuan 平台）。
+
 ## 锚点
 
 - `AGENTS.md#规则` — 六条硬约束的规则原文（本页多条 ADR 的护栏锚点）
@@ -69,3 +77,4 @@
 - `tests/knowledge-layering.spec.ts#prefixOf` — ADR-2 的预算护栏
 - `scripts/verify-install.mjs#ROLE_SKILLS` — ADR-1 的清单护栏
 - `src/host.ts#apply` — ADR-7 的落点：dev 会话权限切换的入口
+- `cordis.patch.yml#insert[id=preset-cto].config.plugins` — ADR-8 的落点：preset 插件清单里没有平台插件

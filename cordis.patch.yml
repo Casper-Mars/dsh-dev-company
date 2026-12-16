@@ -30,8 +30,6 @@
             name: "@deepseek-ai/dsh-agent-tool-presentation"
             config:
               mode: ptc
-          - id: echuan-tools
-            name: "@casper-mars/dsh-echuan/tools/leader"
           - id: task-tools
             name: "@casper-mars/dsh-agent-base/tools/task-leader"
           - id: tool-fs
@@ -120,8 +118,6 @@
             name: "@deepseek-ai/dsh-agent-tool-presentation"
             config:
               mode: ptc
-          - id: echuan-tools
-            name: "@casper-mars/dsh-echuan/tools/requester"
           - id: task-tools
             name: "@casper-mars/dsh-agent-base/tools/task-readonly"
           - id: tool-fs
@@ -208,8 +204,6 @@
             name: "@deepseek-ai/dsh-agent-tool-presentation"
             config:
               mode: ptc
-          - id: echuan-tools
-            name: "@casper-mars/dsh-echuan/tools/requester"
           - id: task-tools
             name: "@casper-mars/dsh-agent-base/tools/task-readonly"
           - id: tool-fs
@@ -296,8 +290,6 @@
             name: "@deepseek-ai/dsh-agent-tool-presentation"
             config:
               mode: ptc
-          - id: echuan-tools
-            name: "@casper-mars/dsh-echuan/tools/leader"
           - id: task-tools
             name: "@casper-mars/dsh-agent-base/tools/task-readonly"
           - id: tool-fs
@@ -360,8 +352,6 @@
             name: "@deepseek-ai/dsh-agent-tool-presentation"
             config:
               mode: ptc
-          - id: echuan-tools
-            name: "@casper-mars/dsh-echuan/tools/readonly"
           - id: tool-fs
             name: "@deepseek-ai/dsh-tool-fs"
           - id: tool-bash
@@ -409,8 +399,6 @@
             name: "@deepseek-ai/dsh-agent-tool-presentation"
             config:
               mode: ptc
-          - id: echuan-tools
-            name: "@casper-mars/dsh-echuan/tools/readonly"
           - id: tool-fs
             name: "@deepseek-ai/dsh-tool-fs"
           - id: tool-bash
@@ -458,8 +446,6 @@
             name: "@deepseek-ai/dsh-agent-tool-presentation"
             config:
               mode: ptc
-          - id: echuan-tools
-            name: "@casper-mars/dsh-echuan/tools/readonly"
           - id: tool-fs
             name: "@deepseek-ai/dsh-tool-fs"
           - id: tool-bash

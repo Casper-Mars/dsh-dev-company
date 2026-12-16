@@ -12,7 +12,7 @@
 - 外层固定两条：一个 `insert`（装 9 项）+ 一个顶层 `tool-subagent` 覆盖。顶层再多别的条目、或出现第二个 insert，`tests/patch.spec.ts` 立刻红。
 - insert 的顺序是被钉住的：`dev-domain` → `agent-preset-registry` → 7 个 preset（cto / pm / uiux / dev-leader / dev-developer / dev-tester / dev-reviewer）。默认 preset 写在注册表那一项的 `config.default` 上，值为 `cto`。
 - 每个 preset 必须挂一个 compaction 组，组内恰好三个子插件 `compaction-basic` / `command-compact` / `tool-result-pruner`；组是 cordis group、带 isolate。少一组、少一个子插件都红。
-- 每个 preset 的第一个子插件是对口的 assets 子路径插件，之后是工具面与分组。每个 preset 都有的工具面：presentation、平台工具（`echuan-tools`，按 preset 分三套，见 `pitfalls/platform-coupling`）、任务工具、fs / bash / jobs / skill / todo（`compaction` 组见上一条，也是每个 preset 都有）。
+- 每个 preset 的第一个子插件是对口的 assets 子路径插件，之后是工具面与分组。每个 preset 都有的工具面：presentation、fs / bash / jobs / skill / todo（`compaction` 组见上一条，也是每个 preset 都有）；`task-tools`（dsh-agent-base 的调度工具）只在 cto / pm / uiux / dev-leader 有；平台工具面本包不挂（见 `pitfalls/platform-coupling`）。
 - 按 preset 不同的那几处：`tool-web` 与 `tool-schedule`、以及 `planning` / `workflow` 两个分组只在 cto / pm / uiux 面里；子 agent 工具面是 cto / pm / uiux 挂 `tool-subagent-fork`，dev-leader 挂 `tool-subagent` 与 `tool-subagent-control`，三个 dev 子 agent preset 没有这一面；浏览器插件只有 dev 侧三种——`browser-leader`（dev-leader）、`browser-dev`（dev-developer）、`browser-tester`（dev-tester），dev-reviewer 与 cto / pm / uiux 面里都没有。
 - 四个 dev preset 的人设都由各自的 assets 子路径插件注册（`dev-assets-*`，文本在 `src/roles/dev/persona/*.md`）；patch 里不再有 `dsh-persona` 插件，符合规则 4「persona 由 preset 层 assets 插件注册」。
 - 插件 id 唯一（`AGENTS.md#规则` 规则 3）；测试按 id 取插件，缺一个就红。所以加插件要落进那唯一一个 insert 数组、按现有顺序插，别在顶层再开一条。

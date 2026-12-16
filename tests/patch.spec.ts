@@ -73,13 +73,13 @@ describe('cordis.patch.yml preset 注册', () => {
 
   it('7 个 preset 的 id / order / 工具面数量', () => {
     const rows: Array<[string, string, number, number]> = [
-      ['preset-cto', 'cto', 10, 16],
-      ['preset-pm', 'pm', 10, 15],
-      ['preset-uiux', 'uiux', 10, 15],
-      ['preset-dev-leader', 'dev-leader', 10, 13],
-      ['preset-dev-developer', 'dev-developer', 20, 10],
-      ['preset-dev-tester', 'dev-tester', 30, 10],
-      ['preset-dev-reviewer', 'dev-reviewer', 40, 9],
+      ['preset-cto', 'cto', 10, 15],
+      ['preset-pm', 'pm', 10, 14],
+      ['preset-uiux', 'uiux', 10, 14],
+      ['preset-dev-leader', 'dev-leader', 10, 12],
+      ['preset-dev-developer', 'dev-developer', 20, 9],
+      ['preset-dev-tester', 'dev-tester', 30, 9],
+      ['preset-dev-reviewer', 'dev-reviewer', 40, 8],
     ]
     for (const [entryId, presetId, order, count] of rows) {
       const config = byId(entryId).config as Record<string, unknown>

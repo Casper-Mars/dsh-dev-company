@@ -34,8 +34,7 @@ export const BANNED_TERMS = [
   '租约',
   '工作项',
   '平台任务',
-  'echuan_task_',
-  'echuan:',
+  'echuan',
 ] as const
 
 /** 白名单：文件 + 词 + 理由。现在为空——真有例外就往这里加并写明理由，别改断言。 */
