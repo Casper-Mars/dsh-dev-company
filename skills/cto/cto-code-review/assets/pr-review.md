@@ -1,7 +1,7 @@
 # PR 评审模板
 
 ```text
-结论：approve / comment / request changes
+结论：blocked / comment / ok
 范围：<改动文件数 / 核心模块>
 关联：<issue / PRD / 方案链接>
 

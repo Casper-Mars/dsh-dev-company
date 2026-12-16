@@ -115,4 +115,17 @@ describe('评审门禁：major 与 blocked 同权打回', () => {
     const both = lines.filter((line) => line.includes('打回 Developer'))
     expect(both, `${rel} 有「存在任一 major」但同一句没写打回：${lines.join(' | ')}`).not.toEqual([])
   })
+
+  it('评审结论词只有一套：blocked / comment / ok，不再出现 GitHub 那套词', () => {
+    const files = [
+      'skills/dev/dev-code-review/SKILL.md',
+      'skills/cto/cto-code-review/SKILL.md',
+      'skills/cto/cto-code-review/assets/pr-review.md',
+    ]
+    for (const rel of files) {
+      const body = readBody(rel)
+      expect(body, `${rel} 里没有 blocked / comment / ok`).toContain('blocked / comment / ok')
+      expect(body, `${rel} 里还在用 approve / request changes`).not.toMatch(/approve|request changes/)
+    }
+  })
 })

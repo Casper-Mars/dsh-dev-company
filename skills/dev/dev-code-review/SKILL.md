@@ -23,14 +23,14 @@ description: 提交前自审或评审同伴代码：正确性、边界、错误�
 3. **查逻辑**：主路径、边界、错误处理、并发、幂等。
 4. **查测试**：新增行为有测试；失败路径覆盖；测试没被削弱。
 5. **查安全**：输入校验、权限、密钥、日志脱敏。
-6. **给结论**：approve / comment / request changes；问题分 blocker / major / minor。
+6. **给结论**：blocked / comment / ok（存在任一 blocker 或 major → blocked，只有 minor 或建议 → comment，没有要改的 → ok）；问题分 blocker / major / minor。
 7. **写意见**：文件 + 行 + 问题 + 建议，一条一个点。
 
 ## 门禁
 
 | # | 门禁 | 通过线 | 不过怎么办 |
 |---|---|---|---|
-| 1 | 范围清楚 | 关联 AC，无越界 | request changes |
+| 1 | 范围清楚 | 关联 AC，无越界 | blocked |
 | 2 | 逻辑完整 | 主路径 + 边界 + 错误 | 补 |
 | 3 | 测试可信 | 新行为与失败路径覆盖 | 补测 |
 | 4 | 无调试残留 | 无 print / TODO / 临时文件 | 清理 |
@@ -40,7 +40,7 @@ description: 提交前自审或评审同伴代码：正确性、边界、错误�
 ## 输出契约
 
 ```text
-结论：approve / comment / request changes
+结论：blocked / comment / ok
 范围：<文件数 / 模块>
 问题：
 - [blocker] <文件:行> <问题> → <建议>
@@ -66,7 +66,7 @@ description: 提交前自审或评审同伴代码：正确性、边界、错误�
 - 评审意见没有文件与行。
 - 把架构问题当风格问题。
 - 要求改与本次无关的代码。
-- 没跑测试就 approve。
+- 没跑测试就给 ok。
 
 ## 交接
 

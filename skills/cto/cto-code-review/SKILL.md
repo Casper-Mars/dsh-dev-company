@@ -26,7 +26,7 @@ description: 从架构与风险角度评审 Pull Request 或代码变更：边�
 2. **看 diff 边界**：是否只改该改的；有无顺手重构、依赖升级、格式噪音。
 3. **逐维检查**：正确性、边界、错误处理、数据、接口契约、安全、性能、可观测性、测试。见 `references/review-dimensions.md`。
 4. **验测试**：新增行为有测试吗？失败路径覆盖吗？测试是否被削弱？
-5. **给结论**：approve / comment / request changes；问题分级 blocker / major / minor。
+5. **给结论**：blocked / comment / ok（存在任一 blocker 或 major → blocked，只有 minor 或建议 → comment，没有要改的 → ok）；问题分级 blocker / major / minor。
 6. **写评审**：按 `assets/pr-review.md` 输出，每条指到文件与行。
 
 ## 门禁
@@ -34,7 +34,7 @@ description: 从架构与风险角度评审 Pull Request 或代码变更：边�
 | # | 门禁 | 通过线 | 不过怎么办 |
 |---|---|---|---|
 | 1 | 目的明确 | 关联 issue / AC | 先问清 |
-| 2 | 范围受控 | 无越界改动 | request changes |
+| 2 | 范围受控 | 无越界改动 | blocked |
 | 3 | 维度完整 | 九维有结论 | 补看 |
 | 4 | 测试可信 | 新行为与失败路径有覆盖 | 要求补测 |
 | 5 | 问题可定位 | 文件 + 行 + 证据 | 重写意见 |
@@ -55,7 +55,7 @@ description: 从架构与风险角度评审 Pull Request 或代码变更：边�
 - 只留「LGTM」没有检查记录。
 - 把架构问题写成风格问题。
 - 要求作者改与 PR 无关的代码。
-- 没看测试就 approve。
+- 没看测试就给 ok。
 - 用「以后补测试」放行核心逻辑。
 
 ## 交接
