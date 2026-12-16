@@ -77,9 +77,9 @@ describe('cordis.patch.yml preset 注册', () => {
       ['preset-pm', 'pm', 10, 15],
       ['preset-uiux', 'uiux', 10, 15],
       ['preset-dev-leader', 'dev-leader', 10, 13],
-      ['preset-dev-developer', 'dev-developer', 20, 11],
-      ['preset-dev-tester', 'dev-tester', 30, 11],
-      ['preset-dev-reviewer', 'dev-reviewer', 40, 10],
+      ['preset-dev-developer', 'dev-developer', 20, 10],
+      ['preset-dev-tester', 'dev-tester', 30, 10],
+      ['preset-dev-reviewer', 'dev-reviewer', 40, 9],
     ]
     for (const [entryId, presetId, order, count] of rows) {
       const config = byId(entryId).config as Record<string, unknown>

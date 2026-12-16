@@ -41,7 +41,7 @@
 
 | 页面 | 一句话 | 主锚点 |
 |---|---|---|
-| [persona-budget](pitfalls/persona-budget.md) | 人设长度有硬上限，多一句就可能红 | `tests/knowledge-layering.spec.ts#PERSONA_PREFIXES` |
+| [persona-budget](pitfalls/persona-budget.md) | 人设长度有硬上限，多一句就可能红 | `tests/knowledge-layering.spec.ts#prefixOf` |
 | [patch-single-insert](pitfalls/patch-single-insert.md) | 装配只能有一个 insert，加插件要落在哪 | `tests/patch.spec.ts#INSERTS` |
 | [skill-sync](pitfalls/skill-sync.md) | 新增或删除一条 Skill 要同步的几处，漏一处哪里红 | `scripts/verify-install.mjs#ROLE_SKILLS` |
 | [build-paths](pitfalls/build-paths.md) | 源码态与编译态双路径的语义，改了资产怎么算生效 | `src/roles/dev/persona.ts#LEADER_PERSONA` |

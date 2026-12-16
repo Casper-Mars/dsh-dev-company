@@ -20,7 +20,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { parse } from 'yaml'
+import { DEVELOPER_PERSONA, REVIEWER_PERSONA, TESTER_PERSONA } from '../src/roles/dev/persona'
 import { LEADER_SKILLS } from '../src/roles/dev/skills'
 import { DEV_DOMAIN } from '../src/roles/dev/domain'
 import {
@@ -32,7 +32,6 @@ import {
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SKILLS_ROOT = path.join(REPO_ROOT, 'skills', 'dev')
-const PATCH_FILE = path.join(REPO_ROOT, 'cordis.patch.yml')
 const LEADER_FILE = path.join(REPO_ROOT, 'src/roles/dev/persona/LEADER.md')
 
 /** 读取某个 Skill 的模型可见正文（剥离 frontmatter）。 */
@@ -102,28 +101,18 @@ function paragraphsOf(text: string): string[] {
     .filter((block) => block.length >= 40)
 }
 
-/** 递归收集 YAML 里所有 `prefix` 文本（人设前缀就写在这三个字段上）。 */
-function collectPrefixes(node: unknown, out: string[] = []): string[] {
-  if (Array.isArray(node)) {
-    for (const item of node) collectPrefixes(item, out)
-    return out
-  }
-  if (node !== null && typeof node === 'object') {
-    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-      if (key === 'prefix' && typeof value === 'string') out.push(value)
-      else collectPrefixes(value, out)
-    }
-  }
-  return out
-}
-
-/** 三段 persona prefix（Developer / Tester / Reviewer），按首句的称呼定位。 */
-const PERSONA_PREFIXES = collectPrefixes(parse(readFileSync(PATCH_FILE, 'utf8')) as unknown)
+/** 三段子 agent 人设：原来住在 cordis.patch.yml 的 prefix，现在各自一个 md。 */
+const personaBySide = {
+  Developer: DEVELOPER_PERSONA,
+  Tester: TESTER_PERSONA,
+  Reviewer: REVIEWER_PERSONA,
+} as const
 
 function prefixOf(side: 'Developer' | 'Tester' | 'Reviewer'): string {
-  const hits = PERSONA_PREFIXES.filter((prefix) => prefix.includes(`你是 ${side} 子 agent`))
-  expect(hits, `cordis.patch.yml 里找不到 ${side} 的 persona prefix`).toHaveLength(1)
-  return hits[0] as string
+  const body = personaBySide[side]
+  expect(body.trim().length, `${side} 人设为空`).toBeGreaterThan(0)
+  expect(body, `${side} 人设首句不对`).toContain(`你是 ${side} 子 agent`)
+  return body
 }
 
 /** 人设层的三段 prefix 与 Leader 正文。 */

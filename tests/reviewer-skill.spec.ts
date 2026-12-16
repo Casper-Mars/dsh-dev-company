@@ -13,11 +13,10 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { parse } from 'yaml'
+import { REVIEWER_PERSONA } from '../src/roles/dev/persona'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SKILLS_ROOT = path.join(REPO_ROOT, 'skills', 'dev')
-const PATCH_FILE = path.join(REPO_ROOT, 'cordis.patch.yml')
 
 /** 读取某个 Skill 的模型可见正文（剥离 frontmatter）。 */
 function readSkillBody(name: string): string {
@@ -25,27 +24,11 @@ function readSkillBody(name: string): string {
   return raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
 }
 
-/** 递归收集 YAML 里所有 `prefix` 文本（人设前缀就写在这三个字段上）。 */
-function collectPrefixes(node: unknown, out: string[] = []): string[] {
-  if (Array.isArray(node)) {
-    for (const item of node) collectPrefixes(item, out)
-    return out
-  }
-  if (node !== null && typeof node === 'object') {
-    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-      if (key === 'prefix' && typeof value === 'string') out.push(value)
-      else collectPrefixes(value, out)
-    }
-  }
-  return out
-}
-
-/** Reviewer 的人设 prefix：角色细则、六段报告格式与边界都住这里。 */
+/** Reviewer 的人设：角色细则、六段报告格式与边界都住这里。 */
 function reviewerPersona(): string {
-  const hits = collectPrefixes(parse(readFileSync(PATCH_FILE, 'utf8')) as unknown)
-    .filter((prefix) => prefix.includes('你是 Reviewer 子 agent'))
-  expect(hits, 'cordis.patch.yml 里找不到 Reviewer 的 persona prefix').toHaveLength(1)
-  return hits[0] as string
+  expect(REVIEWER_PERSONA.trim().length, 'Reviewer 人设为空').toBeGreaterThan(0)
+  expect(REVIEWER_PERSONA, 'Reviewer 人设首句不对').toContain('你是 Reviewer 子 agent')
+  return REVIEWER_PERSONA
 }
 
 /** 引用 `dev-code-review` 的评审面：reviewer 人设 + 六份栈 skill 的评审要点。 */

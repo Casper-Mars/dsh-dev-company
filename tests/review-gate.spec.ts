@@ -13,21 +13,20 @@ import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { parse } from 'yaml'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 /**
  * 承载「评审结论 → 下一步」判据的正文；任一处漏改都会造成一处阻断、一处放行。
  *
- * 两层模型下 Reviewer 的细则住 persona（`cordis.patch.yml` 的 preset prefix），
+ * 两层模型下 Reviewer 的细则住 persona（`src/roles/dev/persona/REVIEWER.md`），
  * 不再有 `dev-role-reviewer` 这份 Skill。
  */
 const GATE_FILES = [
   'skills/dev/dev-quality-gate/SKILL.md',
   'skills/dev/dev-dispatch-contract/SKILL.md',
   'src/roles/dev/persona/LEADER.md',
-  'cordis.patch.yml',
+  'src/roles/dev/persona/REVIEWER.md',
 ] as const
 
 /**
@@ -41,27 +40,13 @@ const PRIMARY_GATE_FILES = [
   'src/roles/dev/persona/LEADER.md',
 ] as const
 
-/** 递归收集 YAML 里所有 `prefix` 文本。 */
-function collectPrefixes(node: unknown, out: string[] = []): string[] {
-  if (Array.isArray(node)) {
-    for (const item of node) collectPrefixes(item, out)
-    return out
-  }
-  if (node !== null && typeof node === 'object') {
-    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-      if (key === 'prefix' && typeof value === 'string') out.push(value)
-      else collectPrefixes(value, out)
-    }
-  }
-  return out
-}
+const REVIEWER_PERSONA_FILE = 'src/roles/dev/persona/REVIEWER.md'
 
-/** Reviewer 的人设段：评审结论 → 下一步的判据在这一段里。 */
+/** Reviewer 的人设：评审结论 → 下一步的判据在这份文件里。 */
 function reviewerPrefix(): string {
-  const hits = collectPrefixes(parse(readFileSync(path.join(REPO_ROOT, 'cordis.patch.yml'), 'utf8')) as unknown)
-    .filter((prefix) => prefix.includes('你是 Reviewer 子 agent'))
-  expect(hits, 'cordis.patch.yml 里找不到 Reviewer 的 persona prefix').toHaveLength(1)
-  return hits[0] as string
+  const body = readFileSync(path.join(REPO_ROOT, REVIEWER_PERSONA_FILE), 'utf8')
+  expect(body, 'Reviewer 人设首句不对').toContain('你是 Reviewer 子 agent')
+  return body
 }
 
 /** 旧口径：写作「major 不阻断，…交回 Developer」时就是放行通道。 */
@@ -97,7 +82,7 @@ describe('评审门禁：major 与 blocked 同权打回', () => {
     expect(body).toContain('存在任一 major')
   })
 
-  it('cordis.patch.yml 的 Reviewer 段内就写了「存在任一 major」与打回 Developer（按段，不放宽到整文件）', () => {
+  it('Reviewer 人设内就写了「存在任一 major」与打回 Developer（按人设文件，不放宽到整文件）', () => {
     const reviewers = reviewerPrefix()
     const body = normalize(reviewers)
     // 防空转：先证明拿到的确实是 Reviewer 段，而不是别的段。
@@ -110,17 +95,16 @@ describe('评审门禁：major 与 blocked 同权打回', () => {
     expect(lines.filter((line) => line.includes('打回 Developer'))).not.toEqual([])
   })
 
-  it('Reviewer 段之外的人设段不承担这条判据（防止把整文件当通过依据）', () => {
-    const others = collectPrefixes(parse(readFileSync(path.join(REPO_ROOT, 'cordis.patch.yml'), 'utf8')) as unknown)
-      .filter((prefix) => !prefix.includes('你是 Reviewer 子 agent'))
+  it('Reviewer 之外的两份人设不承担这条判据（防止把整文件当通过依据）', () => {
+    const others = ['src/roles/dev/persona/DEVELOPER.md', 'src/roles/dev/persona/TESTER.md'].map(readBody)
     expect(others.length).toBeGreaterThan(0)
     // 收窄到「打回判据的整句」（同一句里同时点名 major 与打回 Developer），
     // 不禁单个词：Tester / Developer 段合理引用判据时不该误红。
-    for (const prefix of others) {
-      const gateSentences = normalize(prefix)
+    for (const body of others) {
+      const gateSentences = normalize(body)
         .split('\n')
         .filter((line) => line.includes('存在任一 major') && line.includes('打回 Developer'))
-      expect(gateSentences, `非 Reviewer 段出现了打回判据整句：${gateSentences.join(' | ')}`).toEqual([])
+      expect(gateSentences, `非 Reviewer 人设出现了打回判据整句：${gateSentences.join(' | ')}`).toEqual([])
     }
   })
 

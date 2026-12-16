@@ -15,7 +15,7 @@
 
 结论三：依赖声明里没有任何平台包：兼容面只有 `package.json` 的 `peerDependencies`（`@deepseek-ai` 的 cordis / dsh-llm / dsh-skill / dsh-skill-filesystem / dsh-tools 五个），兼容性声明的唯一住处是 `engines.dsh`（仓库规则第 6 条）。
 
-结论四：现状不是零引用：`skills/` 正文里出现平台工具名的地方只有派发契约两处——一处明文禁止卡片引用平台工具名，一处说明完成回执同时充当平台报告；CTO 与 PM 人设正文（`CTO_PERSONA`、`PM_PERSONA`）里写有平台 UI 的访问地址。这些是仓库现状，本页只记边界，不改正文。
+结论四：现状是零引用：`skills/` 正文与人设里都不含平台工具名，也没有平台 UI 地址（`tests/platform-terms.spec.ts` 反向断言看住新的回潮，词表与映射见 `pitfalls/platform-coupling` 的「术语层」）。
 
 结论五：本期有意悬空三处要求：`dev-dispatch-contract` 的「Wiki 维护」「Wiki 检索关键词」与 Leader 人设里白名单的「维护 Wiki」。它们不落地到角色包（不动 preset、Skill、人设、派发模板与门禁），顺手改会撞差异比对。
 
@@ -28,7 +28,7 @@
 - `cordis.patch.yml#insert[id=preset-dev-developer].config.plugins[id=echuan-tools].name` — 平台工具面的 readonly 档
 - `skills/dev/dev-dispatch-contract/SKILL.md#2. 填 11 字段卡片（直接复制改写，**不落盘**）` — 卡片不引用平台工具名的出处
 - `skills/dev/dev-dispatch-contract/SKILL.md#6. 完成回报格式（子 agent 按此回，≤15 行）` — 完成回执同时充当平台报告那一句的出处
-- `src/roles/cto/persona.ts#CTO_PERSONA` — CTO 人设正文（含平台 UI 的访问地址）
-- `src/roles/pm/persona.ts#PM_PERSONA` — PM 人设正文（含平台 UI 的访问地址）
+- `src/roles/cto/persona.ts#CTO_PERSONA` — CTO 人设正文（不含平台工具名与地址）
+- `src/roles/pm/persona.ts#PM_PERSONA` — PM 人设正文（不含平台工具名与地址）
 - `AGENTS.md#本期有意悬空的三处要求，别顺手改` — 悬空三处的说明
 - `AGENTS.md#规则` — 规则 6：兼容声明只有 engines.dsh 一处

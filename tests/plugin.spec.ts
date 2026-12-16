@@ -19,6 +19,12 @@ import { CTO_DOMAIN } from '../src/roles/cto/domain.js'
 import { PM_DOMAIN } from '../src/roles/pm/domain.js'
 import { UIUX_DOMAIN } from '../src/roles/uiux/domain.js'
 import { apply as applyHost, delegationDepthOf } from '../src/host.js'
+import {
+  DEVELOPER_PERSONA,
+  LEADER_PERSONA,
+  REVIEWER_PERSONA,
+  TESTER_PERSONA,
+} from '../src/roles/dev/persona.js'
 
 type Listener = (payload: unknown) => unknown
 
@@ -107,19 +113,19 @@ describe('preset 层资产插件', () => {
     }
   })
 
-  it('dev 四个 preset 注册各自技能面；只有 Leader 注册 persona', () => {
+  it('dev 四个 preset 都注册自己的 persona（Leader / Developer / Tester / Reviewer）', () => {
     const cases = [
-      [applyLeaderAssets, LEADER_SKILLS, true],
-      [applyDeveloperAssets, DEVELOPER_SKILLS, false],
-      [applyTesterAssets, TESTER_SKILLS, false],
-      [applyReviewerAssets, REVIEWER_SKILLS, false],
+      [applyLeaderAssets, LEADER_SKILLS, LEADER_PERSONA],
+      [applyDeveloperAssets, DEVELOPER_SKILLS, DEVELOPER_PERSONA],
+      [applyTesterAssets, TESTER_SKILLS, TESTER_PERSONA],
+      [applyReviewerAssets, REVIEWER_SKILLS, REVIEWER_PERSONA],
     ] as const
-    for (const [apply, names, hasPersona] of cases) {
+    for (const [apply, names, persona] of cases) {
       const skills = createSkillRegistry()
       const prompt = createPrompt()
       apply(new FakeCtx({ skills, systemPrompt: prompt }) as never)
       expect([...skills.entries.keys()].sort()).toEqual([...names].sort())
-      expect(prompt.sections.has('deployment:persona-prefix')).toBe(hasPersona)
+      expect(prompt.sections.get('deployment:persona-prefix')?.text).toBe(persona)
     }
   })
 

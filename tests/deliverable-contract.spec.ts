@@ -42,7 +42,6 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { parse } from 'yaml'
 import {
   CAPABILITY_INSTRUCTION_EXPECTED_VALUES,
   CAPABILITY_INSTRUCTION_FINGERPRINTS,
@@ -54,6 +53,7 @@ const SKILLS_ROOT = path.join(REPO_ROOT, 'skills', 'dev')
 const DISPATCH_CONTRACT_SKILL = path.join(SKILLS_ROOT, 'dev-dispatch-contract', 'SKILL.md')
 const PATCH_FILE = path.join(REPO_ROOT, 'cordis.patch.yml')
 const LEADER_PERSONA = path.join(REPO_ROOT, 'src', 'roles', 'dev', 'persona', 'LEADER.md')
+const DEVELOPER_PERSONA_FILE = path.join(REPO_ROOT, 'src', 'roles', 'dev', 'persona', 'DEVELOPER.md')
 
 /** 全仓扫描目录（递归取 `*.md`）与单文件。 */
 const REVERSE_SCAN_DIRS = ['skills/dev', 'src/roles/dev/persona'] as const
@@ -202,21 +202,6 @@ function sliceBetween(text: string, start: string, end: string): string | null {
   return text.slice(from, to)
 }
 
-/** 递归收集 YAML 里所有 `prefix` 文本（三段人设前缀就写在这个字段上）。 */
-function collectPrefixes(node: unknown, out: string[] = []): string[] {
-  if (Array.isArray(node)) {
-    for (const item of node) collectPrefixes(item, out)
-    return out
-  }
-  if (node !== null && typeof node === 'object') {
-    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-      if (key === 'prefix' && typeof value === 'string') out.push(value)
-      else collectPrefixes(value, out)
-    }
-  }
-  return out
-}
-
 /** 把回执段拆成「要素名 → 该条目的正文（含续行）」；非要素条目也照收，不判不合格。 */
 function receiptBullets(receipt: string): Map<string, string> {
   const bullets = new Map<string, string>()
@@ -270,13 +255,9 @@ function extractFieldNumbers(block: string): number[] {
 
 describe('3. Developer 交付口径', () => {
   it('Developer prefix 的回执四要素各有内容', () => {
-    const prefixes = collectPrefixes(parse(readFileSync(PATCH_FILE, 'utf8')) as unknown)
-    expect(prefixes.length, 'cordis.patch.yml 里一个 persona prefix 都没解析出来').toBeGreaterThan(0)
-
-    const developerPrefixes = prefixes.filter((prefix) => prefix.includes('你是 Developer 子 agent'))
-    expect(developerPrefixes, 'cordis.patch.yml 里定位不到唯一的 Developer prefix').toHaveLength(1)
-    const prefix = developerPrefixes[0] as string
-    expect(prefix.trim().length, 'Developer prefix 是空的').toBeGreaterThan(0)
+    const prefix = readFileSync(DEVELOPER_PERSONA_FILE, 'utf8')
+    expect(prefix.trim().length, 'Developer 人设是空的').toBeGreaterThan(0)
+    expect(prefix, '读到的不是 Developer 人设（首句不对）').toContain('你是 Developer 子 agent')
 
     // 回执四要素：只取回执那一段，避免「风险」等词散落在别处造成误判。
     const receipt = sliceBetween(prefix, '回执凑齐四要素', '另（取证手法')
@@ -429,15 +410,11 @@ describe('6. 任务 PR 产物约束不得回流', () => {
     expect(TASK_PR_SECTIONS.length, `任务 PR 区段只剩 ${TASK_PR_SECTIONS.length} 段`).toBe(4)
 
     const skillText = readFileSync(WORKTREE_GIT_SKILL, 'utf8')
-    const patchText = readFileSync(PATCH_FILE, 'utf8')
+    const developerText = readFileSync(DEVELOPER_PERSONA_FILE, 'utf8')
     // 防空转之一：两份源文件读成空串时，下面所有切片都会失败得很隐蔽。
     expect(skillText.trim().length, `${rel(WORKTREE_GIT_SKILL)} 是空的`).toBeGreaterThan(0)
-    expect(patchText.trim().length, `${rel(PATCH_FILE)} 是空的`).toBeGreaterThan(0)
-
-    const prefixes = collectPrefixes(parse(patchText) as unknown)
-    const developerPrefixes = prefixes.filter((prefix) => prefix.includes('你是 Developer 子 agent'))
-    expect(developerPrefixes, 'cordis.patch.yml 里定位不到唯一的 Developer prefix').toHaveLength(1)
-    const prefix = developerPrefixes[0] as string
+    expect(developerText.trim().length, `${rel(DEVELOPER_PERSONA_FILE)} 是空的`).toBeGreaterThan(0)
+    const prefix = developerText
 
     // 逐段切、逐段断言：切不出来 / 切空 / 切错段都要先红，否则「不含禁词」会静默成立。
     const sliced = TASK_PR_SECTIONS.map((section) => ({

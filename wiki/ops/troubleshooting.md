@@ -29,5 +29,5 @@
 - `src/assets.ts#createAssetsPlugin` — persona 降级那条 warn 的出处
 - `src/host.ts#apply` — 权限切换的 warnOnce 与失败日志
 - `scripts/dsh-compat.sh#check_one` — profile 层四条装配证据的判据
-- `tests/knowledge-layering.spec.ts#PERSONA_PREFIXES` — 人设断言的入口（分流到 pitfalls）
+- `tests/knowledge-layering.spec.ts#prefixOf` — 人设断言的入口（分流到 pitfalls）
 - `tests/patch.spec.ts#INSERTS` — 装配断言的入口（分流到 pitfalls）

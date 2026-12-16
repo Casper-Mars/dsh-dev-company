@@ -58,5 +58,5 @@
 - `package.json#engines.dsh` — ADR-5 的落点
 - `package.json#peerDependencies` — ADR-6 的依赖面证据
 - `tests/patch.spec.ts#INSERTS` — ADR-3 的机检护栏
-- `tests/knowledge-layering.spec.ts#PERSONA_PREFIXES` — ADR-2 的预算护栏
+- `tests/knowledge-layering.spec.ts#prefixOf` — ADR-2 的预算护栏
 - `scripts/verify-install.mjs#ROLE_SKILLS` — ADR-1 的清单护栏
