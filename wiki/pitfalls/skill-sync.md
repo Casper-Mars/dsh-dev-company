@@ -21,11 +21,11 @@
 
 ## 锚点
 
-- `scripts/verify-install.mjs#ROLE_SKILLS` — 47 条 Skill 的角色分组清单（随包自检的判据）
+- `scripts/verify-install.mjs#ROLE_SKILLS` — 48 条 Skill 的角色分组清单（随包自检的判据）
 - `scripts/compat-probe.mjs#ROLE_SKILLS` — 探针侧同名清单，两份必须逐项相等
 - `scripts/verify-install.mjs#EXPECTED_CHECK_COUNT` — 检查项总数随 Skill 数联动的算法
 - `scripts/verify-install.mjs#EXPECTED_SKILLS` — 展平等比的期望清单（`role/skill` 形态）
-- `src/roles/dev/domain.ts#DEV_DOMAIN` — dev 领域清单真源（18 条）
+- `src/roles/dev/domain.ts#DEV_DOMAIN` — dev 领域清单真源（19 条）
 - `src/roles/dev/skills.ts#LEADER_SKILLS` — dev 四个预设面清单之一
 - `src/roles/dev/skills.ts#pickSkills` — 名字取不到就抛错的入口
 - `AGENTS.md#规则` — 规则 1：`skills/` 是唯一来源，增删要同步的那几处

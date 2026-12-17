@@ -11,6 +11,7 @@ export const STACK_SKILLS = [
   'python',
   'react',
   'react-ui',
+  'rust',
 ] as const
 
 export const LEADER_SKILLS = [

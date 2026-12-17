@@ -1,5 +1,5 @@
 /**
- * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 47 个领域 Skill 的
+ * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 48 个领域 Skill 的
  * `SKILL.md` 与清单里列的随包文件齐全且非空。不接受任何参数。
  *
  * 检查目标是**包内**资产，与是否安装到 profile 无关。
@@ -57,6 +57,7 @@ export const ROLE_SKILLS = {
     'go',
     'python',
     'harmony-arkts',
+    'rust',
   ],
   uiux: [
     'uiux-discovery',

@@ -111,6 +111,12 @@
 - 什么时候读：目标仓库是 HarmonyOS / OpenHarmony 工程、需要确定构建 / 测试命令或按栈评审状态管理与权限时。
 - 边界：只给本栈命令与评审要点，不混别栈。
 
+### rust
+
+- 干什么：Rust 技术栈（Cargo.toml / workspace）：工具链与缓存兜底、cargo fmt / clippy 静态检查、cargo test 与特性矩阵、通过口径、失败判据与按栈评审要点（所有权、错误处理、unsafe 与并发）。
+- 什么时候读：目标仓库根有 Cargo.toml（含 workspace）、需要确定构建 / 静态检查 / 测试命令或按栈评审 Rust 代码时。
+- 边界：只给本栈命令与评审要点，不混别栈；混合仓库（Cargo.toml + package.json）按改动落点定主栈。
+
 ## 锚点
 
 - `skills/dev/dev-dispatch-contract/SKILL.md` — dev-dispatch-contract 的正文来源（主锚点）
@@ -131,5 +137,6 @@
 - `skills/dev/go/SKILL.md` — go 的正文来源
 - `skills/dev/python/SKILL.md` — python 的正文来源
 - `skills/dev/harmony-arkts/SKILL.md` — harmony-arkts 的正文来源
-- `src/roles/dev/domain.ts#DEV_DOMAIN` — 18 条 Skill 的元数据清单
-- `tests/domain.spec.ts` — 数量 12 / 10 / 18 / 7 与清单一致的机检
+- `skills/dev/rust/SKILL.md` — rust 的正文来源
+- `src/roles/dev/domain.ts#DEV_DOMAIN` — 19 条 Skill 的元数据清单
+- `tests/domain.spec.ts` — 数量 12 / 10 / 19 / 7 与清单一致的机检

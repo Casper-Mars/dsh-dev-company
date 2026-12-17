@@ -13,7 +13,7 @@
 
 结论二：护栏是 `tests/knowledge-layering.spec.ts` 的六条机检：人设层零按栈命令、每栈 skill 含本栈指纹且不混栈、人设不给能力路由、段落级零重叠、persona 预算、人设不点名面外 Skill。第 1、2 条都先逐条证明指纹确实住在对应栈 skill 里再断言人设没有——指纹从栈 skill 里消失时断言立刻变红，不会静默失去判别力。
 
-结论三：人设层不许出现的按栈命令以 `PERSONA_FORBIDDEN_COMMANDS` 表为准；能力路由（字段 / 短语 / 六个栈名）以 `PERSONA_ROUTING_FINGERPRINTS` 表为准；Leader 的 `LEADER_SKILLS` 是它自己的技能面，面外 Skill 名出现在人设里必须写明是派发出去。Leader 的 `LEADER.md` 只禁字段类与「按栈加载」，栈名与「栈 skill」字样是 Leader 自己的派发口径，属于允许项。
+结论三：人设层不许出现的按栈命令以 `PERSONA_FORBIDDEN_COMMANDS` 表为准；能力路由（字段 / 短语 / 七个栈名）以 `PERSONA_ROUTING_FINGERPRINTS` 表为准；Leader 的 `LEADER_SKILLS` 是它自己的技能面，面外 Skill 名出现在人设里必须写明是派发出去。Leader 的 `LEADER.md` 只禁字段类与「按栈加载」，栈名与「栈 skill」字样是 Leader 自己的派发口径，属于允许项。
 
 结论四：栈 skill 必须自带「检测信号」首节——判栈与「什么时候读我」都在这节，缺了机检就红。
 
@@ -22,7 +22,7 @@
 ## 锚点
 
 - `tests/knowledge-layering.spec.ts#PERSONA_FORBIDDEN_COMMANDS` — 人设层禁用的按栈命令指纹（主锚点）
-- `tests/knowledge-layering.spec.ts#STACK_FINGERPRINTS` — 六个栈 skill 各自的本栈 / 别栈指纹
+- `tests/knowledge-layering.spec.ts#STACK_FINGERPRINTS` — 七个栈 skill 各自的本栈 / 别栈指纹
 - `tests/persona-routing-fingerprints.ts#PERSONA_ROUTING_FINGERPRINTS` — 人设不许有的能力路由指纹
 - `src/roles/dev/skills.ts#LEADER_SKILLS` — Leader 的技能面（面外 Skill 名必须说明是派发）
 - `src/roles/dev/persona/LEADER.md` — Leader 人设正文

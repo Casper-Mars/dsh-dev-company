@@ -52,9 +52,9 @@ function auxFilesOf(dir: string): string[] {
 }
 
 describe('随包资源的引用完整性', () => {
-  it('扫描面非空：47 条 Skill、有引用、有辅助文件', () => {
+  it('扫描面非空：48 条 Skill、有引用、有辅助文件', () => {
     const dirs = skillDirs()
-    expect(dirs.length).toBe(47)
+    expect(dirs.length).toBe(48)
     const refs = dirs.reduce((sum, d) => sum + referencesOf(d.dir).size, 0)
     const aux = dirs.reduce((sum, d) => sum + auxFilesOf(d.dir).length, 0)
     expect(refs, '一条引用都没扫到，正则会静默失效').toBeGreaterThan(50)

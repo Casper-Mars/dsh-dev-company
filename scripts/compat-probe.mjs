@@ -24,7 +24,7 @@ export const ROLE_SKILLS = {
     'dev-environment', 'dev-dispatch-contract', 'dev-quality-gate', 'dev-worktree-git',
     'dev-implementation-plan', 'dev-code-review', 'dev-systematic-debugging', 'dev-release',
     'dev-observability', 'dev-ui-verify', 'dev-ui-review', 'dev-retro', 'node-ts', 'react',
-    'react-ui', 'go', 'python', 'harmony-arkts',
+    'react-ui', 'go', 'python', 'harmony-arkts', 'rust',
   ],
   uiux: [
     'uiux-discovery', 'uiux-pro', 'uiux-design-system', 'uiux-frontend-design',

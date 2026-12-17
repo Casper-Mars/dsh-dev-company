@@ -2,7 +2,7 @@
  * reviewer 评审面的**引用关系硬约束**（方案 §6.1 / §6.2）。
  *
  * 判据一句话：同一份评审规则在仓库里只有一处正文。reviewer 的评审面只有两处——
- * `cordis.patch.yml` 的 reviewer persona prefix（角色与报告格式）与六份栈 skill 的
+ * `cordis.patch.yml` 的 reviewer persona prefix（角色与报告格式）与七份栈 skill 的
  * 「评审要点」节（本栈关注点）——两处都只允许**引用** `dev-code-review`，不允许复述
  * 它的门禁表、反合理化表、红旗清单与输出契约；出现第二份正文就是漂移起点。
  *
@@ -31,8 +31,8 @@ function reviewerPersona(): string {
   return REVIEWER_PERSONA
 }
 
-/** 引用 `dev-code-review` 的评审面：reviewer 人设 + 六份栈 skill 的评审要点。 */
-const STACK_SKILLS = ['node-ts', 'react', 'react-ui', 'go', 'python', 'harmony-arkts'] as const
+/** 引用 `dev-code-review` 的评审面：reviewer 人设 + 七份栈 skill 的评审要点。 */
+const STACK_SKILLS = ['node-ts', 'react', 'react-ui', 'go', 'python', 'harmony-arkts', 'rust'] as const
 
 /** 唯一正文：Developer 自审与 Reviewer 评审共用这一份。 */
 const CODE_REVIEW_BODY = readSkillBody('dev-code-review')
@@ -63,7 +63,7 @@ function reviewSurface(): Array<{ label: string; body: string }> {
 }
 
 describe('评审面只引用 dev-code-review、不复制正文', () => {
-  it('人设与六份栈 skill 都引用了 dev-code-review', () => {
+  it('人设与七份栈 skill 都引用了 dev-code-review', () => {
     for (const { label, body } of reviewSurface()) {
       expect(body, `${label} 未引用 dev-code-review`).toContain('dev-code-review')
     }

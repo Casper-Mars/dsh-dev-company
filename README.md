@@ -1,7 +1,7 @@
 # @casper-mars/dsh-dev-company
 
 dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一个插件包。
-内含 7 个 agent preset 与 47 个只读 Skill。
+内含 7 个 agent preset 与 48 个只读 Skill。
 
 ## 内容
 
@@ -10,7 +10,7 @@ dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一�
 | `cto` | CTO | 12 |
 | `pm` | 产品经理 | 10 |
 | `uiux` | UI/UX 设计师 | 7 |
-| `dev-leader` | Leader | 18（dev 共享） |
+| `dev-leader` | Leader | 19（dev 共享） |
 | `dev-developer` | Developer | 同上 |
 | `dev-tester` | Tester | 同上 |
 | `dev-reviewer` | Reviewer | 同上 |
@@ -41,7 +41,7 @@ pnpm compat
 
 - `skills/<role>/<skill>/SKILL.md` 是 Skill 正文的唯一来源。
 - `cordis.patch.yml` 是装配的唯一来源：单个 insert + 顶层 `tool-subagent` 覆盖。
-- 领域清单与资产校验：`scripts/verify-install.mjs`（78 项）、`scripts/compat-probe.mjs`（7 个 preset 冷启动探测）。
+- 领域清单与资产校验：`scripts/verify-install.mjs`（79 项）、`scripts/compat-probe.mjs`（7 个 preset 冷启动探测）。
 
 ## 迁移与回滚
 

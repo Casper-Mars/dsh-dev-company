@@ -55,4 +55,4 @@
 - `skills/uiux/uiux-frontend-design/SKILL.md` — uiux-frontend-design 的正文来源
 - `skills/uiux/uiux-design-review/SKILL.md` — uiux-design-review 的正文来源
 - `src/roles/uiux/domain.ts#UIUX_DOMAIN` — 7 条 Skill 的元数据清单
-- `tests/domain.spec.ts` — 数量 12 / 10 / 18 / 7 与清单一致的机检
+- `tests/domain.spec.ts` — 数量 12 / 10 / 19 / 7 与清单一致的机检

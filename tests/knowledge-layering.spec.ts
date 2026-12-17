@@ -5,8 +5,8 @@
  * 人设层只留路由与判据。六条断言把这条判据钉住，不靠人工肉眼：
  *
  * 1. **人设层零按栈命令**（三段 persona prefix 与 `src/roles/dev/persona/LEADER.md` 正文里不再出现按栈命令指纹）；
- * 2. **每栈 skill 存在且含本栈命令**（六份栈 skill 各自含本栈指纹，且不含别栈指纹——不混栈）；
- * 3. 人设层不给能力路由（三段 prefix 用全量指纹：字段 / 短语 / 六个栈名；`src/roles/dev/persona/LEADER.md` 只禁
+ * 2. **每栈 skill 存在且含本栈命令**（七份栈 skill 各自含本栈指纹，且不含别栈指纹——不混栈）；
+ * 3. 人设层不给能力路由（三段 prefix 用全量指纹：字段 / 短语 / 七个栈名；`src/roles/dev/persona/LEADER.md` 只禁
  *    字段类 + 「按栈加载」，栈名与「栈 skill」字样是 Leader 自己的派发口径；指纹表见
  *    `tests/persona-routing-fingerprints.ts`，与 `tests/patch.spec.ts` 同源）；
  * 4. 段落级零重叠（挡「删了命令，把栈 skill 正文整段抄回人设」）；
@@ -40,46 +40,51 @@ function readSkillBody(name: string): string {
   return raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
 }
 
-/** 六个栈 skill：按栈命令与评审要点的唯一住所。 */
-const STACK_SKILLS = ['node-ts', 'react', 'react-ui', 'go', 'python', 'harmony-arkts'] as const
+/** 七个栈 skill：按栈命令与评审要点的唯一住所。 */
+const STACK_SKILLS = ['node-ts', 'react', 'react-ui', 'go', 'python', 'harmony-arkts', 'rust'] as const
 
 /**
  * 每栈的「本栈指纹」与「别栈指纹」。
  *
  * `own` 是该栈 skill 必须含有的命令；`foreign` 是别栈的指纹，出现即混栈。
  * node-ts / react / react-ui 同属 pnpm 家族（都可能有 vitest / pnpm 命令），
- * 所以三者互不作为 foreign，只与其它三个栈互斥。
+ * 所以三者互不作为 foreign，只与其它四族栈互斥。
  */
 const STACK_FINGERPRINTS = [
   {
     stack: 'node-ts',
     own: ['pnpm install --frozen-lockfile', 'pnpm exec vitest run', 'pnpm run typecheck'],
-    foreign: ['go test ./...', 'uv run pytest', 'hvigorw'],
+    foreign: ['go test ./...', 'uv run pytest', 'hvigorw', 'cargo test --workspace'],
   },
   {
     stack: 'react',
     own: ['pnpm build', 'pnpm exec playwright test', 'pnpm exec tsc --noEmit'],
-    foreign: ['go test ./...', 'uv run pytest', 'hvigorw'],
+    foreign: ['go test ./...', 'uv run pytest', 'hvigorw', 'cargo test --workspace'],
   },
   {
     stack: 'react-ui',
     own: ['browser_viewport', 'browser_screenshot', 'read_image'],
-    foreign: ['go test ./...', 'uv run pytest', 'hvigorw'],
+    foreign: ['go test ./...', 'uv run pytest', 'hvigorw', 'cargo test --workspace'],
   },
   {
     stack: 'go',
     own: ['go build ./...', 'go test ./...', 'gofmt -l .', 'go vet ./...'],
-    foreign: ['pnpm install --frozen-lockfile', 'uv run pytest', 'hvigorw'],
+    foreign: ['pnpm install --frozen-lockfile', 'uv run pytest', 'hvigorw', 'cargo test --workspace'],
   },
   {
     stack: 'python',
     own: ['uv run pytest', 'uv run ruff check .', 'uv run mypy .'],
-    foreign: ['pnpm install --frozen-lockfile', 'go test ./...', 'hvigorw'],
+    foreign: ['pnpm install --frozen-lockfile', 'go test ./...', 'hvigorw', 'cargo test --workspace'],
   },
   {
     stack: 'harmony-arkts',
     own: ['hvigorw assembleHap', 'ohpm install'],
-    foreign: ['pnpm install --frozen-lockfile', 'go test ./...', 'uv run pytest'],
+    foreign: ['pnpm install --frozen-lockfile', 'go test ./...', 'uv run pytest', 'cargo test --workspace'],
+  },
+  {
+    stack: 'rust',
+    own: ['cargo build --workspace --all-targets', 'cargo fmt --all -- --check', 'cargo clippy --workspace --all-targets -- -D warnings', 'cargo test --workspace'],
+    foreign: ['pnpm install --frozen-lockfile', 'go test ./...', 'uv run pytest', 'hvigorw'],
   },
 ] as const
 
@@ -91,6 +96,7 @@ const PERSONA_FORBIDDEN_COMMANDS = [
   'uv run pytest',
   'hvigorw assembleHap',
   'ohpm install',
+  'cargo clippy --workspace --all-targets -- -D warnings',
 ] as const
 
 /** 按空行切段后，长度 ≥ 40 字的段落（与 tests/reviewer-skill.spec.ts 同口径）。 */
@@ -149,7 +155,7 @@ describe('1. 人设层零按栈命令', () => {
 })
 
 describe('2. 每栈 skill 存在且含本栈命令', () => {
-  it('六份栈 skill 各自含本栈指纹，且不含别栈指纹（不混栈）', () => {
+  it('七份栈 skill 各自含本栈指纹，且不含别栈指纹（不混栈）', () => {
     for (const { stack, own, foreign } of STACK_FINGERPRINTS) {
       const body = readSkillBody(stack)
       expect(body.trim().length, `skills/dev/${stack}/SKILL.md 是空的`).toBeGreaterThan(0)
@@ -164,14 +170,14 @@ describe('2. 每栈 skill 存在且含本栈命令', () => {
     }
   })
 
-  it('六个栈 skill 都在领域 Skill 清单里（就是 Skill，不是第二层 references）', () => {
+  it('七个栈 skill 都在领域 Skill 清单里（就是 Skill，不是第二层 references）', () => {
     const names = DEV_DOMAIN.skills.map((skill) => skill.name)
     for (const stack of STACK_SKILLS) expect(names).toContain(stack)
   })
 })
 
 describe('3. 人设层不给能力路由', () => {
-  it('三段 persona prefix 不含能力路由指纹（字段 / 短语 / 六个栈名）', () => {
+  it('三段 persona prefix 不含能力路由指纹（字段 / 短语 / 七个栈名）', () => {
     // 防空转之一：整类指纹缺失时，那一类反向断言会静默失明。
     expect(missingFingerprintKinds(PERSONA_ROUTING_FINGERPRINTS), '指纹表缺类，反向断言会漏检一整类').toEqual([])
 
@@ -211,7 +217,7 @@ describe('3.1 LEADER.md 也不再给能力路由', () => {
 })
 
 describe('4. 段落级零重叠', () => {
-  it('三段 persona prefix 与六份栈 skill 正文没有整段重复', () => {
+  it('三段 persona prefix 与七份栈 skill 正文没有整段重复', () => {
     const blocks: string[] = []
     for (const stack of STACK_SKILLS) blocks.push(...paragraphsOf(readSkillBody(stack)))
     const source = new Set(blocks)

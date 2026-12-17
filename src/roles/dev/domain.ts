@@ -62,5 +62,6 @@ export const DEV_DOMAIN: DevDomain = {
     skill('go'),
     skill('python'),
     skill('harmony-arkts'),
+    skill('rust'),
   ],
 }
