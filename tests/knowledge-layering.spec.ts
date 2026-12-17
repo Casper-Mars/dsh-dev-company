@@ -182,8 +182,8 @@ describe('2. 每栈 skill 存在且含本栈命令', () => {
       for (const fingerprint of foreign) {
         expect(body, `${stack} 混进了别栈命令「${fingerprint}」`).not.toContain(fingerprint)
       }
-      // 栈 skill 的正文必须自带「检测信号」首节，否则判栈没有依据。
-      expect(body).toContain('## 检测信号（什么时候读我）')
+      // 判栈发生在加载前（description 那一行）；加载后必须先有一节复核，否则拿错栈的 skill 也照样跑。
+      expect(body).toContain('## 判栈确认（加载后先看）')
     }
   })
 

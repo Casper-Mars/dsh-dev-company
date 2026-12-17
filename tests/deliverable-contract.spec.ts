@@ -30,7 +30,7 @@
  *
  * 「栈 skill」**不在禁列**：它是「栈技能这类东西」的名字（`AGENTS.md` 目录说明、配方 B 等处
  * 都是正当用法），禁了会变成永久红；也不给它加搭配守卫（`AGENTS.md` 有「栈 skill 的
- * 『## 检测信号』必须是首节」这类正当治理句，搭配级守卫只会误红）。本文件把
+ * 『## 判栈确认』必须是首节」这类正当治理句，搭配级守卫只会误红）。本文件把
  * 「栈 skill 到处都在」当作正向对照，证明扫描的是真正文。
  *
  * 防空转口径（每条断言前先证被查对象真的读到了）：
@@ -386,12 +386,12 @@ describe('5. 全仓反向断言', () => {
     }
 
     // 禁列边界：「栈 skill」是正当用法的名字，不在指纹表里，也不会被现有指纹命中
-    // （不给它加搭配守卫——AGENTS.md 有「栈 skill 的『## 检测信号』必须是首节」这类正当治理句）。
+    // （不给它加搭配守卫——AGENTS.md 有「栈 skill 的『## 判栈确认』必须是首节」这类正当治理句）。
     expect(
       CAPABILITY_INSTRUCTION_FINGERPRINTS.map((fingerprint) => fingerprint.value),
       '「栈 skill」不该进禁列',
     ).not.toContain('栈 skill')
-    const legitSample = '读对应栈 skill 的评审要点；AGENTS.md：栈 skill 的『## 检测信号』必须是首节'
+    const legitSample = '读对应栈 skill 的评审要点；AGENTS.md：栈 skill 的『## 判栈确认』必须是首节'
     for (const fingerprint of CAPABILITY_INSTRUCTION_FINGERPRINTS) {
       expect(fingerprint.hit(legitSample), `「栈 skill」的正当用法被 ${fingerprint.value} 误命中`).toBe(false)
     }

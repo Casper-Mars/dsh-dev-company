@@ -1,14 +1,17 @@
 ---
 name: rust
-description: Rust 技术栈（Cargo.toml / workspace）：工具链与缓存兜底、cargo fmt / clippy 静态检查、cargo test 与特性矩阵、通过口径、失败判据与按栈评审要点（所有权、错误处理、unsafe 与并发）。目标仓库根有 Cargo.toml（含 workspace）、需要确定构建 / 静态检查 / 测试命令或按栈评审 Rust 代码时加载。
+description: Rust 技术栈：仓库根有 Cargo.toml（单 crate 或 [workspace]）时加载——工具链与缓存兜底、cargo check / build、fmt 与 clippy、cargo test 与特性矩阵、通过口径、失败判据、常见坑；写代码前读 references/coding-practices.md，评审前读 references/review.md。要定 Rust 的构建 / 静态检查 / 测试命令或评审 Rust 代码时用；不用于没有 Cargo.toml 的 C/C++ 构建（CMake / Make）与 JS / TS 工程。
 ---
 
 # Rust 技术栈
 
 适用：仓库根有 `Cargo.toml` 的 crate 或 workspace（看有没有 `[workspace]` 段）。
-检测到其它栈信号时按各自的栈 skill 判定，只选一个主栈；混合仓库的判法见「检测信号」末一节。
+检测到其它栈信号时按各自的栈 skill 判定，只选一个主栈；混合仓库的判法见「判栈确认」末一节。
 
-## 检测信号（什么时候读我）
+## 判栈确认（加载后先看）
+
+加载前的判栈只看 frontmatter 的 `description` 那一行（模型只看得到 name 与 description）；
+这一节是加载后的复核：确认仓库确实是本栈，再按下面的文件布局读。
 
 | 信号 | 说明 |
 |------|------|

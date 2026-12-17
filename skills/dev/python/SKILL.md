@@ -8,7 +8,10 @@ description: Python 技术栈（pyproject.toml / requirements.txt）：虚拟环
 适用：仓库根有 `pyproject.toml` 或 `requirements.txt` 的库、CLI、服务。
 同时命中其它栈信号时按各自的栈 skill 判定，只选一个主栈。
 
-## 检测信号（什么时候读我）
+## 判栈确认（加载后先看）
+
+加载前的判栈只看 frontmatter 的 `description` 那一行（模型只看得到 name 与 description）；
+这一节是加载后的复核：确认仓库确实是本栈，再按下面的文件布局读。
 
 | 信号 | 说明 |
 |------|------|

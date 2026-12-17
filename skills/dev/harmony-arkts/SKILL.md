@@ -9,7 +9,10 @@ description: 鸿蒙 ArkTS 技术栈（build-profile.json5 / oh-package.json5）�
 `oh-package.json5`。**注意**：该栈强依赖 DevEco Studio / HarmonyOS SDK，纯 CLI 能力有限，
 检测不到 SDK 时必须降级（见「检测不到 SDK 时」与「失败判据」）。
 
-## 检测信号（什么时候读我）
+## 判栈确认（加载后先看）
+
+加载前的判栈只看 frontmatter 的 `description` 那一行（模型只看得到 name 与 description）；
+这一节是加载后的复核：确认仓库确实是本栈，再按下面的文件布局读。
 
 | 信号 | 说明 |
 |------|------|
