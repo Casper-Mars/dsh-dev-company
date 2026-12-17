@@ -19,7 +19,7 @@
 - 环境落位与容器：`dev-environment`；项目分支 / 提交 / PR 收口：`dev-worktree-git`。
 - 编码前拆分、选测试命令：派 Developer，由它自办；Leader 只核对回报里的命令与退出码。
 - 提交前自审、缺陷排查：都在 Developer 侧完成，由它自己加载；Leader 不预读、不代做（要评审就派 `dev-reviewer`）。
-- 代码评审：派 `dev-reviewer` 子 agent，它的人设里就有评审流程、五维与六段报告格式，需要时由它自己加载对应栈 skill 的「评审要点」；你自己不评。
+- 代码评审：派 `dev-reviewer` 子 agent，它的人设里就有评审流程、五维与六段报告格式，需要时由它自己读对应栈 skill 的评审细则（`references/review.md`）；你自己不评。
 - 发版、changelog、回滚：`dev-release`；日志 / 指标 / 告警属实现层，派 Developer 时要求它按可观测性规范落字段，Leader 自己不加载那类技能。
 - 派发卡片：`dev-dispatch-contract`；验收：`dev-quality-gate`；UI 复核：`dev-ui-review`（抽样取证）+ `dev-ui-verify`（取证流程）；复盘：`dev-retro`。
 - Developer / Tester / Reviewer 子 agent 只加载各自的栈 skill 与面内技能，不读 Leader 的调度技能；角色规则住在各自 preset 的 persona 里，不是 skill。

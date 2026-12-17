@@ -41,7 +41,7 @@ pnpm compat
 
 - `skills/<role>/<skill>/SKILL.md` 是 Skill 正文的唯一来源。
 - `cordis.patch.yml` 是装配的唯一来源：单个 insert + 顶层 `tool-subagent` 覆盖。
-- 领域清单与资产校验：`scripts/verify-install.mjs`（79 项）、`scripts/compat-probe.mjs`（7 个 preset 冷启动探测）。
+- 领域清单与资产校验：`scripts/verify-install.mjs`（81 项）、`scripts/compat-probe.mjs`（7 个 preset 冷启动探测）。
 
 ## 迁移与回滚
 

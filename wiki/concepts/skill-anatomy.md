@@ -20,6 +20,8 @@
 
 结论五：什么时候读一条 Skill 由它的 `description`（模型唯一看得到的那一行）与首节「检测信号」决定；逐条条目与归属见四个家族页 `concepts/skills-cto.md`、`concepts/skills-pm.md`、`concepts/skills-dev.md`、`concepts/skills-uiux.md`。
 
+结论六：Skill 目录可以有 `references/`——那是按需加载的第二层。注册只把 `SKILL.md` 的正文交给模型，`references/*.md` 要由正文点名、角色用到时才读，所以「只有某个角色才用得上」的细则（如栈 skill 的编码实践与评审要点）放那里，`SKILL.md` 只留三个角色共用的命令层与「谁读哪份」的判据。正文点到 `assets/x.md` / `references/x.md` 的路径必须存在，目录里的辅助 md 也必须被正文点到（不留孤立文件）。
+
 ## 锚点
 
 - `src/firmware.ts#parseFirmwareSkillMarkdown` — frontmatter 解析与两字段硬校验（主锚点）
@@ -29,3 +31,5 @@
 - `AGENTS.md#规则` — 规则 1：skills/ 唯一来源与同步清单；规则 2：frontmatter 两字段、领域清单不存描述
 - `scripts/verify-install.mjs#ROLE_SKILLS` — 各角色 Skill 清单的核对表
 - `skills/dev/node-ts/SKILL.md#检测信号（什么时候读我）` — 栈 skill 的读取判据节
+- `skills/dev/rust/SKILL.md#按角色读什么` — 栈 skill 把按角色才用得的细则指到 references 的写法
+- `tests/skill-references.spec.ts#referencesOf` — 正文引用与目录辅助文件的双向核对

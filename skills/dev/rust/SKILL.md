@@ -38,6 +38,18 @@ rustup show
 按**本次 diff 的落点**定主栈：改动落在 crate 内按本栈，落在 JS / TS 侧按那一侧的栈 skill。
 两侧都动就按改动量更大的一侧定，并在交付说明里写清另一侧为什么没按它判。
 
+## 按角色读什么
+
+本文件是三个角色共用的命令层与口径；按栈细则在同目录的 references 里，**用到才读**：
+
+| 谁、什么时候 | 读哪份 |
+|---|---|
+| Developer 动手写 Rust 代码前 | `references/coding-practices.md` —— 类型先行 / 参数与所有权 / 错误与 `?` / 迭代 / derive / 异步并发 / `unsafe` 与 feature / 文档与测试，附反模式清单 |
+| Reviewer 做代码评审前 | `references/review.md` —— 按栈关注点与 blocker / major / minor 判据 |
+| Tester 只跑构建与测试、给证据 | 两份都不用读，本文件已够 |
+
+评审维度与原则的唯一正文是 Skill `dev-code-review`，本文件不复述。
+
 ## 环境准备
 
 ```bash
@@ -146,84 +158,6 @@ mod tests {
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
-## 编码实践（写的时候怎么做）
-
-判据一句话：让类型和借用检查器替你做判断；`panic` 与 `unsafe` 都是要写理由的例外。
-
-### 类型先行
-
-- 单位与约束用 newtype 表达（`struct Meters(f64)`），不用裸 `f64` 加注释；`bool` 参数换成能读懂含义的类型或两个构造函数；
-- 状态机用 `enum` 表达、每个状态带自己的数据，不要「`Option` 字段 + `stage: u8`」这种组合；
-- 可缺失用 `Option`、可失败用 `Result`，不要拿空串 / 0 / `-1` 当哨兵；
-- 公开类型加 `#[non_exhaustive]`，后续加字段就不算破坏性变更。
-
-### 参数与所有权
-
-- 只读入参用 `&str` / `&[T]` / `impl AsRef<Path>`，要存下来才用 `String` / `Vec<T>`；
-- 不要让调用方为一次调用先 `clone()`：要不要所有权，画在函数签名上；
-- 返回引用时把生命周期收窄到真正需要的范围；`'static` 只给真的常驻的数据；
-- 递归类型与大块数据用 `Box<T>` 装，不要在枚举变体里内联。
-
-### 构造器与公开面
-
-- `new` 返回 `Self`（不失败），可失败写 `try_new` 返回 `Result<Self, E>`；`new` 里不写 `unwrap`；
-- 字段默认私有，只暴露必须公开的方法；`pub(crate)` 优先于 `pub`；
-- 参数超过四个或含可选项用 builder，配 `#[must_use]`，`build()` 返回 `Result`；
-- `lib.rs` 只放模块声明、re-export 与文档，实现住模块里；模块按领域切，不按「utils」堆。
-
-### 错误与 `?`
-
-- 库用 `thiserror` 定义错误枚举，应用层用 `anyhow`（或自带的 `Result` 别名）；
-- `#[from]` 只用在语义明确的转换上；转层时保留 `source`，不要每层都 `map_err(|e| e.to_string())`；
-- 多条路径返回同一种错误时抽成辅助函数或 `impl From`，不在调用点复制文案；
-- 错误信息写「哪个值不对、期望什么」，不写「failed」；
-- 可恢复错误不 `panic`；`unwrap` 只允许出现在测试与「不变量由构造器保证」的地方，后者用 `expect("不变量：...")`。
-
-### 迭代与集合
-
-- 优先迭代器链或 `for x in xs`，不手写索引循环；
-- 批量转换用 `collect::<Result<Vec<_>, _>>()` 一次收敛错误，不嵌套 `match`；
-- 规模已知的集合用 `Vec::with_capacity`；空判断用 `is_empty()`，不写 `len() == 0`；
-- 查询键用 `&str`（`Borrow` 语义），不要先 `to_string()` 再查。
-
-### derive 与对外契约
-
-- `Debug` 是给维护者看的，类型要有（敏感字段写自定义实现遮蔽）；`Clone` 只在真需要时加，加了要能说出调用点；
-- `PartialEq` / `Eq` / `Hash` 不要随手 derive 在含浮点的类型上；
-- `serde` 的字段名、`skip_serializing_if`、`deny_unknown_fields` 是对外契约，改它们等于改接口，要在提交说明里点出来。
-
-### 异步与并发
-
-- 优先消息传递（`mpsc` 通道）而不是共享 `Arc<Mutex<_>>`；
-- 不持锁 `.await`（`std::sync::Mutex` 尤其）；用 `tokio::sync::Mutex` 时写明为什么必须跨 `await`；
-- `tokio::spawn` 要求 `Send + 'static`：用 move 闭包 + `Arc` 传共享数据，不拿 `unsafe` 绕；
-- 阻塞或 CPU 密集的工作放 `spawn_blocking`；异步上下文里不调 `block_on`；
-- 外部调用加 `tokio::time::timeout`；`select!` 的分支要确认是取消安全的。
-
-### `unsafe` 与 feature
-
-- `unsafe` 只在性能或 ABI 必需时出现，块尽量小，带 `SAFETY:` 注释写清不变量；对外给 safe 封装，不把 `unsafe fn` 交给上层；
-- feature 是「加法」：开了不许改既有 API 的语义，也不设计互斥 feature；
-- 改 `[features]` 就在提交里写清影响面，并按「测试」一节跑两个极端组合；
-- 用到的 API 要与 `rust-version`（MSRV）对齐；要升 MSRV 就单独说明，别顺手用新 API。
-
-### 文档与测试
-
-- 公开项写 doc comment：首行是陈述句（`cargo doc` 会显示），边界写在后面；示例写成 doctest，让它跟着测试跑；
-- 单元测试与被测代码同文件 `#[cfg(test)] mod tests`，跨模块行为放 `tests/`；
-- 断言给期望值：`assert_eq!(actual, expected, "带上下文的说明")`；
-- 错误路径用 `assert!(matches!(err, MyError::X))`，不靠 `#[should_panic]` 测错误；
-- 需要临时文件用 `tempfile::tempdir()`，不写固定路径。
-
-### 反模式（见一条改一条）
-
-- `Rc<RefCell<_>>` / `Arc<RefCell<_>>` 当可变共享用；
-- 为过借用检查整段 `clone()`；
-- `String` 拼查询语句，或 `Command::new("sh").arg("-c")`；
-- 缓冲区反复 `extend` 却从不算容量；
-- 公开返回 `impl Trait`，但其实隐藏的类型是契约的一部分（该写具体类型或封装）；
-- 全局可变状态塞进 `OnceLock`。
-
 ## 失败判据
 
 以下任一情况判 **不通过**：
@@ -236,64 +170,6 @@ cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warni
 - 测试被削弱：diff 里新增 `#[ignore]`、`#[should_panic]` 却没写 `expected`、断言被删；
 - 改了 `[features]` 却只有一个特性组合编得过；
 - 依赖被 `cargo update` 全量刷新，`Cargo.lock` 的 diff 看不出改了什么。
-
-## 评审要点
-
-### 读 diff 的入口
-
-- 清单：`Cargo.toml`（`edition` / `rust-version` / 依赖 / `[features]`）与 `Cargo.lock` 的变更；
-- 入口：`src/main.rs`（启动顺序）、`src/lib.rs`（公开面）、workspace 的成员边界；
-- 契约：`pub` 项、`#[non_exhaustive]`、`pub(crate)` 的边界——`pub` 变更是对外契约变更；
-- 编译期：`build.rs`（网络 / 外部命令 / 环境变量）与 `.cargo/config.toml`；
-- 不安全面：`unsafe`、手写的 `Send` / `Sync`、FFI（`extern` 与 `bindgen` 生成的绑定）。
-
-### 所有权与生命周期
-
-- 是否靠大对象 `clone()` 绕开借用检查；性能临界路径上的 `clone` 要说明理由；
-- 返回 `&str` / `&[T]` 时生命周期是否收窄到调用方需要的形状；`'static` 是否被当成万能解；
-- 跨 `await` 持有 `MutexGuard` / `RefCell` 借用——这是死锁与 panic 源；
-- `Rc<RefCell<_>>` 的父子互相引用是否形成循环（内存泄漏），必要时用 `Weak`。
-
-### 错误处理
-
-- 库用 `thiserror` 或手写 `impl Error`，应用用 `anyhow`：库的公开 API 返回 `anyhow::Error`
-  会让上游无法按类型处理，记为 major；
-- `unwrap()` / `expect()` 出现在输入处理路径即 blocker；出现在测试或不可违反的不变量旁要写明理由；
-- `?` 是否连带丢了上下文：错误链要有 `source`，不要每一步都转成字符串；
-- panic 不该跨 FFI 与线程边界；`catch_unwind` 必须有注释说明为什么要接。
-
-### 并发与 unsafe
-
-- 共享状态用 `Arc<Mutex<_>>` 还是 `RwLock`：锁的粒度、加锁顺序是否可能死锁；
-- `tokio::spawn` 需要 `Send` 时的逃逸方案（`spawn_local` / 单线程运行时）要显式说明；
-- `unsafe` 块必须带 `SAFETY:` 注释写清不变量由什么保证；没有注释的 `unsafe` 记为 blocker；
-- 手写 `Send` / `Sync`、裸指针、`transmute`：逐条核对别名规则与生命周期，不靠「本地能跑」判；
-- 新引入的带 `unsafe` 依赖要在评审里点名（`cargo geiger` 能列，仓库有约定才跑）。
-
-### 测试
-
-- 新行为是否有测试；边界值（0 / 空 / 极大值）与错误路径是否都覆盖；
-- `#[should_panic]` 是否写了 `expected`，避免把 panic 变成通过条件；
-- 测试是否依赖网络 / 时钟 / 固定路径：要隔离，或说明为什么只能串行跑；
-- 公开 API 的 doctest 会不会随签名变更失配。
-
-### 安全
-
-- 外部命令用 `std::process::Command` 分离参数，不经 shell 拼接；
-- 文件路径要处理 `..` 穿越与符号链接；解压、复制前先校验规范化后的前缀；
-- 凭据只从环境 / 配置读取，不进日志与错误链；
-- 解析不可信输入时注意递归深度（栈溢出）与未知字段策略（`serde` 的
-  `deny_unknown_fields`）。
-
-### 结论判据
-
-| 级别 | 判据 |
-|------|------|
-| blocker | 未校验的 `unsafe` / 裸指针 / 手写 `Send` `Sync` 误实现；凭据泄漏；命令或查询注入；`cargo check` 或 `clippy -D warnings` 会失败的 diff |
-| major | 公开 API 破坏且未标注；错误处理退化成 `unwrap`；跨 `await` 持锁；新增行为无测试；引入范围外改动 |
-| minor | 命名、文档注释、可读性；不必要的 `clone`；日志字段不统一 |
-
-评审维度与原则的唯一正文是 Skill `dev-code-review`，本文件只补本栈特有的关注点，不复述其门禁表。
 
 ## 常见坑
 

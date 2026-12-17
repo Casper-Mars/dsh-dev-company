@@ -16,7 +16,7 @@
  * 防空转口径：第 1 / 2 条都先逐条证明指纹确实住在对应栈 skill 里，再断言人设层没有；
  * 某条指纹从栈 skill 里消失时本断言立刻变红，而不是静默失去判别力。
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -38,6 +38,23 @@ const LEADER_FILE = path.join(REPO_ROOT, 'src/roles/dev/persona/LEADER.md')
 function readSkillBody(name: string): string {
   const raw = readFileSync(path.join(SKILLS_ROOT, name, 'SKILL.md'), 'utf8')
   return raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+}
+
+/**
+ * 栈 skill 的全部自有正文：SKILL.md 加上同目录 references 下的 md。
+ *
+ * 按需加载的第二层也是栈 skill 的正文——抽出去不是豁免，整段抄写照样要判得出来。
+ */
+function readStackCorpus(name: string): string[] {
+  const dir = path.join(SKILLS_ROOT, name)
+  const files = [path.join(dir, 'SKILL.md')]
+  const refsDir = path.join(dir, 'references')
+  if (existsSync(refsDir)) {
+    for (const entry of readdirSync(refsDir).filter((file) => file.endsWith('.md')).sort()) {
+      files.push(path.join(refsDir, entry))
+    }
+  }
+  return files.map((file) => readFileSync(file, 'utf8'))
 }
 
 /** 七个栈 skill：按栈命令与评审要点的唯一住所。 */
@@ -219,7 +236,7 @@ describe('3.1 LEADER.md 也不再给能力路由', () => {
 describe('4. 段落级零重叠', () => {
   it('三段 persona prefix 与七份栈 skill 正文没有整段重复', () => {
     const blocks: string[] = []
-    for (const stack of STACK_SKILLS) blocks.push(...paragraphsOf(readSkillBody(stack)))
+    for (const stack of STACK_SKILLS) blocks.push(...readStackCorpus(stack).flatMap(paragraphsOf))
     const source = new Set(blocks)
     expect(source.size, '栈 skill 段落对照集为空').toBeGreaterThan(0)
 

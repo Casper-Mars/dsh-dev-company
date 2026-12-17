@@ -1,7 +1,7 @@
 /**
  * 随包资源的引用完整性（补 `pnpm verify:install` 的覆盖空白）。
  *
- * verify:install 只核对一张手写清单（47 份 SKILL.md + 31 个文件），其余 70 多份 assets /
+ * verify:install 只核对一张手写清单（48 份 SKILL.md + 33 个文件），其余 70 多份 assets /
  * references 删了也不会红。这里从正文反推：SKILL.md 里点到的 `assets/x.md` 与
  * `references/x.md` 必须存在；反过来目录里的辅助 md 也必须被正文点到（防孤立文件）。
  *

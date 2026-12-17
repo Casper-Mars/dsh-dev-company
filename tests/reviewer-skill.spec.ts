@@ -9,7 +9,7 @@
  * 另附一条角色边界机检：reviewer 不出验收结论（不碰 PR、不判 PASS / FAIL），
  * 避免它与 Tester 的职责重复。
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -54,11 +54,21 @@ function paragraphsOf(text: string): string[] {
     .filter((block) => block.length >= 40)
 }
 
-/** 评审面正文（人设在前，栈 skill 在后）。 */
+/** 栈 skill 目录下 references 里的 md（按需加载的第二层，同样算评审面）。 */
+function referenceBodies(name: string): Array<{ label: string; body: string }> {
+  const refsDir = path.join(SKILLS_ROOT, name, 'references')
+  if (!existsSync(refsDir)) return []
+  return readdirSync(refsDir)
+    .filter((file) => file.endsWith('.md'))
+    .sort()
+    .map((file) => ({ label: `skill ${name} ${file}`, body: readFileSync(path.join(refsDir, file), 'utf8') }))
+}
+
+/** 评审面正文（人设在前，栈 skill 与其 references 在后）。 */
 function reviewSurface(): Array<{ label: string; body: string }> {
   return [
     { label: 'Reviewer persona', body: reviewerPersona() },
-    ...STACK_SKILLS.map((name) => ({ label: `skill ${name}`, body: readSkillBody(name) })),
+    ...STACK_SKILLS.flatMap((name) => [{ label: `skill ${name}`, body: readSkillBody(name) }, ...referenceBodies(name)]),
   ]
 }
 

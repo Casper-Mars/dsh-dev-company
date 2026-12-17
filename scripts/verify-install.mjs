@@ -110,6 +110,8 @@ export const EXPECTED_REFERENCES = [
   { skill: 'cto/cto-harness-audit', file: 'references/harness-domains.md' },
   { skill: 'cto/dev-task-plan', file: 'references/checklists.md' },
   { skill: 'cto/maintainer', file: 'references/checklist.md' },
+  { skill: 'dev/rust', file: 'references/coding-practices.md' },
+  { skill: 'dev/rust', file: 'references/review.md' },
 ]
 
 export const EXPECTED_FILES = [...EXPECTED_ASSETS, ...EXPECTED_REFERENCES]
