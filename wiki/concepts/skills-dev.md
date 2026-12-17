@@ -113,7 +113,7 @@
 
 ### rust
 
-- 干什么：Rust 技术栈（Cargo.toml / workspace）：工具链与缓存兜底、cargo fmt / clippy 静态检查、cargo test 与特性矩阵、通过口径、失败判据与按栈评审要点（所有权、错误处理、unsafe 与并发）。
+- 干什么：Rust 技术栈（Cargo.toml / workspace）：工具链与缓存兜底、cargo fmt / clippy 静态检查、cargo test 与特性矩阵、通过口径、编码实践（类型先行 / 参数与所有权 / 错误 / 迭代 / derive / 异步并发 / unsafe 与 feature / 文档与测试）、失败判据与按栈评审要点。
 - 什么时候读：目标仓库根有 Cargo.toml（含 workspace）、需要确定构建 / 静态检查 / 测试命令或按栈评审 Rust 代码时。
 - 边界：只给本栈命令与评审要点，不混别栈；混合仓库（Cargo.toml + package.json）按改动落点定主栈。
 
