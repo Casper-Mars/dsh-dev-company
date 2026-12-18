@@ -189,8 +189,8 @@ $ pnpm build → exit 0
 1. `pnpm typecheck` → exit 0
 2. `pnpm test` → exit 1（2 failed）
 3. `pnpm build` → 未执行（前置失败）
-**未覆盖项**
-- 未在 dsh 真实 profile 下验证 install 流程（无 DSH_HOME 权限）
+**未覆盖项（只能写 blocked / new_task / wont_do，带 owner）**
+- blocked：未在 dsh 真实 profile 下验证 install 流程（无 DSH_HOME 权限；等运维给权限）
 **残余缺陷**
 - blocker 0 / major 1（AC3）/ minor 1（错误提示文案）
 **结论**
@@ -209,6 +209,8 @@ $ pnpm build → exit 0
 ```
 
 禁止用「应该没问题」「基本可用」代替证据；没跑的命令写「未执行」并说明原因。
+
+逐条验收必须覆盖本任务涉及的每个 AC：写 AC 编号 + PASS/FAIL + 证据（命令或文件行）。未覆盖项 / 遗留项只允许三种归宿：`blocked`（卡在哪、等谁）、`new_task`（新建需求单或开发任务）、`wont_do`（写理由）；没有归宿的「遗留问题」不算交付。
 
 ## 不可让渡的不变量
 
