@@ -1,6 +1,6 @@
 ---
 name: python
-description: Python 技术栈（pyproject.toml / requirements.txt）：虚拟环境与锁文件、构建、ruff/mypy、pytest 命令、通过口径、失败判据与按栈评审要点。
+description: Python 技术栈：仓库根有 pyproject.toml 或 requirements.txt 时加载——虚拟环境与锁文件、构建、ruff / mypy、pytest 命令、通过口径、失败判据、常见坑；写代码前读 references/coding-practices.md，评审前读 references/review.md。要定环境 / 静态检查 / 测试命令或评审异常与安全时用；不用于没有 Python 工程清单的仓库（只有 Makefile 的系统包构建）。
 ---
 
 # Python 技术栈
@@ -29,6 +29,18 @@ ls pyproject.toml requirements.txt uv.lock poetry.lock .python-version 2>/dev/nu
 python3 --version
 python3 -c "import sys;print(sys.version)"
 ```
+
+## 按角色读什么
+
+本文件是三个角色共用的命令层与口径；按栈细则在同目录的 references 里，**用到才读**：
+
+| 谁、什么时候 | 读哪份 |
+|---|---|
+| Developer 动手写代码前 | `references/coding-practices.md` —— 类型与结构 / 异常与错误链 / 可变默认值与副作用 / 异步 / 资源 / 配置 / 测试 / 工具，附反模式清单 |
+| Reviewer 做代码评审前 | `references/review.md` —— 按栈关注点与 blocker / major / minor 判据 |
+| Tester 只跑构建与测试、给证据 | 两份都不用读，本文件已够 |
+
+评审维度与原则的唯一正文是 Skill `dev-code-review`，本文件不复述。
 
 ## 环境准备
 
@@ -137,52 +149,6 @@ def test_sum_two_negative() -> None:
 - 覆盖率较基线下降且无说明；
 - 测试依赖网络 / 真实外部服务（不可重复）；
 - `pyproject.toml` / 锁文件在验证过程中被修改。
-
-## 评审要点
-
-### 读 diff 的入口
-
-- 入口：`__main__.py`、`cli.py`、`app.py`（装配顺序、信号与退出码）；
-- 契约：pydantic 模型 / dataclass / OpenAPI 定义，字段改名属于契约破坏；
-- 配置：`settings.py`、`os.environ` 读取点、默认值；
-- 迁移：`migrations/`、`alembic/`；迁移必须可重复执行。
-
-### 结构与分层
-
-- api / service / repository 是否被打破：路由函数里直接写 SQL、模型里塞业务流程，都算越层；
-- 循环导入是否新增（`a` 导入 `b`，`b` 又导入 `a`）；
-- 公共工具是否放进通用模块，还是复制到第二个调用方（后者记为 major）。
-
-### 边界与错误路径
-
-- 是否用具体异常类型而非裸 `except:`；`except Exception` 后是否至少记日志再抛；
-- 失败路径是否留下半截状态（写文件、写库、发消息的组合）；
-- 空值 / 超长 / 非法格式是否有显式分支，而不是靠 `KeyError` 暴露；
-- 可变默认参数（`def f(x=[])`）与共享单例状态，都是隐蔽边界缺口。
-
-### 安全
-
-- SQL 是否走参数化；`f"...{x}"` 拼进 `execute()` 即阻断；
-- 反序列化是否用 `yaml.safe_load` / `json.loads`，而非 `pickle` / `eval`；
-- 子进程是否用列表参数，`shell=True` 需要单独理由；
-- 密钥是否从配置 / 环境读取，且不进日志与异常消息。
-
-### 可维护性
-
-- 类型注解是否覆盖新增的公共函数；
-- 同一规则是否有第二份实现（两处校验码、两处重试策略）；
-- 是否新增隐式全局状态（模块级可变缓存）；
-- 注释是否解释原因，而不是复述代码。
-
-### 结论判据
-
-| 级别 | 判据 |
-|------|------|
-| blocker | 数据损坏或丢失；凭据泄漏；反序列化 RCE 面；拒绝服务级阻塞调用 |
-| major | 分层被打破；边界与错误路径缺失；新增行为无测试；依赖升级无理由 |
-| minor | 命名、类型注解缺失、日志字段不统一、可读性重构 |
-
-评审维度与原则的唯一正文是 Skill `dev-code-review`，本文件只补本栈特有的关注点，不复述其门禁表。
 
 ## 常见坑
 

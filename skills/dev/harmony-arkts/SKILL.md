@@ -1,6 +1,6 @@
 ---
 name: harmony-arkts
-description: 鸿蒙 ArkTS 技术栈（build-profile.json5 / oh-package.json5）：DevEco 环境与降级口径、hvigorw 构建与测试、通过口径、失败判据与按栈评审要点。目标仓库是 HarmonyOS / OpenHarmony 工程、需要确定构建 / 测试命令或按栈评审状态管理与权限时加载。
+description: 鸿蒙 ArkTS 技术栈：仓库是 HarmonyOS / OpenHarmony 工程（build-profile.json5 + oh-package.json5）时加载——DevEco 环境与降级口径、hvigorw 构建与测试、通过口径、失败判据、常见坑；写代码前读 references/coding-practices.md，评审前读 references/review.md。要定构建 / 测试命令或评审状态管理与权限时用；不用于普通 Web / Node 工程与 Android 原生工程。
 ---
 
 # 鸿蒙 ArkTS 技术栈
@@ -27,6 +27,18 @@ description: 鸿蒙 ArkTS 技术栈（build-profile.json5 / oh-package.json5）�
 ```bash
 ls build-profile.json5 oh-package.json5 hvigorfile.ts oh-package-lock.json5 2>/dev/null
 ```
+
+## 按角色读什么
+
+本文件是三个角色共用的命令层与口径；按栈细则在同目录的 references 里，**用到才读**：
+
+| 谁、什么时候 | 读哪份 |
+|---|---|
+| Developer 动手写代码前 | `references/coding-practices.md` —— ArkTS 严格模式限制 / 状态管理装饰器 / 生命周期与资源 / 并发 / 权限 / UI 与性能 / 测试 / 依赖，附反模式清单 |
+| Reviewer 做代码评审前 | `references/review.md` —— 按栈关注点与 blocker / major / minor 判据 |
+| Tester 只跑构建与测试、给证据 | 两份都不用读，本文件已够 |
+
+评审维度与原则的唯一正文是 Skill `dev-code-review`，本文件不复述。
 
 ## 环境准备
 
@@ -149,53 +161,6 @@ export default function sumTest() {
   且 diff 里没有原因说明——`./hvigorw test` 跳过的用例单列缺陷；
 - 应用安装 / 启动崩溃（`hdc shell hilog` 出现 FATAL / JS Crash）；
 - 关键交互无响应、状态不刷新，或 **无 SDK 导致的未验证被记为 pass**。
-
-## 评审要点
-
-### 读 diff 的入口
-
-- 入口：`EntryAbility.ets`（生命周期、首屏加载）、`main_pages.json`（路由注册）；
-- 契约：`common/constants`、跨模块导出的 interface、`api/` 请求层；
-- 配置：`module.json5` 的 `requestPermissions`、`build-profile.json5` 的 `compileSdkVersion`；
-- 迁移：本地数据库 `relationalStore` 的版本号与升级脚本。
-
-### 结构与分层
-
-- 页面（`@Entry`）是否只做编排，业务逻辑是否落在 viewmodel / service；
-- 组件（`@Component`）是否直接发网络请求；
-- 跨模块引用是否走 `oh-package.json5` 声明的依赖，而不是相对路径穿透；
-- 是否把 UI kit 组件复制一份到业务目录（第二份正文）。
-
-### 边界与错误路径
-
-- 异步请求是否有 loading / 失败 / 空态；
-- `preferences` / `relationalStore` 的读写是否处理异常与关闭；
-- 权限被拒后是否有降级路径（不是直接崩）；
-- 生命周期 `onPageHide` / `aboutToDisappear` 是否释放定时器与监听。
-
-### 安全
-
-- `module.json5` 是否新增高危权限且无使用说明；
-- 明文凭据是否写进 `ets` 或 `resources`；
-- WebView 是否开启未经校验的 JS 桥；
-- 用户输入是否直接拼进 SQL 或文件路径。
-
-### 可维护性
-
-- 状态管理（`@State` / `@Prop` / `@Link` / `@Observed`）是否用对层级；
-- 资源（颜色、字符串、尺寸）是否走 `resources`，而不是硬编码；
-- 同一业务规则是否出现第二份实现；
-- 组件文件是否过长且混住布局与数据。
-
-### 结论判据
-
-| 级别 | 判据 |
-|------|------|
-| blocker | 凭据明文落盘；新增高危权限无说明；编译不过（`hvigorw` 失败） |
-| major | 页面直连网络 / 数据层；权限被拒无降级；三态缺失；页面未注册路由 |
-| minor | 资源硬编码、装饰器选型、命名与注释 |
-
-评审维度与原则的唯一正文是 Skill `dev-code-review`，本文件只补本栈特有的关注点，不复述其门禁表。
 
 ## 常见坑
 

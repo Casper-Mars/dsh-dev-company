@@ -77,39 +77,45 @@
 
 ### node-ts
 
-- 干什么：Node / TypeScript 技术栈（package.json，无前端框架）：环境准备、构建、typecheck、vitest / jest 命令、通过口径、失败判据与按栈评审要点。
-- 什么时候读：目标仓库根有 package.json 且没有前端框架依赖、需要确定构建 / 静态检查 / 测试命令或按栈评审时。
+- 干什么：Node / TypeScript 技术栈（package.json，无前端框架）：环境准备、构建、typecheck、vitest / jest 命令、通过口径、失败判据与常见坑；正文有「按角色读什么」一节指路。
+- 什么时候读：目标仓库根有 package.json 且没有前端框架依赖、需要确定构建 / 静态检查 / 测试命令或评审时。
 - 边界：不含前端框架项目的命令（那是 react）；只给本栈命令，不混别栈。
+- 按需细则：`references/coding-practices.md`（写代码前读：类型与边界 / 模块与导出 / 错误与异步 / 副作用与配置 / 日志 / 依赖 / 测试 + 反模式）与 `references/review.md`（评审前读：按栈关注点与 blocker / major / minor 判据）；Tester 两份都不用读。
 
 ### react
 
-- 干什么：React 技术栈（package.json + react 依赖 + 前端构建器）：环境准备、构建、typecheck、组件测试与 e2e 命令、通过口径、失败判据与按栈评审要点。
-- 什么时候读：目标仓库有 react 依赖与前端构建器、需要确定构建 / 静态检查 / 组件测试 / e2e 命令或按栈评审时。
+- 干什么：React 技术栈（package.json + react 依赖 + 前端构建器）：环境准备、构建、typecheck、组件测试与 e2e 命令、通过口径、失败判据与常见坑；正文有「按角色读什么」一节指路。
+- 什么时候读：目标仓库有 react 依赖与前端构建器、需要确定构建 / 静态检查 / 组件测试 / e2e 命令或评审时。
 - 边界：组件 / 样式 / 设计契约的黑盒验收与可访问性走 react-ui。
+- 按需细则：`references/coding-practices.md`（写代码前读：组件与 props / hooks 与状态 / 渲染 / 数据流 / 可访问性 / 测试 / 性能 + 反模式）与 `references/review.md`（评审前读：按栈关注点与 blocker / major / minor 判据）；Tester 两份都不用读。
 
 ### react-ui
 
-- 干什么：前端 UI 专项：组件契约 / 状态模型 / 可访问性，加 L0 / L1 黑盒验收（起 dev server、切视口、截图看图、判定是否升 L2）与组件代码的按栈评审要点。
-- 什么时候读：改动落在组件 / 样式 / 设计契约（tsx、jsx、vue、css、stories、design token），需要打开看一眼或评审组件契约与可访问性时。
+- 干什么：前端 UI 专项：L0 / L1 黑盒验收（起 dev server、切视口、截图看图、判定是否升 L2）留在正文，组件编码实践与评审细则按需读。
+- 什么时候读：改动落在组件 / 样式 / 设计契约（tsx、jsx、vue、css、stories、design token），需要打开看一眼或评审界面时。
 - 边界：不是技术栈路由目标（不替代 react 等栈 Skill）；不用于逻辑断言与数据边界。
+- 按需细则：`references/coding-practices.md`（写代码前读：设计契约与 token / 状态矩阵 / 可访问性 / 布局与溢出 / 组件 API / 文案与错误态 + 反模式）与 `references/review.md`（评审前读：组件评审关注点与 blocker / major / minor 判据）；Tester 做黑盒验收时两份都不用读，步骤在正文。
 
 ### go
 
-- 干什么：Go 技术栈（go.mod）：环境准备与缓存兜底、构建、gofmt / go vet、go test 命令、通过口径、失败判据与按栈评审要点。
-- 什么时候读：目标仓库根有 go.mod、需要确定构建 / 静态检查 / 测试命令或按栈评审分层与错误处理时。
+- 干什么：Go 技术栈（go.mod）：环境准备与缓存兜底、构建、gofmt / go vet、go test 命令、通过口径、失败判据与常见坑；正文有「按角色读什么」一节指路。
+- 什么时候读：目标仓库根有 go.mod、需要确定构建 / 静态检查 / 测试命令或评审分层与错误处理时。
 - 边界：只给本栈命令与评审要点，不混别栈。
+- 按需细则：`references/coding-practices.md`（写代码前读：包与分层 / 错误与 context / 并发 / 资源与 defer / API 与零值 / 日志与依赖 / 测试 + 反模式）与 `references/review.md`（评审前读：按栈关注点与 blocker / major / minor 判据）；Tester 两份都不用读。
 
 ### python
 
-- 干什么：Python 技术栈（pyproject.toml / requirements.txt）：虚拟环境与锁文件、构建、ruff / mypy、pytest 命令、通过口径、失败判据与按栈评审要点。
-- 什么时候读：目标仓库根有 pyproject.toml 或 requirements.txt、需要确定环境 / 静态检查 / 测试命令或按栈评审异常与安全时。
+- 干什么：Python 技术栈（pyproject.toml / requirements.txt）：虚拟环境与锁文件、构建、ruff / mypy、pytest 命令、通过口径、失败判据与常见坑；正文有「按角色读什么」一节指路。
+- 什么时候读：目标仓库根有 pyproject.toml 或 requirements.txt、需要确定环境 / 静态检查 / 测试命令或评审异常与安全时。
 - 边界：只给本栈命令与评审要点，不混别栈。
+- 按需细则：`references/coding-practices.md`（写代码前读：类型与结构 / 异常与错误链 / 可变默认值与副作用 / 异步 / 资源 / 配置 / 测试与工具 + 反模式）与 `references/review.md`（评审前读：按栈关注点与 blocker / major / minor 判据）；Tester 两份都不用读。
 
 ### harmony-arkts
 
-- 干什么：鸿蒙 ArkTS 技术栈（build-profile.json5 / oh-package.json5）：DevEco 环境与降级口径、hvigorw 构建与测试、通过口径、失败判据与按栈评审要点。
-- 什么时候读：目标仓库是 HarmonyOS / OpenHarmony 工程、需要确定构建 / 测试命令或按栈评审状态管理与权限时。
+- 干什么：鸿蒙 ArkTS 技术栈（build-profile.json5 / oh-package.json5）：DevEco 环境与降级口径、hvigorw 构建与测试、通过口径、失败判据与常见坑；正文有「按角色读什么」一节指路。
+- 什么时候读：目标仓库是 HarmonyOS / OpenHarmony 工程、需要确定构建 / 测试命令或评审状态管理与权限时。
 - 边界：只给本栈命令与评审要点，不混别栈。
+- 按需细则：`references/coding-practices.md`（写代码前读：ArkTS 严格模式限制 / 状态管理装饰器 / 生命周期与资源 / 并发 / 权限 / UI 与性能 / 测试与依赖 + 反模式）与 `references/review.md`（评审前读：按栈关注点与 blocker / major / minor 判据）；Tester 两份都不用读。
 
 ### rust
 
@@ -141,5 +147,17 @@
 - `skills/dev/rust/SKILL.md` — rust 的正文来源
 - `skills/dev/rust/references/coding-practices.md` — rust 编码实践的按需细则
 - `skills/dev/rust/references/review.md` — rust 评审要点的按需细则
+- `skills/dev/node-ts/references/coding-practices.md` — node-ts 编码实践的按需细则
+- `skills/dev/node-ts/references/review.md` — node-ts 评审要点的按需细则
+- `skills/dev/react/references/coding-practices.md` — react 编码实践的按需细则
+- `skills/dev/react/references/review.md` — react 评审要点的按需细则
+- `skills/dev/react-ui/references/coding-practices.md` — react-ui 组件编码实践的按需细则
+- `skills/dev/react-ui/references/review.md` — react-ui 组件评审要点的按需细则
+- `skills/dev/go/references/coding-practices.md` — go 编码实践的按需细则
+- `skills/dev/go/references/review.md` — go 评审要点的按需细则
+- `skills/dev/python/references/coding-practices.md` — python 编码实践的按需细则
+- `skills/dev/python/references/review.md` — python 评审要点的按需细则
+- `skills/dev/harmony-arkts/references/coding-practices.md` — harmony-arkts 编码实践的按需细则
+- `skills/dev/harmony-arkts/references/review.md` — harmony-arkts 评审要点的按需细则
 - `src/roles/dev/domain.ts#DEV_DOMAIN` — 19 条 Skill 的元数据清单
 - `tests/domain.spec.ts` — 数量 12 / 10 / 19 / 7 与清单一致的机检
