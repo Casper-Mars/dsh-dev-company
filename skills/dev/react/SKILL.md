@@ -10,7 +10,10 @@ description: React 技术栈（package.json + react 依赖 + vite/next/CRA）：
 UI 行为的黑盒验收（起服务 / 切视口 / 截图 / 看图）读栈 skill `react-ui`；
 非前端后端 / CLI 读栈 skill `node-ts`。
 
-## 检测信号（什么时候读我）
+## 判栈确认（加载后先看）
+
+加载前的判栈只看 frontmatter 的 `description` 那一行（模型只看得到 name 与 description）；
+这一节是加载后的复核：确认仓库确实是本栈，再按下面的文件布局读。
 
 | 信号 | 说明 | 结论 |
 |------|------|------|

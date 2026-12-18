@@ -160,7 +160,7 @@
 
 - [ ] 已加载 `dev-worktree-git`；派发前加载 `dev-dispatch-contract`，验收前加载 `dev-quality-gate`
 - [ ] 编码前拆分、提交前自审、排障、补监控：由子 agent 自行加载，Leader 不预读；发版前加载 `dev-release`（面内）
-- [ ] 未预加载栈 skill（`node-ts` / `react` / `go` / `python` / `harmony-arkts` / `react-ui`，那是子 agent 的加载面）
+- [ ] 未预加载栈 skill（`node-ts` / `react` / `go` / `python` / `harmony-arkts` / `react-ui` / `rust`，那是子 agent 的加载面）
 - [ ] 验收标准已编号 AC1…ACn，歧义点已向用户确认；`git status --short` 干净、分支与 worktree 正确、写权限预检已跑
 - [ ] UI 卡验收：截图来自浏览器工具（或 Tester 报告），没有自建预览容器 / 反代 / 一次性截图脚本
 - [ ] 项目分支已建且只建一次；`PROJECT_BRANCH` / `BASE_SHA` 已记入项目卡片（任务 worktree / 任务分支由 Developer 按约定自建）

@@ -111,6 +111,13 @@
 - 什么时候读：目标仓库是 HarmonyOS / OpenHarmony 工程、需要确定构建 / 测试命令或按栈评审状态管理与权限时。
 - 边界：只给本栈命令与评审要点，不混别栈。
 
+### rust
+
+- 干什么：Rust 技术栈（Cargo.toml / workspace）：工具链与缓存兜底、cargo fmt / clippy 静态检查、cargo test 与特性矩阵、通过口径、失败判据与常见坑；正文开头有「按角色读什么」一节，把两份按需细则指出来。
+- 什么时候读：目标仓库根有 Cargo.toml（含 workspace）、需要确定构建 / 静态检查 / 测试命令或按栈评审 Rust 代码时。
+- 边界：只给本栈命令与评审要点，不混别栈；混合仓库（Cargo.toml + package.json）按改动落点定主栈。
+- 按需细则：`references/coding-practices.md`（写代码前读：类型先行 / 所有权 / 错误 / 迭代 / derive / 异步并发 / unsafe 与 feature / 文档与测试 + 反模式）与 `references/review.md`（评审前读：按栈关注点与 blocker / major / minor 判据）；Tester 只跑构建与测试不用读这两份。
+
 ## 锚点
 
 - `skills/dev/dev-dispatch-contract/SKILL.md` — dev-dispatch-contract 的正文来源（主锚点）
@@ -131,5 +138,8 @@
 - `skills/dev/go/SKILL.md` — go 的正文来源
 - `skills/dev/python/SKILL.md` — python 的正文来源
 - `skills/dev/harmony-arkts/SKILL.md` — harmony-arkts 的正文来源
-- `src/roles/dev/domain.ts#DEV_DOMAIN` — 18 条 Skill 的元数据清单
-- `tests/domain.spec.ts` — 数量 12 / 10 / 18 / 7 与清单一致的机检
+- `skills/dev/rust/SKILL.md` — rust 的正文来源
+- `skills/dev/rust/references/coding-practices.md` — rust 编码实践的按需细则
+- `skills/dev/rust/references/review.md` — rust 评审要点的按需细则
+- `src/roles/dev/domain.ts#DEV_DOMAIN` — 19 条 Skill 的元数据清单
+- `tests/domain.spec.ts` — 数量 12 / 10 / 19 / 7 与清单一致的机检

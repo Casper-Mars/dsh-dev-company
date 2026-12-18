@@ -7,7 +7,7 @@
  * 两份 spec 只负责挑被检查的文本。
  *
  * 按用途拆成三组导出，别混用：
- * - `PERSONA_ROUTING_FINGERPRINTS`：字段 + 短语 + 六个栈名（`knowledge-layering` §3 与 `patch.spec`
+ * - `PERSONA_ROUTING_FINGERPRINTS`：字段 + 短语 + 七个栈名（`knowledge-layering` §3 与 `patch.spec`
  *   用它查三段 preset prefix——prefix 里的判栈清单本来就点名栈名）；
  * - `LEADER_MD_FORBIDDEN_FINGERPRINTS`：字段 + 「按栈加载」+「判栈」（`knowledge-layering` §3.1 用它查
  *   `src/roles/dev/persona/LEADER.md`）。`LEADER.md` 里的「栈 skill」字样与栈名是 Leader 自己的派发口径与检查清单
@@ -20,7 +20,7 @@
  * - 字段：`STACK=` / `SKILL=` / `DETECT=` / `SKILL_TOOL=`（#26 撤除的四个锚点），
  *   外加 `REF=`（#19 撤除的旧字段，继续钉住不许回来）；
  * - 短语：`按栈加载` / `栈 skill`；
- * - 栈名：六个栈 skill 名，按词边界匹配，避开 goal / ongoing / algorithm / go.mod 这类裸子串误报。
+ * - 栈名：七个栈 skill 名，按词边界匹配，避开 goal / ongoing / algorithm / go.mod 这类裸子串误报。
  *
  * 刻意不放进来的：不带等号的字段写法（如 `STACK` / `SKILL` / `DETECT` 连写的那种表述）——
  * 那属于后续「全仓反向机检」卡的范围，本卡加进来只会多出一批当下没人负责删的红点。
@@ -37,7 +37,7 @@ export type RoutingFingerprint = {
 
 export const ROUTING_FIELDS = ['STACK=', 'SKILL=', 'DETECT=', 'SKILL_TOOL=', 'REF='] as const
 export const ROUTING_PHRASES = ['按栈加载', '栈 skill'] as const
-export const ROUTING_STACK_NAMES = ['node-ts', 'react', 'react-ui', 'go', 'python', 'harmony-arkts'] as const
+export const ROUTING_STACK_NAMES = ['node-ts', 'react', 'react-ui', 'go', 'python', 'harmony-arkts', 'rust'] as const
 
 /**
  * 栈名的词边界正则。两侧不对称，是有意的：
@@ -76,7 +76,7 @@ const stackNameFingerprints: readonly RoutingFingerprint[] = ROUTING_STACK_NAMES
   hit: (text: string) => stackNamePattern(value).test(text),
 }))
 
-/** 三段 preset prefix 用：字段 + 短语 + 六个栈名。 */
+/** 三段 preset prefix 用：字段 + 短语 + 七个栈名。 */
 export const PERSONA_ROUTING_FINGERPRINTS: readonly RoutingFingerprint[] = [
   ...fieldFingerprints,
   ...phraseFingerprints,
@@ -98,7 +98,7 @@ const leaderOnlyPhraseFingerprints: readonly RoutingFingerprint[] = LEADER_MD_ON
 /**
  * `src/roles/dev/persona/LEADER.md` 用：只禁字段类 + 「按栈加载」+「判栈」。
  *
- * 不纳入「栈 skill」与六个栈名：那是 Leader 自己的派发口径与检查清单（见文件头），删文本卡不删它们。
+ * 不纳入「栈 skill」与七个栈名：那是 Leader 自己的派发口径与检查清单（见文件头），删文本卡不删它们。
  *
  * 「判栈」为什么进禁列（t_26dev_9）：G1 的残留口径是「告诉子 agent 该判栈 / 该加载哪份栈 skill 的**指令句**
  * 算残留；讲判据住哪一节的**知识句**与规定文档该怎么写的**治理句**不算」（成文规则见 `AGENTS.md` §4.2），
@@ -151,7 +151,7 @@ export function missingFingerprintKinds(
  * 三条边界（越界就变常红）：
  * - 字段类只认「名字 + 分隔符」（`=` / `:` / `：`，中间允许空白）：光出现 `STACK` 这个词不算；
  * - 「栈 skill」**不进来**：它是栈技能这类东西的名字（`AGENTS.md` 目录说明、配方 B 等处正当用法），
- *   禁了就是永久红；也**不给它加搭配守卫**——`AGENTS.md` 有「栈 skill 的『## 检测信号』必须是首节」
+ *   禁了就是永久红；也**不给它加搭配守卫**——`AGENTS.md` 有「栈 skill 的『## 判栈确认』必须是首节」
  *   这类正当治理句，搭配级守卫拦不住只会误红；
  * - 只拦词汇级回流：把 `STACK=` 意译成「栈字段」这类改写拦不住（见该 spec 的残余风险）。
  */

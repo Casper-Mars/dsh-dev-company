@@ -90,4 +90,4 @@
 - `skills/cto/dev-task-plan/SKILL.md` — dev-task-plan 的正文来源
 - `skills/cto/maintainer/SKILL.md` — maintainer 的正文来源
 - `src/roles/cto/domain.ts#CTO_DOMAIN` — 12 条 Skill 的元数据清单
-- `tests/domain.spec.ts` — 数量 12 / 10 / 18 / 7 与清单一致的机检
+- `tests/domain.spec.ts` — 数量 12 / 10 / 19 / 7 与清单一致的机检

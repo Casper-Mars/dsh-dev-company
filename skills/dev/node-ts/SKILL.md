@@ -8,7 +8,10 @@ description: Node / TypeScript 技术栈（package.json、无前端框架）：�
 适用：有 `package.json`、但**没有**前端框架依赖（React/Vue/Svelte）的库、CLI、服务端项目。
 前端项目读栈 skill `react`；UI 行为的黑盒验收读栈 skill `react-ui`。
 
-## 检测信号（什么时候读我）
+## 判栈确认（加载后先看）
+
+加载前的判栈只看 frontmatter 的 `description` 那一行（模型只看得到 name 与 description）；
+这一节是加载后的复核：确认仓库确实是本栈，再按下面的文件布局读。
 
 | 信号 | 说明 |
 |------|------|

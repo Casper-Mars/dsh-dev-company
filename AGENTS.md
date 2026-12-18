@@ -31,7 +31,7 @@
 | `pnpm typecheck` | 类型检查 |
 | `pnpm test` | vitest 全部用例 |
 | `pnpm build` | 产出 `dist-server/` |
-| `pnpm verify:install` | 78 项包内资产自检 |
+| `pnpm verify:install` | 81 项包内资产自检 |
 | `pnpm compat` | 安装准入 → patch 组合 → 冷启动探针 |
 | `pnpm lint:wiki` | 知识库结构校验四项（目录名 / 一级标题 / 锚点存活 / 索引与链接一致） |
 

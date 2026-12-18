@@ -76,4 +76,4 @@
 - `skills/pm/pm-stakeholder/SKILL.md` — pm-stakeholder 的正文来源
 - `skills/pm/pm-retro/SKILL.md` — pm-retro 的正文来源
 - `src/roles/pm/domain.ts#PM_DOMAIN` — 10 条 Skill 的元数据清单
-- `tests/domain.spec.ts` — 数量 12 / 10 / 18 / 7 与清单一致的机检
+- `tests/domain.spec.ts` — 数量 12 / 10 / 19 / 7 与清单一致的机检
