@@ -1,6 +1,6 @@
 ---
 name: go
-description: Go 技术栈（go.mod）：环境准备与缓存兜底、构建、gofmt/go vet、go test 命令、通过口径、失败判据与按栈评审要点。目标仓库根有 go.mod、需要确定构建 / 静态检查 / 测试命令或按栈评审分层与错误处理时加载。
+description: Go 技术栈：仓库根有 go.mod 时加载——环境准备与缓存兜底、构建、gofmt / go vet、go test 命令、通过口径、失败判据、常见坑；写代码前读 references/coding-practices.md，评审前读 references/review.md。要定构建 / 静态检查 / 测试命令或评审分层与错误处理时用；不用于没有 go.mod 的仓库与 C/C++ 构建系统。
 ---
 
 # Go 技术栈
@@ -27,6 +27,18 @@ description: Go 技术栈（go.mod）：环境准备与缓存兜底、构建、g
 head -5 go.mod
 go version
 ```
+
+## 按角色读什么
+
+本文件是三个角色共用的命令层与口径；按栈细则在同目录的 references 里，**用到才读**：
+
+| 谁、什么时候 | 读哪份 |
+|---|---|
+| Developer 动手写代码前 | `references/coding-practices.md` —— 包与分层 / 错误与 context / 并发 / 资源与 defer / API 与零值 / 测试 / 日志与依赖，附反模式清单 |
+| Reviewer 做代码评审前 | `references/review.md` —— 按栈关注点与 blocker / major / minor 判据 |
+| Tester 只跑构建与测试、给证据 | 两份都不用读，本文件已够 |
+
+评审维度与原则的唯一正文是 Skill `dev-code-review`，本文件不复述。
 
 ## 环境准备
 
@@ -151,53 +163,6 @@ go build ./... && go vet ./... && go test ./... -race -cover
 - `go test ./...` 有用例 FAIL，或 `-race` 报 `DATA RACE`；
 - 测试被削弱：`git -C <worktree> diff <base>..<commit> | rg -n "t\.Skip"` 有命中，或
   `go test ./... -count=1` 的用例数 / 覆盖率较基线下降，且无 issue 或原因说明。
-
-## 评审要点
-
-### 读 diff 的入口
-
-- 入口：`cmd/<binary>/main.go`（装配顺序、优雅关停、超时）；
-- 契约：`api/` / `proto/` / `openapi.*`，或导出的接口与结构体字段；
-- 配置：`config*.yaml`、环境变量读取点（`os.Getenv`）、默认值；
-- 迁移：`migrations/`、`schema.sql`；迁移必须可重复执行且有回滚口径。
-
-### 结构与分层
-
-- handler / service / repository 的边界是否被打破：handler 里直接拼 SQL、repository 里做业务判定，都算越层；
-- 依赖方向是否单向：`internal/a` 导入 `internal/b` 的同时 `b` 也导入 `a`，视为循环设计；
-- 新包是否放在既有分层的位置上；把通用能力塞进单个调用方的包里，记为 major。
-
-### 边界与错误路径
-
-- 错误是否被 `errors.Is` / `errors.As` 判定，而不是字符串比较；
-- 是否用 `%w` 包装保留调用链，还是把原始错误吞成一句文案；
-- `defer` 里的 `Close()` / `Rollback()` 是否忽略错误导致连接泄漏；
-- nil map / nil slice 写入、`context` 未传、超时未设，都是边界缺口；
-- goroutine 是否有退出路径（`ctx.Done()`、`WaitGroup`），否则算资源泄漏。
-
-### 安全
-
-- SQL 是否全部走参数绑定；拼接的 `fmt.Sprintf` 出现在 query 里即阻断；
-- 外部命令是否用 `exec.Command` 分离参数，不经 `sh -c` 拼接；
-- 凭据是否只从配置 / 环境读取，且不出现在日志与错误信息里；
-- 文件路径是否做 `filepath.Clean` + 前缀校验，避免 `../` 穿越。
-
-### 可维护性
-
-- 接口是否被过度抽象（只有一个实现的 interface 且无测试替身需求，记为 minor）；
-- 同一条业务规则是否在仓库里出现第二份实现；
-- 全局变量与 `init()` 副作用是否新增；
-- 导出的符号是否有注释，注释是否说明"为什么"。
-
-### 结论判据
-
-| 级别 | 判据 |
-|------|------|
-| blocker | 数据损坏或丢失；凭据泄漏；SQL / 命令注入；`go build` 或 `go vet` 会失败的 diff |
-| major | 分层被打破且新增隐藏耦合；边界与错误路径缺失；新增行为无测试；引入范围外改动 |
-| minor | 命名、注释、重复实现可读性；不影响行为的过度抽象；日志字段不统一 |
-
-评审维度与原则的唯一正文是 Skill `dev-code-review`，本文件只补本栈特有的关注点，不复述其门禁表。
 
 ## 常见坑
 

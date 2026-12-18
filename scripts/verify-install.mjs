@@ -112,6 +112,18 @@ export const EXPECTED_REFERENCES = [
   { skill: 'cto/maintainer', file: 'references/checklist.md' },
   { skill: 'dev/rust', file: 'references/coding-practices.md' },
   { skill: 'dev/rust', file: 'references/review.md' },
+  { skill: 'dev/node-ts', file: 'references/coding-practices.md' },
+  { skill: 'dev/node-ts', file: 'references/review.md' },
+  { skill: 'dev/react', file: 'references/coding-practices.md' },
+  { skill: 'dev/react', file: 'references/review.md' },
+  { skill: 'dev/react-ui', file: 'references/coding-practices.md' },
+  { skill: 'dev/react-ui', file: 'references/review.md' },
+  { skill: 'dev/go', file: 'references/coding-practices.md' },
+  { skill: 'dev/go', file: 'references/review.md' },
+  { skill: 'dev/python', file: 'references/coding-practices.md' },
+  { skill: 'dev/python', file: 'references/review.md' },
+  { skill: 'dev/harmony-arkts', file: 'references/coding-practices.md' },
+  { skill: 'dev/harmony-arkts', file: 'references/review.md' },
 ]
 
 export const EXPECTED_FILES = [...EXPECTED_ASSETS, ...EXPECTED_REFERENCES]
