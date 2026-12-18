@@ -42,4 +42,28 @@ describe('交接来源与范围授权', () => {
     expect(persona).toContain('「他说的」和「我说的」')
     expect(persona).toContain('不冒充需求方口径')
   })
+
+  it('方案 AC 覆盖表逐条覆盖需求 AC', () => {
+    const skill = read('skills/cto/architect-tech-spec/SKILL.md')
+    expect(skill).toContain('AC 覆盖表必须逐条覆盖需求单里的每个 AC 编号')
+    const tpl = read('skills/cto/architect-tech-spec/assets/doc-template.md')
+    expect(tpl).toContain('逐条覆盖，不得漏项或改号')
+  })
+
+  it('拆解任务带「覆盖 AC」，每个 AC 有归属', () => {
+    const tpl = read('skills/cto/dev-task-plan/assets/task-plan-template.md')
+    expect(tpl).toContain('- 覆盖 AC：')
+    expect(tpl).toContain('至少被一个任务的「覆盖 AC」点到')
+    const checklist = read('skills/cto/dev-task-plan/references/checklists.md')
+    expect(checklist).toContain('| 11 | AC 覆盖 |')
+  })
+
+  it('交付报告逐条对 AC，遗留项有归宿', () => {
+    const gate = read('skills/dev/dev-quality-gate/SKILL.md')
+    expect(gate).toContain('逐条验收必须覆盖本任务涉及的每个 AC')
+    expect(gate).toContain('blocked')
+    expect(gate).toContain('new_task')
+    expect(gate).toContain('wont_do')
+    expect(gate).toContain('没有归宿的「遗留问题」不算交付')
+  })
 })
