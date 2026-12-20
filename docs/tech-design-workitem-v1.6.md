@@ -135,6 +135,7 @@ stateDiagram-v2
 
 - 列：序号（`seq_no`）、名称（`name`）+ `project_id`、状态徽标（open / closed）、更新时间、操作（打开看板）。
 - 操作：新建项目（弹窗：`name`、`context_md`）；关闭项目（open → closed）。
+- 关闭后（**Leader 追认，2026-12-20，非人工拍板**）：已关闭的项目不能再新建 WorkItem（与平台原实现一致，建工单时按项目状态拒）；只拦新建，已有 WorkItem 的 update / submit / cancel 与列表照常。`closed` 是终态（无重开）。
 - 筛选：状态（open / closed）；空态 / loading / error 同上。
 
 ### 4.4 项目看板 `#/projects/:projectId/board`
@@ -254,6 +255,13 @@ stateDiagram-v2
   - `workitem_update({ id, lease_id?, title?, input_content?, inputs?, requires_review?, blocked_by? })` → WorkItem
   - `workitem_submit({ id, lease_id?, output_content, outputs? })` → WorkItem（agent 必带 `lease_id`；人处理可不带）
   - `workitem_cancel({ id, reason? })` → WorkItem
+  - 产品 / 项目五个工具（**Leader 追认，2026-12-20，非人工拍板**：§4.2 / §4.3 只写了页面操作、§4.8 只写了 Remote 名 `products.list / create`、`projects.list / create / close`，没有工具签名；这里按 `workitem_*` 的单数惯例定名，并在方案里补记口径）：
+    - `product_create({ product_id, name, git_url, description?, license? })` → Product（`product_id` 格式 `^[A-Za-z][A-Za-z0-9_-]{0,31}$`，`product_id` / `name` / `git_url` 必填；重复 id 报冲突）
+    - `product_list()` → Product[]（新建倒序）
+    - `project_create({ product_id, name, context_md? })` → Project（`project_id = <product_id>-<seq_no>`，`seq_no` 在同一产品下从 1 起、写事务里取 `MAX+1`；产品不存在报不存在）
+    - `project_list({ product_id?, status? })` → Project[]（新建倒序；查不到给空数组）
+    - `project_close({ project_id })` → Project（只有 `open → closed` 一条边，写 `closed_at` 与 `update_time`；`closed` 是终态；不级联该项目下的 WorkItem）
+  - 写路径：产品 / 项目同 WorkItem 一样收敛到单一写入入口（`writeProduct` / `writeProject`，`BEGIN IMMEDIATE` 里「读现状 → 校验 → 落库 → 读回」），别在工具外另开写事务
 - Web：`dsh.client` + Slots（`sidebar.panellist` / `main`），Typert Remote；页面见第四节。
 - 约束：单写者 + CAS；一 session 一个 working；租约过期回收；`blocked_by` 无环；`done / cancelled` 才满足依赖（`failed` 不自动解锁）；派发内容自包含。
 
