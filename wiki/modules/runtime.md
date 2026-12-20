@@ -1,0 +1,42 @@
+# 模块：WorkItem runtime（串行队列与租约）
+这页回答：WorkItem 写操作的单写者串行队列、认领 CAS、租约续租 / 过期回收 / 重启回收与 submit 的 lease 匹配为什么这么定，改哪里不会踩到别的东西
+
+## 回答什么
+
+- 写操作为什么排一条串行队列，队列与事务各管什么
+- 认领 CAS 怎么判成功 / 失败，「一会话一条 working」在哪一层拦
+- 租约怎么续、过期怎么回收、重启回收为什么不看 `lease_until`
+- `lease_lost` 由哪一层判、什么算不匹配、为什么排在状态门后面
+- 哪些写走 `writeWorkitem`、哪些是 runtime 的条件 UPDATE
+- 会话 live 探针由谁提供、没接线时缺省什么
+
+## 结论
+
+- **单写者门面是 runtime，不是 tools**：`src/runtime/workitem-runtime.ts` 的 `createWorkitemRuntime` 建出六个工具的异步写方法 + 认领 / 续租 / 回收，全部排同一个 `SerialQueue`（`src/runtime/serial-queue.ts`）。队列管**操作顺序**（FIFO；前一个任务连同它 await 的异步段跑完，下一个才开始），`withImmediateTransaction` 管**事务原子性**（`BEGIN IMMEDIATE`、同步闭合）——「一次只执行一个事务」是两者叠加。`createWorkitemTools` 仍是同步原语，直接调它**不经队列**；接线（dev09）与调度（dev04）要走 runtime 的异步方法或 `runWrite`。
+- **队列不允许嵌套**：在 `runWrite` 回调里再调 runtime 的写方法会 reject `SerialQueueReentrancyError`（用 `AsyncLocalStorage` 识别同一异步上下文，避免等自己死锁）。要组合多个写动作，加一个 runtime 方法或在回调里直接调同步 tools / `writeWorkitem`，别在 `runWrite` 里套 runtime 方法。
+- **认领 CAS**：`claim(id)` 在一个 `BEGIN IMMEDIATE` 里：读现状 → 预检（必须 `queued`；同 `(project_id, to)` 已有 working 就 `session_busy`）→ `UPDATE ... WHERE id = ? AND state = 'queued'` 看 `changes === 1` → 读回。失败返回 `{ claimed: false, reason }`（`not_found` / `not_queued` / `session_busy` / `conflict`），**不抛错**；只有 id 入参非法抛 `invalid_argument`。预检把撞 `ux_workitems_session_working` 变成可判定的 `session_busy`，唯一索引仍是第二道保险。**候选筛选（human 承接不派发、`blocked_by` 是否满足）归调度器（dev04），不归 claim**——claim 只管 `queued → working` 这一条边与同会话占用。
+- **认领写什么**：`state='working'`、`lease_id`（`nextLeaseId` 注入，缺省 `lease_<uuid>`）、`lease_until = now + lease_ttl`（缺省 60s，`leaseTtlMs` 必须正整数，否则构造时 `invalid_argument` / `field = 'lease_ttl'`）、`attempt = attempt + 1`、`started_at = now`（每次认领刷新）、`updated_at = now`；时钟与 lease_id 都在事务里取。
+- **续租**：`renewLeases()` 先读全部带 `lease_id` 的 working，在队列外按顺序问注入的 `isSessionLive({ project_id, to })` 探针（可同步可 async），再把 live 的那些放进队列做 `UPDATE ... WHERE id = ? AND state = 'working' AND lease_id = ?`——**只续快照时那条租约**，探针期间被回收 / 重新认领换了 lease_id 的不动。`lease_id` 不变，`lease_until = now + ttl`，`updated_at = now`。没接线时探针缺省永远 false：不续租，过期后回收，不会把租约挂死在 working。
+- **过期回收 / 重启回收**：`sweepExpiredLeases()`（tick）只扫 `state='working' AND lease_until IS NOT NULL AND lease_until < now`（**严格小于**，恰好等于不算过期）；`recoverOnStartup()`（Host 启动）扫**全部** working——上一进程的租约在本进程不可信，不看 `lease_until`。同一套分支：`attempt < max_attempts` → 清 `lease_id` / `lease_until` 回 `queued`（attempt、started_at 保留）；`attempt >= max_attempts` → `failed`、`reason = 'lease_expired'`、写 `finished_at`、清租约。整批一个事务，按 `created_at, id` 顺序，返回 `{ requeued, failed }` 的 id 列表（回 queued 的下次认领再 attempt+1）。
+- **`lease_lost` 在工具层判，不在 runtime 判**：非 human 承接的工单在 `working` 上 `workitem_submit` / `workitem_update` 时，`lease_id` 必填（缺了 `invalid_argument`），且必须等于当前行的 `lease_id`；不等抛 `WorkitemError('lease_lost')`（`field = 'lease_id'`，平台 409 语义，HTTP / 平台码映射归接线），整笔回滚、不落库。**状态门先于 lease 匹配**：agent 从非 working 提交仍报 `invalid_transition`（状态图那一条）；human 承接（`human` / `human:*`）不要求租约。租约过期回收 / 重新认领会清掉或换掉 `lease_id`，旧租约再来就是不匹配。
+- **写入口分工**：业务写（create / update / submit / cancel）在 runtime 队列里调同步工具，工具内部仍只经 `writeWorkitem`；认领 / 续租 / 回收是方案 §2.2 / §2.5 明写的**条件 UPDATE**（`rowsAffected` 判命中，方案：串行队列是第一道保险，CAS 与唯一索引是第二道），在 runtime 自己开 `BEGIN IMMEDIATE`（回收复用 `readWorkitem` / `persistWorkitem` 与领域 `assertTransition`）。两处都不另开连接、不绕开领域状态机。
+- **方案没写死、本卡先定的口径（交付说明里列为待 Leader 裁定）**：`lease_lost` 的错误形状（上一条）；回收入口拆成 `sweepExpiredLeases()` / `recoverOnStartup()` 两个方法（tick 与 Host 启动分开，调用时机归 dev04）；探针入参 `{ project_id, to }` 且允许 async；`runWrite` 作为后续写操作共用队列的扩展口。**产品 / 项目写（`writeProduct` / `writeProject`）不在本卡队列内**——方案 §2.5 只约束 WorkItem 写，要纳入等接线卡决定。
+- 事实源在 `src/runtime/`、`src/tools/workitem-tools.ts` 与 `tests/workitem-runtime.spec.ts` / `tests/serial-queue.spec.ts`；方案口径见 `docs/tech-design-workitem-v1.6.md` §2.2 / §2.3 / §2.5。
+
+## 锚点
+
+- `src/runtime/workitem-runtime.ts#createWorkitemRuntime` — runtime 的构造入口：六个异步写方法 + 认领 / 续租 / 回收共用一条串行队列
+- `src/runtime/workitem-runtime.ts#WorkitemRuntime` — runtime 门面（写排队、读透传、runWrite 扩展口）
+- `src/runtime/workitem-runtime.ts#ClaimOutcome` — 认领结果：成功带整行，失败带 not_found / not_queued / session_busy / conflict
+- `src/runtime/workitem-runtime.ts#LeaseSweepResult` — 一次回收的 requeued / failed id 列表
+- `src/runtime/workitem-runtime.ts#SessionLiveProbe` — 会话 live 探针：dev04 提供，缺省永远 false
+- `src/runtime/workitem-runtime.ts#DEFAULT_LEASE_TTL_MS` — lease_ttl 缺省 60s
+- `src/runtime/workitem-runtime.ts#LEASE_EXPIRED_REASON` — 到上限落 failed 时的固定 reason（lease_expired）
+- `src/runtime/serial-queue.ts#SerialQueue` — FIFO 串行队列：前一个任务（含 await 段）结束才跑下一个
+- `src/runtime/serial-queue.ts#SerialQueueReentrancyError` — 队列任务里嵌套调同一个队列会被拒，避免死锁
+- `src/tools/workitem-tools.ts#leaseLost` — lease 不匹配（lease_lost）的报错与字段（submit / update 共用）
+- `src/domain/workitem.ts#WorkitemError` — lease_lost 是 WorkItem 的错误码之一（409 语义，工具层抛）
+- `docs/tech-design-workitem-v1.6.md#2.5 并发与租约` — 方案 §2.5：单写者 / 认领 CAS / 租约续租与回收 / 提交校验
+- `AGENTS.md#仓库结构` — 仓库结构表已挂 src/runtime/
+- `tests/workitem-runtime.spec.ts` — 文件级：并发认领、租约续租 / 过期回收 / 重启回收、lease_lost、串行队列与无交叉事务
+- `tests/serial-queue.spec.ts` — 文件级：FIFO、单并发、失败不卡队列、嵌套调用被拒

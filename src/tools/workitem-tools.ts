@@ -7,21 +7,24 @@
  *
  * **写路径收敛到单一写入入口 `writeWorkitem`（已导出）**：四个写工具（create / update / submit / cancel）
  * 都只经过它——一个 `BEGIN IMMEDIATE` 事务里「读现状 → 领域校验 → 落库 → 读回」。
- * 后续 runtime 的 claim / lease sweep 等写路径也复用同一个导出入口（同一事务口径，别在工具外另开写事务）；
- * 本卡不做队列与 lease 回收。
+ * 单写者队列与 lease 在 `src/runtime/workitem-runtime.ts`：所有 WorkItem 写操作（这四个写工具 + 认领 /
+ * 续租 / 过期回收 / 重启回收）走同一条串行队列；认领 / 续租 / 回收是按方案 §2.2 / §2.5 的条件 UPDATE
+ * （`rowsAffected` 判命中）——口径见 runtime 文件头，不在工具外另开写事务。
  *
- * 本卡的状态口径（方案 §2.5 / §3 / §6 + 人承接提交的裁定）：
+ * 状态口径（方案 §2.5 / §3 / §6 + 人承接提交的裁定）：
  * - `workitem_create` 落 `queued`；`requires_review` 缺省 `true`（同 store 列默认值），`max_attempts` 缺省 3；
- * - `workitem_update` 只允许 `queued`，或 `working` 且带 `lease_id`（非 human 承接）；改 `blocked_by`
+ * - `workitem_update` 只允许 `queued`，或 `working` 且带匹配的 `lease_id`（非 human 承接）；改 `blocked_by`
  *   且 `working` 时回到 `queued` 并清 lease；
  * - `workitem_submit`：人承接（`to` = `human` / `human:*`）可从 `queued` / `working` 提交，不带 `lease_id`
  *   也行（Leader 裁定 2026-12-20，非人工拍板）；agent 承接只允许从 `working` 提交且必须带 `lease_id`；
  *   `requires_review=true` 落 `in_review`，`false` 直接 `done`；
  * - `workitem_cancel` 只允许 `queued` / `working`（状态图的边），落 `cancelled` 并写 `finished_at`。
  *
- * **`lease_id` 本卡只占位**：带上了会被接受，但「`state='working' AND lease_id=?` 不匹配 → 409
- * `lease_lost`」的判定归 runtime 卡（认领 / 续租 / 回收都在那边），这里不判匹配、不判过期。
- * 判断是否带 `lease_id` 只看「非 human 承接的工单提交 / 更新必须带」，这是入参必填校验，不是 lease 冲突。
+ * **`lease_id` 匹配（方案 §2.5「提交校验」）**：非 human 承接的工单在 `working` 上 submit / update 时，
+ * `lease_id` 必填（缺了报 `invalid_argument`），且必须等于当前 lease（`state='working' AND lease_id=?`）；
+ * 对不上报 `WorkitemError('lease_lost')`（平台 409 `lease_lost` 语义，`field = 'lease_id'`），整笔回滚、不落库。
+ * lease 过期回收 / 重新认领会清掉或换掉 `lease_id`，旧 lease 再来就属于「不匹配」。lease 的认领、续租、
+ * 过期 / 重启回收在 runtime 层；本层只判「提交 / 更新的这次带着的 lease 对不对」。
  */
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
@@ -140,8 +143,9 @@ export interface WorkitemWritePlan {
 }
 
 /**
- * 唯一写入入口（已导出，后续卡复用）：所有 WorkItem 写路径——本卡的 create / update / submit / cancel，
- * 以及 runtime 卡的 claim / lease sweep / 审核决定等——都只经过它。
+ * 唯一写入入口（已导出，后续卡复用）：业务写路径——create / update / submit / cancel 与后续的审核决定等——
+ * 都只经过它。runtime 的认领 / 续租 / lease 回收是按方案 §2.2 / §2.5 的条件 UPDATE（`rowsAffected` 判命中），
+ * 在 `src/runtime/workitem-runtime.ts` 里、同一条串行队列内，见那个文件的文件头。
  *
  * 一个 `BEGIN IMMEDIATE` 事务里：读现状（`current`，新工单是 `null`）→ `plan` 做领域校验并给出
  * 下一版记录 → 落库（整行 + 依赖边）→ 读回；`plan` 抛错就整段回滚，不留半写的行或边。
@@ -203,11 +207,27 @@ function assertBlockedByTargets(
   }
 }
 
-/** `workitem_update` 的状态门：只允许 `queued`，或 `working` 且带 `lease_id`（非 human 承接）。 */
+/** lease 不匹配（409 `lease_lost` 语义）：非 human 承接的 working 工单带了错的 / 过期的 `lease_id`。 */
+function leaseLost(current: WorkItem, action: 'workitem_update' | 'workitem_submit'): WorkitemError {
+  return new WorkitemError(
+    'lease_lost',
+    '工单 ' +
+      current.id +
+      ' 的 lease 已失效（lease_lost）：' +
+      action +
+      ' 携带的 lease_id 与当前 lease 不匹配（当前状态 ' +
+      current.state +
+      '），本次操作未落库；重新认领后带新的 lease_id 再试',
+    'lease_id',
+  )
+}
+
+/** `workitem_update` 的状态门：只允许 `queued`，或 `working` 且带匹配的 `lease_id`（非 human 承接）。 */
 function assertUpdateAllowed(current: WorkItem, leaseId: string | undefined): void {
   if (current.state === 'queued') return
   if (current.state === 'working') {
-    if (!isHumanTarget(current.to) && leaseId === undefined) {
+    if (isHumanTarget(current.to)) return
+    if (leaseId === undefined) {
       throw new WorkitemError(
         'invalid_argument',
         'workitem_update 需要 lease_id：working 且非 human 承接的工单（' +
@@ -216,6 +236,7 @@ function assertUpdateAllowed(current: WorkItem, leaseId: string | undefined): vo
         'lease_id',
       )
     }
+    if (current.lease_id !== leaseId) throw leaseLost(current, 'workitem_update')
     return
   }
   throw new WorkitemError(
@@ -381,13 +402,17 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
       if (current === null) throw notFound(id)
       // 状态门：人承接可从 queued / working 提交；agent 承接只允许 working（裁定见 domain 的 resolveSubmitTarget）
       const target = resolveSubmitTarget(current)
-      if (!isHumanTarget(current.to) && leaseId === undefined) {
-        // lease_id 的「位」：agent 承接必须带；值是否匹配当前 lease（409 lease_lost）由 runtime 卡判定
-        throw new WorkitemError(
-          'invalid_argument',
-          'workitem_submit 需要 lease_id：agent 承接的工单（' + id + '）提交必须带当前 lease_id',
-          'lease_id',
-        )
+      if (!isHumanTarget(current.to)) {
+        // agent 承接必须带 lease_id 且与当前 lease 匹配（方案 §2.5：state='working' AND lease_id=? 才落库；
+        // 不匹配按 409 lease_lost 语义拒、不落库）。状态门已保证走到这里的 agent 工单是 working。
+        if (leaseId === undefined) {
+          throw new WorkitemError(
+            'invalid_argument',
+            'workitem_submit 需要 lease_id：agent 承接的工单（' + id + '）提交必须带当前 lease_id',
+            'lease_id',
+          )
+        }
+        if (current.lease_id !== leaseId) throw leaseLost(current, 'workitem_submit')
       }
       const submittedAt = now().toISOString()
       const next: WorkItem = {

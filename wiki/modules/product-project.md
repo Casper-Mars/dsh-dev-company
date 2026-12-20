@@ -20,7 +20,7 @@
 - **项目状态只有 `open → closed` 一条边**（方案 §4.3 只列「关闭项目」），`closed` 是终态：方案里没有「重开项目」（平台原实现有 reopen，不在本设计里），别顺手加边（`PROJECT_TRANSITIONS` 被单测钉死）。关闭写 `status='closed'`、`closed_at` 与 `update_time`（`create_time` 不动）；已关闭再关报 `invalid_transition`，不存在的项目报 `not_found`。**关项目不读也不改 WorkItem**：方案没有 `force` 取消活动任务的语义，别替它加（要级联等方案裁定）。
 - **已关闭的项目不能再新建 WorkItem**（**Leader 追认，2026-12-20，非人工拍板**；与平台原实现一致）：判在 `workitem_create` 里——它用 `readProject` 一次拿到「项目在不在 + 状态」，不存在报 `invalid_argument`、`closed` 报 `WorkitemError('project_closed')`（`field = 'project_id'`，消息里带项目 id）。**只拦新建**：已有工单的 `update` / `submit` / `cancel` 与 `workitem_list` 照常（方案 §4.3 与第六节都记了这一句）。
 - **错误模型**：所有失败抛 `ProductProjectError`——`code`（`invalid_argument` / `invalid_transition` / `not_found` / `conflict` / `corrupt`）+ `field` + 带字段名与收到值的 `message`，形状与 `WorkitemError` 一致、code 词表同口径（少 `blocked_by_cycle` 与 `project_closed`——后者是 WorkItem 那边的码）。**不合并成一个类**：`WorkitemError` 已随 dev02 合入并被测试按 `instanceof` 断言，改它的父类属于跨卡重构；接线层按 `code` + `field` 分支即可。`corrupt` 只出现在读路径：`projects.status` 读出来不是 open / closed（有人绕过写入入口改了库），不静默兜底。
-- **写路径两个导出入口**：`writeProduct(db, productId, plan)` 与 `writeProject(db, projectId | () => id, plan)`，口径同 `writeWorkitem`——一个 `BEGIN IMMEDIATE` 事务里「读现状 → `plan` 校验并给出整行 → 落库 → 读回」，`plan` 抛错整笔回滚。三个写工具（`product_create` / `project_create` / `project_close`）都只经过它们；dev03 的串行队列包装、后续的改产品 / 重开项目也走同两个入口，**别在工具外另开写事务或直接写这两张表**（那样绕开事务与校验）。
+- **写路径两个导出入口**：`writeProduct(db, productId, plan)` 与 `writeProject(db, projectId | () => id, plan)`，口径同 `writeWorkitem`——一个 `BEGIN IMMEDIATE` 事务里「读现状 → `plan` 校验并给出整行 → 落库 → 读回」，`plan` 抛错整笔回滚。三个写工具（`product_create` / `project_create` / `project_close`）都只经过它们；后续的改产品 / 重开项目也走同两个入口，**别在工具外另开写事务或直接写这两张表**（那样绕开事务与校验）。产品 / 项目写**不在 dev03 的 WorkItem 串行队列内**（方案 §2.5 只约束 WorkItem 写；要纳入由接线卡决定，见 [runtime](runtime.md)）。
 - **列表顺序是新建倒序**（`create_time DESC`，同时间按业务 id 定序）：页面要的是「最新在前」。这与 `workitem_list` 的 FIFO（`created_at ASC`）不同——那份顺序是派发队列的顺序，不是页面的顺序；两者别互相「对齐」。`project_list` 可按 `product_id` 与 `status` 过滤（§4.3 的筛选），查不到返回空数组不报错；`product_list` 没有过滤（§4.2 没有筛选）。
 - **已知口径差异（留接线卡统一，本卡不改）**：`project_list` 把 `product_id: null` / `status: null` 当「没给这个过滤」（`validateProjectList` 显式把 `null` 折成 `undefined`），而 `workitem_list` 对 `product_id: null` 是 `invalid_argument`（`requireText` 拒非字符串）。两个工具对 `null` 的处理不一致——Web / 接线层传参时**省略字段**，别传 `null`；统一口径归接线卡。
 - **工具名**：`product_create` / `product_list` / `project_create` / `project_list` / `project_close`（已按 Leader 追认补记进方案第六节）。方案原先只写了 Remote 方法名（`products.list / create`、`projects.list / create / close`），这里按 `workitem_*` 的单数惯例定名，接线卡按同名注册即可。
@@ -44,7 +44,7 @@
 - `src/domain/validation.ts#requireText` — 文本 helper 参数化：`options.invalid` 换错误类，缺省仍是 WorkitemError
 - `src/domain/validation.ts#TextValidationOptions` — `trim` 与 `invalid` 两个选项
 - `src/tools/product-project-tools.ts#createProductProjectTools` — 五个工具的唯一构造入口（写都走导出的两个入口）
-- `src/tools/product-project-tools.ts#writeProduct` — 导出的产品写入口（dev03 串行队列包装复用）
+- `src/tools/product-project-tools.ts#writeProduct` — 导出的产品写入口（串行队列包装可复用）
 - `src/tools/product-project-tools.ts#writeProject` — 导出的项目写入口（事务里分配 seq_no 与 project_id）
 - `src/tools/product-project-rows.ts#nextProjectSeqNo` — MAX+1 必须在写事务里取，否则撞 UNIQUE(product_id, seq_no)
 - `src/tools/product-project-rows.ts#readProject` — 项目在不在 + 状态，`workitem_create` 用它判 closed
