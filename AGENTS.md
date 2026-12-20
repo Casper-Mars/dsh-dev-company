@@ -11,6 +11,7 @@
 | 插件行为 | `src/host.ts` / `src/assets.ts` / `src/plugin.ts` | 宿主权限切换、preset 资产工厂、Skill 注册 |
 | Skill 加载 | `src/firmware.ts` | SKILL.md 读取与 frontmatter 解析 |
 | Skill 正文 | `skills/<role>/<skill>/SKILL.md` | 唯一来源，只读 |
+| 存储 | `src/store/` | WorkItem 六张表的 schema、幂等迁移与 SQLite 连接（WAL + `BEGIN IMMEDIATE`）；为什么自管连接、迁移与事务口径见 `wiki/modules/store.md` |
 | 装配 | `cordis.patch.yml` | 单 insert：dev-domain + registry + 7 preset；顶层 tool-subagent 覆盖 |
 | 知识库 | `wiki/` | agent 维护的项目知识层；唯一入口 `wiki/index.md`，规则见本文「知识库（wiki/）」 |
 
