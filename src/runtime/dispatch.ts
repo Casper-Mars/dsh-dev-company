@@ -17,9 +17,13 @@
  * （定时扫：续租 + 过期回收 + 失败重试）。三个带工单号的钩子按该工单所属**项目**扫候选，不是只扫那一张：
  * 派发顺序是会话内 FIFO（方案 §2.2「空出后取该会话最早的候选」），只派指定 id 会插队。
  *
- * 并发（不需要额外的重入锁）：两路触发同时跑 pass 时，先到的那路认领成功、会话即 busy；后到的那路候选
- * 查询看到 working（或 claim 返回 `session_busy` / `not_queued`），不会重复派发。CAS 与唯一索引
- * `ux_workitems_session_working` 是第二道保险（见 `wiki/modules/runtime.md`）。
+ * **并发：pass 单飞**（`enqueuePass`）——同一个调度器实例同一时间只跑一轮，并发触发在内部排成 FIFO 链，
+ * 各自拿到自己那一轮的结果。理由：会话键是 `<project>--<preset>`（两个角色映射到同一 preset 就共用一个
+ * 会话），而 `claim` 的占用预检与 DB 唯一索引 `ux_workitems_session_working` 的键是 `(project_id, to)`；
+ * 两轮 pass 并发时，先到的一轮在 `await ensureSession` 处让出，后到的一轮认领**另一个 to** 的工单时预检
+ * 查不到占用，两张工单就都投进同一个会话。单飞 + pass 内不失效的 busy 快照才是会话占用的真闸门；
+ * DB 那条唯一索引只兜「同角色同项目重复 working」（见 `wiki/modules/runtime.md`）。
+ * 反过来说：`deliver` / `ensureSession` 的回调里**不要**再调本调度器的钩子（会等自己，死锁在单飞链上）。
  *
  * 回收段的异常（例如 `agents.get` 探针抛错）**不吞**：直接冒给钩子调用方，由接线层的 ticker 兜（与 runtime
  * 探针「异常冒给调用方」同口径）；吞掉反而会让「会话探针坏了」表现为静默不派发。
@@ -27,9 +31,12 @@
  * 依赖注入：runtime（整个 Host 只建一个实例）、ensureSession、rolePreset、deliver 全部从外面传，
  * 单测可以全部 fake；本层不读 `ctx`、不直接依赖宿主服务。
  *
- * 方案没写死、本卡先定口径的地方（交付说明里列为待 Leader 裁定）：`rolePreset` 没配某角色时**不派发**
- * （跳过 + warn，不猜默认 preset）；派发失败后 `attempt` 不回退（连续失败会累加到超过 `max_attempts`，
- * 而「到上限落 failed」只发生在过期回收里）；followup 文本模板见 `renderDispatchPrompt`。
+ * 方案没写死、已由 Leader 裁定（2026-12-20，非人工拍板；回写进方案 §2.1 / §2.2 / §2.5）：
+ * - `rolePreset` 没配某角色 → **不派发**（跳过 + warn，不猜默认 preset）；
+ * - 派发失败（ensure / followup 失败）后按 `attempt / max_attempts` 分两路：未到上限清 lease 回 `queued`
+ *   （attempt 不回退，下一次认领再 +1），到上限落 `failed` + `reason = 'dispatch_failed'`（见 `releaseLease`）；
+ * - followup 文本只放工单事实、不放操作指示（`renderDispatchPrompt`，与 kit `dispatch-format.ts` 同口径）；
+ * - resume 时 header 缺 `agentPreset` → 按 kit 退回本次请求的 preset 并挂上（见 `session-ensure.ts`）。
  */
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm/message'
 import { WorkitemError, isHumanTarget, type WorkItem, type WorkitemState } from '../domain/workitem.js'
@@ -41,7 +48,11 @@ import {
   type EnsureSessionResult,
   type SessionTarget,
 } from './session-ensure.js'
-import type { SessionLiveProbe, WorkitemRuntime } from './workitem-runtime.js'
+import {
+  DISPATCH_FAILED_REASON,
+  type SessionLiveProbe,
+  type WorkitemRuntime,
+} from './workitem-runtime.js'
 
 /** 日志前缀。 */
 const TAG = '[dsh-dev-company/dispatch]'
@@ -104,6 +115,12 @@ export interface DispatchedItem {
 export interface DispatchPass {
   readonly trigger: DispatchTrigger
   readonly dispatched: readonly DispatchedItem[]
+  /**
+   * 本轮**快照**里被跳过的候选（不是「所有尚未派发的工单」）：全量扫的触发（`onTick` / `onHostStartup`，
+   * 以及不带工单号的 `onDependencyResolved`）会扫到每个项目，所以其中必然含**所有** `to=human` 的待办
+   * （`human_target`）、所有被会话占用挡下的候选（`session_busy`）与没配 `rolePreset` 的角色
+   * （`no_role_preset`）。按项目的触发只含该项目的候选。调用方别把 `skipped` 当待办队列用。
+   */
   readonly skipped: readonly DispatchSkip[]
   /** `onTick` 续上租的工单（其余触发为空）。 */
   readonly renewed: readonly string[]
@@ -223,7 +240,10 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
   /**
    * 会话键：有 `rolePreset` 映射就用会话号 `<project_id>--<preset>`（方案 §2.1）——两个角色映射到同一个
    * preset 时它们共用一个会话，也要互相阻塞；没配 preset 的角色退回 `(project_id, to)`，与 DB 唯一索引
-   * `ux_workitems_session_working` 同键（那一步的兜底由 `claim` 做）。
+   * `ux_workitems_session_working` 同键。
+   *
+   * 会话占用的闸门是「单飞 pass + 本键的 busy 快照」：DB 那条 `(project_id, to)` 唯一索引只兜同角色同项目
+   * 的重复 working，拦不住上面那种「两角色同 preset」的碰撞。
    */
   const sessionKeyOf = (item: { project_id: string; to: string }): string => {
     const preset = presetOfRole(rolePreset, item.to)
@@ -232,7 +252,10 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
       : composeSessionId(item.project_id, preset)
   }
 
-  /** 当前有 working 工单的会话键（读快照：真拦住靠 `claim` 的预检 + 唯一索引）。 */
+  /**
+   * 当前有 working 工单的会话键。单飞 pass 保证这份快照在整轮里不被别的 pass 作废，轮内派出的会话由
+   * `busy.add` 补进来；`claim` 的预检 + DB 唯一索引是另一道（只兜同角色同项目）的险。
+   */
   const busySessions = (): Set<string> =>
     new Set(runtime.workitem_list({ state: 'working' }).map((item) => sessionKeyOf(item)))
 
@@ -266,8 +289,9 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
       .filter((item) => dependenciesSatisfied(item))
 
   /**
-   * 派发失败：清 lease 退回 queued（方案 §2.2）。释放本身没命中时只 warn——lease 到期后过期回收会把它退回
-   * queued，不会挂死在 working。
+   * 派发失败后的释放（方案 §2.2 / §2.5，Leader 追认 2026-12-20）：交给 runtime 按 `attempt / max_attempts`
+   * 分支——未到上限清 lease 回 `queued`（等下一次派发），到上限落 `failed`（`reason = 'dispatch_failed'`）。
+   * 释放本身没命中时只 warn：lease 到期后过期回收会把它退回 queued，不会挂死在 working。
    */
   const releaseClaim = async (workitem: WorkItem, leaseId: string): Promise<void> => {
     const released = await runtime.releaseLease(workitem.id, leaseId)
@@ -279,6 +303,21 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
           ', reason=' +
           released.reason +
           '）：lease 到期后由过期回收退回 queued',
+      )
+      return
+    }
+    if (released.state === 'failed') {
+      warn(
+        TAG +
+          ' 工单 ' +
+          workitem.id +
+          ' 派发失败且 attempt 已到上限（' +
+          workitem.attempt +
+          '/' +
+          workitem.max_attempts +
+          '），落 failed（reason=' +
+          DISPATCH_FAILED_REASON +
+          '）',
       )
     }
   }
@@ -414,41 +453,67 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
     }
   }
 
-  const passForWorkitem = async (
+  /** 带工单号触发的派发（在单飞链里跑）：查范围和跑一轮都在链内，读到的状态不会过时。 */
+  const passForWorkitem = (
     trigger: DispatchTrigger,
     workitemId: string,
   ): Promise<DispatchPass> => {
     const scope = scopeOfWorkitem(workitemId, trigger)
-    if (scope === undefined) return emptyPass(trigger)
+    if (scope === undefined) return Promise.resolve(emptyPass(trigger))
     return runPass(trigger, scope, () => Promise.resolve(NO_RECLAIM))
   }
 
+  /**
+   * 单飞链：同一个调度器实例**同一时间只跑一轮** pass，并发触发按到达顺序排队，各自拿到自己那一轮的结果。
+   *
+   * 为什么必须单飞：会话键是 `<project>--<preset>`（两个角色同 preset 共用一个会话），而 `claim` 的占用
+   * 预检与 DB 唯一索引 `ux_workitems_session_working` 的键是 `(project_id, to)`。两轮并发时，先到的一轮
+   * 在 `await ensureSession` 处让出，后到的一轮认领另一个 `to` 的工单时预检查不到占用，两张工单就都会
+   * 投进同一个会话。单飞 + 轮内不变的 busy 快照是会话占用的闸门。
+   *
+   * 前一轮失败不挡住后一轮（`then(run, run)`）；链尾只记「已结束」，不把某一轮的 rejection 传给下一轮。
+   */
+  let passChain: Promise<unknown> = Promise.resolve()
+  const enqueuePass = (run: () => Promise<DispatchPass>): Promise<DispatchPass> => {
+    const next = passChain.then(run, run)
+    passChain = next.then(
+      (): void => undefined,
+      (): void => undefined,
+    )
+    return next
+  }
+
   return {
-    async onWorkitemCreated(workitemId: string): Promise<DispatchPass> {
-      return passForWorkitem('new_workitem', workitemId)
+    onWorkitemCreated(workitemId: string): Promise<DispatchPass> {
+      return enqueuePass(() => passForWorkitem('new_workitem', workitemId))
     },
-    async onDependencyResolved(workitemId?: string): Promise<DispatchPass> {
-      if (workitemId === undefined) {
-        return runPass('dependency_resolved', {}, () => Promise.resolve(NO_RECLAIM))
-      }
-      return passForWorkitem('dependency_resolved', workitemId)
+    onDependencyResolved(workitemId?: string): Promise<DispatchPass> {
+      return enqueuePass(() =>
+        workitemId === undefined
+          ? runPass('dependency_resolved', {}, () => Promise.resolve(NO_RECLAIM))
+          : passForWorkitem('dependency_resolved', workitemId),
+      )
     },
-    async onReviewRejected(workitemId: string): Promise<DispatchPass> {
-      return passForWorkitem('review_rejected', workitemId)
+    onReviewRejected(workitemId: string): Promise<DispatchPass> {
+      return enqueuePass(() => passForWorkitem('review_rejected', workitemId))
     },
-    async onHostStartup(): Promise<DispatchPass> {
-      return runPass('host_startup', {}, async () => {
-        // 上一进程留下的 working 一律按过期回收（不看 lease_until），再扫全部 queued
-        const recovered = await runtime.recoverOnStartup()
-        return { renewed: [], requeued: recovered.requeued, failed: recovered.failed }
-      })
+    onHostStartup(): Promise<DispatchPass> {
+      return enqueuePass(() =>
+        runPass('host_startup', {}, async () => {
+          // 上一进程留下的 working 一律按过期回收（不看 lease_until），再扫全部 queued
+          const recovered = await runtime.recoverOnStartup()
+          return { renewed: [], requeued: recovered.requeued, failed: recovered.failed }
+        }),
+      )
     },
-    async onTick(): Promise<DispatchPass> {
-      return runPass('tick', {}, async () => {
-        const renewed = await runtime.renewLeases()
-        const expired = await runtime.sweepExpiredLeases()
-        return { renewed, requeued: expired.requeued, failed: expired.failed }
-      })
+    onTick(): Promise<DispatchPass> {
+      return enqueuePass(() =>
+        runPass('tick', {}, async () => {
+          const renewed = await runtime.renewLeases()
+          const expired = await runtime.sweepExpiredLeases()
+          return { renewed, requeued: expired.requeued, failed: expired.failed }
+        }),
+      )
     },
   }
 }

@@ -6,6 +6,8 @@
  * ① 并发发起 N 次认领只有 1 次成功，其余拿到冲突结果；
  * ② 两路并发写同一工单只落一条、串行队列无交叉事务（用 instrument 过的 `db.exec` 记录 BEGIN/COMMIT 深度）；
  * ③ 租约过期按 attempt / max_attempts 分支：未到上限清租约回 queued，到上限落 failed（reason=lease_expired）；
+ * ③b 派发失败释放（releaseLease）同样按 attempt / max_attempts 分支：未到上限回 queued，到上限落 failed
+ *    并写 reason=dispatch_failed（与 lease_expired 分开）；
  * ④ 错误 lease_id 提交报 lease_lost 且库中状态不变；
  * ⑤ 进程重启后遗留 working 被按过期回收（新连接 + 新 runtime 的 `recoverOnStartup`）。
  *
@@ -20,6 +22,7 @@ import { WorkitemError, type WorkItem } from '../src/domain/workitem.js'
 import { SerialQueueReentrancyError } from '../src/runtime/serial-queue.js'
 import {
   DEFAULT_LEASE_TTL_MS,
+  DISPATCH_FAILED_REASON,
   LEASE_EXPIRED_REASON,
   MAX_LEASE_TTL_MS,
   createWorkitemRuntime,
@@ -275,6 +278,8 @@ describe('派发失败释放租约（releaseLease，方案 §2.2）', () => {
     const released = await runtime.releaseLease(created.id, claimed.lease_id as string)
     expect(released.released).toBe(true)
     if (released.released) {
+      // attempt 1 < max_attempts(3)：未到上限 → 回 queued
+      expect(released.state).toBe('queued')
       expect(released.workitem.state).toBe('queued')
       expect(released.workitem.lease_id).toBeNull()
       expect(released.workitem.lease_until).toBeNull()
@@ -341,6 +346,48 @@ describe('派发失败释放租约（releaseLease，方案 §2.2）', () => {
     expect(runtime.workitem_get({ id: created.id }).state).toBe('queued')
     expect(trace.maxDepth).toBe(1)
     expect(trace.overlaps).toBe(0)
+  })
+
+  it('派发失败且 attempt 到上限 → 落 failed、reason=dispatch_failed、写 finished_at、清 lease', async () => {
+    const created = await create({ title: '投不出去的一张' })
+    // 第一次、第二次派发失败：attempt < max_attempts(3) → 回 queued
+    for (const expectedAttempt of [1, 2]) {
+      const claimed = await claimOrThrow(created.id)
+      expect(claimed.attempt).toBe(expectedAttempt)
+      const released = await runtime.releaseLease(created.id, claimed.lease_id as string)
+      expect(released.released).toBe(true)
+      if (released.released) {
+        expect(released.state).toBe('queued')
+        expect(released.workitem.state).toBe('queued')
+        expect(released.workitem.reason).toBeNull()
+        expect(released.workitem.finished_at).toBeNull()
+      }
+    }
+    // 第三次：attempt = 3 >= max_attempts → 落 failed
+    const third = await claimOrThrow(created.id)
+    expect(third.attempt).toBe(3)
+    advance(1000)
+    const exhausted = await runtime.releaseLease(created.id, third.lease_id as string)
+    expect(exhausted.released).toBe(true)
+    if (exhausted.released) {
+      expect(exhausted.state).toBe('failed')
+      expect(exhausted.workitem.state).toBe('failed')
+      expect(exhausted.workitem.reason).toBe(DISPATCH_FAILED_REASON)
+      expect(exhausted.workitem.reason).not.toBe(LEASE_EXPIRED_REASON)
+      expect(exhausted.workitem.finished_at).toBe(isoNow())
+      expect(exhausted.workitem.lease_id).toBeNull()
+      expect(exhausted.workitem.lease_until).toBeNull()
+      expect(exhausted.workitem.attempt).toBe(3)
+      expect(exhausted.workitem.started_at).toBe(NOW)
+    }
+    const stored = runtime.workitem_get({ id: created.id })
+    expect(stored.state).toBe('failed')
+    expect(stored.reason).toBe('dispatch_failed')
+    // 终态不再接受释放（也不再被认领）
+    const again = await runtime.releaseLease(created.id, third.lease_id as string)
+    expect(again.released).toBe(false)
+    if (!again.released) expect(again.reason).toBe('not_working')
+    expect((await runtime.claim(created.id)).claimed).toBe(false)
   })
 
   it('id / lease_id 缺失报 invalid_argument，不落库', async () => {

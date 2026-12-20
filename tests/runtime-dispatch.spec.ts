@@ -6,8 +6,10 @@
  * ② 两个 preset 各自成会话，sessionId 形如 `<project_id>--<preset>`，已有会话被 resume 而不是重建；
  * ③ followup 内容含 id / lease_id / title / input_content / inputs；
  * ④ `to=human` 不建会话、不派发、工单留在 queued；
- * ⑤ followup 失败后工单回 queued 且租约被清（ensure 失败同口径）；
- * ⑥ 五种触发时机各一例：新工单创建 / blocked_by 解锁 / 审核打回 / Host 启动 / 租约回收与重试。
+ * ⑤ followup 失败后工单回 queued 且租约被清（ensure 失败同口径）；到 attempt 上限则落 failed
+ *    （reason=dispatch_failed，与 lease_expired 区分）；
+ * ⑥ 五种触发时机各一例：新工单创建 / blocked_by 解锁 / 审核打回 / Host 启动 / 租约回收与重试；
+ * ⑦ 并发：pass 单飞——两个角色映射同一个 preset 时并发触发也只能派出一条 working。
  *
  * 宿主服务（agents / sessionPersistence / agentPresets / agentDefaultModel）用最小结构替身，
  * 会话确保用真的 `ensureSession`（依赖注入这些替身），所以这里跑到的是真接线：
@@ -38,7 +40,11 @@ import {
   type EnsureSessionDeps,
   type EnsureSessionHeader,
 } from '../src/runtime/session-ensure.js'
-import { createWorkitemRuntime, type WorkitemRuntime } from '../src/runtime/workitem-runtime.js'
+import {
+  DISPATCH_FAILED_REASON,
+  createWorkitemRuntime,
+  type WorkitemRuntime,
+} from '../src/runtime/workitem-runtime.js'
 import { openStoreAndMigrate } from '../src/store/migrate.js'
 import { writeWorkitem, type WorkitemCreateArgs } from '../src/tools/workitem-tools.js'
 
@@ -259,7 +265,7 @@ describe('① 一个会话同时只派一条', () => {
     expect(created).toHaveLength(1)
   })
 
-  it('两路触发并发时同会话只派一条（claim 的 CAS 与 session_busy 兜底）', async () => {
+  it('两路触发并发时同会话只派一条（pass 单飞：并发触发排队依次跑）', async () => {
     const first = await createWorkitem({ title: '第一张' })
     const second = await createWorkitem({ title: '第二张' })
     const [a, b] = await Promise.all([
@@ -333,6 +339,44 @@ describe('② 会话粒度：一 project × 一角色一个会话', () => {
     expect(resumed.map((options) => options.resumeSessionId)).toEqual(['proj-1--dev-leader'])
     expect(resumed[0]?.agentOptions?.model).toBe('deepseek-chat')
     expect(mountCalls.filter((preset) => preset === 'dev-leader')).toHaveLength(2)
+  })
+
+  it('两个角色映射到同一个 preset + 并发触发：只派一条 working（单飞 pass + busy 快照）', async () => {
+    // 会话键是会话号 <project>--<preset>：dev 与 leader 都映射到 dev-leader，共用同一个会话。
+    // claim 的占用预检与 DB 唯一索引的键却是 (project_id, to) —— 两条并发 pass 时分别认领 dev / leader
+    // 的工单，预检互相看不到，两张就都会投进同一个会话（本轮返工的 major 就是这条）。
+    const shared = makeDispatcher({ rolePreset: { dev: 'dev-leader', leader: 'dev-leader' } })
+    const devItem = await createWorkitem({ to: 'dev', title: '同会话角色 1' })
+    const leaderItem = await createWorkitem({ to: 'leader', title: '同会话角色 2' })
+
+    // 占住 runtime 的串行队列：让两路 pass 的 busy 快照都落在「谁都没认领」的窗口里
+    // （真实 Host 里队列被别的写占住就是这个时序；不占住的话先到那路的 claim 先提交，快照就绕过了窗口）
+    let releaseGate = (): void => {}
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve
+    })
+    const hold = runtime.runWrite(() => gate)
+    const passA = shared.onWorkitemCreated(devItem.id)
+    const passB = shared.onWorkitemCreated(leaderItem.id)
+    // 让两路 pass 都取完快照、把 claim 排上队，再放行
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    releaseGate()
+    const [a, b] = await Promise.all([passA, passB])
+    await hold
+
+    expect(deliveries).toHaveLength(1)
+    expect([...dispatchedIds(a), ...dispatchedIds(b)]).toEqual([devItem.id])
+    // 两角色同 preset → 会话号只有一个
+    expect([...a.dispatched, ...b.dispatched].map((item) => item.session_id)).toEqual([
+      'proj-1--dev-leader',
+    ])
+    expect(created.map((options) => options.sessionId)).toEqual(['proj-1--dev-leader'])
+    const rows = [runtime.workitem_get({ id: devItem.id }), runtime.workitem_get({ id: leaderItem.id })]
+    expect(rows.filter((row) => row.state === 'working')).toHaveLength(1)
+    expect(rows.filter((row) => row.state === 'queued')).toHaveLength(1)
+    // 第二张被会话占用挡下（不是没进候选）
+    const skips = [...a.skipped, ...b.skipped].filter((item) => item.workitem_id === leaderItem.id)
+    expect(skips.map((item) => item.reason)).toContain('session_busy')
   })
 
   it('角色没有 rolePreset 映射时不派发、留 queued 并 warn', async () => {
@@ -421,7 +465,7 @@ describe('④ to=human 不建会话、不派发、留在 queued', () => {
   })
 })
 
-describe('⑤ ensure / followup 失败：清租约退回 queued', () => {
+describe('⑤ ensure / followup 失败：未到上限回 queued，到上限落 failed', () => {
   it('followup 失败 → 工单回 queued、租约被清、attempt 保留', async () => {
     deliverBehavior = (): void => {
       throw new Error('followup 被拒')
@@ -449,6 +493,42 @@ describe('⑤ ensure / followup 失败：清租约退回 queued', () => {
     expect(dispatchedIds(retry)).toEqual([item.id])
     expect(runtime.workitem_get({ id: item.id }).attempt).toBe(2)
     expect(runtime.workitem_get({ id: item.id }).state).toBe('working')
+  })
+
+  it('派发失败到 attempt 上限 → 落 failed（reason=dispatch_failed），不再回 queued', async () => {
+    deliverBehavior = (): void => {
+      throw new Error('followup 被拒')
+    }
+    const item = await createWorkitem({ title: '三次都投不出去' })
+
+    // 第 1、2 次：attempt 1 / 2 < max_attempts(3) → 回 queued
+    for (const expectedAttempt of [1, 2]) {
+      const pass = await dispatcher.onTick()
+      expect(pass.skipped).toEqual([{ workitem_id: item.id, reason: 'followup_failed' }])
+      const row = runtime.workitem_get({ id: item.id })
+      expect(row.state).toBe('queued')
+      expect(row.attempt).toBe(expectedAttempt)
+      expect(row.lease_id).toBeNull()
+    }
+
+    // 第 3 次：attempt 3 >= max_attempts → 落 failed（与 lease_expired 区分）
+    const third = await dispatcher.onTick()
+    expect(third.skipped).toEqual([{ workitem_id: item.id, reason: 'followup_failed' }])
+    const exhausted = runtime.workitem_get({ id: item.id })
+    expect(exhausted.state).toBe('failed')
+    expect(exhausted.reason).toBe(DISPATCH_FAILED_REASON)
+    expect(exhausted.reason).not.toBe('lease_expired')
+    expect(exhausted.finished_at).not.toBeNull()
+    expect(exhausted.lease_id).toBeNull()
+    expect(exhausted.lease_until).toBeNull()
+    expect(exhausted.attempt).toBe(3)
+    expect(warns.some((line) => line.includes('dispatch_failed'))).toBe(true)
+
+    // 落 failed 之后不再是候选：下一轮既不派也不记 skipped
+    const fourth = await dispatcher.onTick()
+    expect(fourth.dispatched).toEqual([])
+    expect(fourth.skipped).toEqual([])
+    expect(runtime.workitem_get({ id: item.id }).state).toBe('failed')
   })
 
   it('ensureSession 失败（返回 undefined）→ 工单回 queued、租约被清', async () => {

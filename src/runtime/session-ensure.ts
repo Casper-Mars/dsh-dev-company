@@ -36,9 +36,10 @@ export const SESSION_ID_SEPARATOR = '--'
 /**
  * 拼会话 id：`<project_id><sep><preset_id>`（方案 §2.1）。
  *
- * 项目号与 preset 只含 `[a-zA-Z0-9_-]` 时，拼出来的 id 才能落进宿主的 per-record 存储
- * （键必须匹配 `^[a-zA-Z0-9_-]+$`）；任一段为空抛 `TypeError`（调用方拿不到可用的会话号，
- * 不该继续往下走）。
+ * 只对「两段都非空」做校验（为空抛 `TypeError`：调用方拿不到可用的会话号，不该继续往下走）。
+ * **字符集本层不校验**：宿主把会话 id 当 per-record 存储的文件名（键要匹配 `^[a-zA-Z0-9_-]+$`），
+ * 不合格的 id 由宿主在 create / stat 时拒（本层按降级处理：warn + `undefined`）。`project_id` 的格式
+ * 约束在实体验证层（`product_project`），`preset` 来自配置（`rolePreset`）。
  */
 export function composeSessionId(projectId: string, presetId: string): string {
   const project = projectId.trim()
@@ -70,7 +71,12 @@ export interface EnsureAgentOptions {
   reasoningEffort?: string
 }
 
-/** `AgentHandle` 的最小结构替身（归属契约：调用方负责 dispose）。 */
+/**
+ * `AgentHandle` 的最小结构替身。
+ *
+ * **本层从不 dispose**：调度器只取 `handle.agent` 去投递，handle 原样交给调用方（接线层）持有到进程
+ * 结束——会话是长活的，逐次派发就 dispose 会把下一个工单要用的会话关掉。真正的关闭时机归接线层。
+ */
 export interface EnsureAgentHandle {
   agent: EnsureAgent
   dispose(): Promise<void>
@@ -144,7 +150,7 @@ export interface EnsureSessionDeps {
   warn?: (message: string) => void
 }
 
-/** ensure 结果：结局 + agent；`handle` 仅 resumed / created 返回，由调用方持有。 */
+/** ensure 结果：结局 + agent；`handle` 仅 resumed / created 返回，由调用方持有到进程结束（本层不 dispose）。 */
 export interface EnsureSessionResult {
   /** 本次 ensure 的会话号（`<project_id>--<preset>`），调用方拿它做日志 / 汇报。 */
   readonly sessionId: string

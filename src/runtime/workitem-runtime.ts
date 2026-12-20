@@ -15,8 +15,10 @@
  * - 回收：按 `attempt` / `max_attempts` 分支，`attempt < max_attempts` 清 lease 回 `queued`，
  *   `attempt >= max_attempts` 落 `failed`（`reason = 'lease_expired'`）；
  * - 派发失败释放：`releaseLease(id, leaseId)`——调度器（dev04）在 ensureSession / followup 失败后调它，
- *   `UPDATE ... WHERE id = ? AND state = 'working' AND lease_id = ?` 清 lease 回 `queued`
- *   （方案 §2.2 的 ensure / followup 失败分支，attempt / started_at 保留）。
+ *   `UPDATE ... WHERE id = ? AND state = 'working' AND lease_id = ?` 清 lease；落哪按 `attempt / max_attempts`
+ *   分支（方案 §2.2 / §2.5，Leader 追认 2026-12-20）：`attempt < max_attempts` → 回 `queued`（attempt /
+ *   started_at 保留，下一次认领再 +1），`attempt >= max_attempts` → `failed` + `reason = 'dispatch_failed'` +
+ *   `finished_at`。
  *
  * 会话 live 的判定不归这一层：由注入的 `isSessionLive` 探针回答（dev04 调度器提供；本卡单测自己模拟）。
  * 探针缺省「永远不 live」——没有接线时 lease 不会被续，过期后被回收，不会把 lease 挂死在 working 上。
@@ -54,6 +56,13 @@ export const MAX_LEASE_TTL_MS = 24 * 60 * 60 * 1000
 
 /** lease 过期到上限落 `failed` 时写进 `reason` 的固定文本（方案 §2.5：`lease_expired`）。 */
 export const LEASE_EXPIRED_REASON = 'lease_expired'
+
+/**
+ * 派发失败（ensure / followup 失败）且 `attempt >= max_attempts` 时落 `failed` 写进 `reason` 的固定文本
+ * （Leader 追认 2026-12-20，非人工拍板；方案 §2.2 / §2.5）。与 `lease_expired` 区分开：一个是 lease 到期，
+ * 一个是派发投不出去。
+ */
+export const DISPATCH_FAILED_REASON = 'dispatch_failed'
 
 /** 会话标识：方案 §2.1 路由键 = `to` + `project_id`（`from` 不参与路由）。 */
 export interface WorkitemSessionRef {
@@ -93,12 +102,17 @@ export type ClaimOutcome =
   | { claimed: true; workitem: WorkItem }
   | { claimed: false; reason: ClaimConflictReason; workitem: WorkItem | null }
 
-/** 释放失败的原因：`not_found` 工单不存在；`not_working` 当前不是 working；`lease_mismatch` 不是认领时那条 lease；`conflict` CAS 没命中（第二道保险）。 */
+/** 释放没命中的原因：`not_found` 工单不存在；`not_working` 当前不是 working；`lease_mismatch` 不是认领时那条 lease；`conflict` CAS 没命中（第二道保险）。 */
 export type ReleaseConflictReason = 'not_found' | 'not_working' | 'lease_mismatch' | 'conflict'
 
-/** 释放一次认领的结果：`released: true` 带回 queued 的整行；失败带原因与当时读到的工单。 */
+/**
+ * 释放一次认领的结果（方案 §2.2 的派发失败分支）。
+ *
+ * `released: true` 时 `state` 说明落到哪：`attempt < max_attempts` → `queued`（等下一次派发）；
+ * `attempt >= max_attempts` → `failed`（`reason = 'dispatch_failed'`，终态）。`released: false` 带没命中的原因与当时读到的工单。
+ */
 export type ReleaseOutcome =
-  | { released: true; workitem: WorkItem }
+  | { released: true; state: 'queued' | 'failed'; workitem: WorkItem }
   | { released: false; reason: ReleaseConflictReason; workitem: WorkItem | null }
 
 /** 一次 lease 回收的结果：回了 queued 的与落 failed 的工单 id。 */
@@ -120,9 +134,10 @@ export interface WorkitemRuntime {
   /** 给「working 且会话 live」的工单续租；返回续上的工单 id。 */
   renewLeases(): Promise<string[]>
   /**
-   * 释放一次认领（派发失败用，方案 §2.2）：`working` 且 `lease_id` 匹配 → 清 lease 回 `queued`。
-   * 与认领 / 回收一样走同一条串行队列的 `BEGIN IMMEDIATE`。attempt 与 started_at 保留
-   * （和过期回收的未到上限分支同口径），下一次认领再 `attempt + 1`。
+   * 释放一次认领（派发失败用，方案 §2.2）：`working` 且 `lease_id` 匹配才动手，走同一条串行队列的
+   * `BEGIN IMMEDIATE`。落哪按 `attempt / max_attempts` 分支：`attempt < max_attempts` 清 lease 回 `queued`
+   * （attempt / started_at 保留，下一次认领再 `attempt + 1`）；`attempt >= max_attempts` 落 `failed`、
+   * `reason = 'dispatch_failed'`、写 `finished_at`、清 lease（与过期回收的 `lease_expired` 区分）。
    */
   releaseLease(id: string, leaseId: string): Promise<ReleaseOutcome>
   /** 定时 tick 的回收：`lease_until < now` 的 working 按 attempt / max_attempts 回收。 */
@@ -206,12 +221,14 @@ export function createWorkitemRuntime(deps: WorkitemRuntimeDeps): WorkitemRuntim
     })
 
   /**
-   * 释放一次认领：`working` 且 `lease_id` 匹配 → 清 lease 回 `queued`（派发失败时调度器调它）。
+   * 释放一次认领（派发失败时调度器调它）：`working` 且 `lease_id` 匹配才动手，落哪按 `attempt / max_attempts` 分支。
    *
-   * 与认领对称：`BEGIN IMMEDIATE` 里读现状 → 预检（状态 / lease 匹配）→ 条件 UPDATE 看 `changes === 1`
-   * → 读回。预检把「lease 已被回收 / 换了新 lease」变成可判定的 `lease_mismatch`，条件 UPDATE 仍是第二道保险。
-   * `attempt` / `started_at` 保留：与过期回收的未到上限分支同口径，下一次认领再 `attempt + 1`
-   * （「失败后重试怎么计次」方案没写死，见 wiki/modules/dispatch.md 的待裁定段）。
+   * 与认领对称：`BEGIN IMMEDIATE` 里读现状 → 预检（状态 / lease 匹配）→ 分支出下一版 → 条件 UPDATE 看
+   * `changes === 1` → 读回。预检把「lease 已被回收 / 换了新 lease」变成可判定的 `lease_mismatch`，
+   * 条件 UPDATE 仍是第二道保险。两个分支与过期回收的同名分支同形（方案 §2.5）：
+   * - `attempt < max_attempts`：清 lease 回 `queued`（attempt / started_at 保留，下一次认领再 +1）；
+   * - `attempt >= max_attempts`：落 `failed`、`reason = 'dispatch_failed'`、写 `finished_at`、清 lease
+   *   （Leader 追认 2026-12-20，非人工拍板；与过期回收的 `lease_expired` 区分）。
    */
   const releaseLease = (id: string, leaseId: string): Promise<ReleaseOutcome> =>
     queue.run(() => {
@@ -226,15 +243,25 @@ export function createWorkitemRuntime(deps: WorkitemRuntimeDeps): WorkitemRuntim
         if (current.lease_id !== lease) {
           return { released: false, reason: 'lease_mismatch', workitem: current }
         }
-        // 领域状态机的 working → queued 边（方案第一节状态图：改 blocked_by / 派发失败都走这条边）
-        assertTransition(current.state, 'queued', workitemId)
-        const nowIso = now().toISOString()
-        const result = db
-          .prepare(
-            "UPDATE workitems SET state = 'queued', lease_id = NULL, lease_until = NULL, updated_at = ?" +
-              " WHERE id = ? AND state = 'working' AND lease_id = ?",
-          )
-          .run(nowIso, workitemId, lease)
+        const at = now()
+        const nowIso = at.toISOString()
+        const exhausted = current.attempt >= current.max_attempts
+        const nextState = exhausted ? 'failed' : 'queued'
+        // 领域状态机的边：working → queued（退回重试）/ working → failed（到上限）
+        assertTransition(current.state, nextState, workitemId)
+        const result = exhausted
+          ? db
+              .prepare(
+                "UPDATE workitems SET state = 'failed', lease_id = NULL, lease_until = NULL, reason = ?," +
+                  ' finished_at = ?, updated_at = ? WHERE id = ? AND state = ? AND lease_id = ?',
+              )
+              .run(DISPATCH_FAILED_REASON, nowIso, nowIso, workitemId, 'working', lease)
+          : db
+              .prepare(
+                "UPDATE workitems SET state = 'queued', lease_id = NULL, lease_until = NULL, updated_at = ?" +
+                  ' WHERE id = ? AND state = ? AND lease_id = ?',
+              )
+              .run(nowIso, workitemId, 'working', lease)
         if (Number(result.changes) !== 1) {
           // CAS 没命中（正常走不到：预检与 UPDATE 在同一个写事务里）
           return { released: false, reason: 'conflict', workitem: readWorkitem(db, workitemId) }
@@ -243,7 +270,7 @@ export function createWorkitemRuntime(deps: WorkitemRuntimeDeps): WorkitemRuntim
         if (released === null) {
           throw new WorkitemError('not_found', '工单 ' + workitemId + ' 释放后读不到', 'id')
         }
-        return { released: true, workitem: released }
+        return { released: true, state: nextState, workitem: released }
       })
     })
 
