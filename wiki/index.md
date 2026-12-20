@@ -29,6 +29,7 @@
 | [store](modules/store.md) | WorkItem 六张表、幂等迁移与 SQLite 连接为什么这么定 | `src/store/migrate.ts#migrate` |
 | [workitem-model](modules/workitem-model.md) | WorkItem 状态机（含人承接提交的裁定）、实体校验、六个工具与唯一写入入口 | `src/domain/workitem.ts#WORKITEM_TRANSITIONS` |
 | [product-project](modules/product-project.md) | 产品 / 项目的字段校验、seq_no 与 project_id 分配、关闭项目的边、关闭后拒建 WorkItem 与两个导出写入口 | `src/domain/product-project.ts#PROJECT_TRANSITIONS` |
+| [files](modules/files.md) | 文件本体落盘、名单点归一与越界拒绝，files.list / read / upload 与元数据配合 | `src/files/file-service.ts#normalizeFilePath` |
 
 ## 运维
 
