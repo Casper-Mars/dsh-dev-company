@@ -9,7 +9,8 @@
  * ⑤ followup 失败后工单回 queued 且租约被清（ensure 失败同口径）；到 attempt 上限则落 failed
  *    （reason=dispatch_failed，与 lease_expired 区分）；
  * ⑥ 五种触发时机各一例：新工单创建 / blocked_by 解锁 / 审核打回 / Host 启动 / 租约回收与重试；
- * ⑦ 并发：pass 单飞——两个角色映射同一个 preset 时并发触发也只能派出一条 working。
+ * ⑦ 并发：pass 单飞——两个角色映射同一个 preset 时并发触发也只能派出一条 working；
+ * ⑧ 单飞链的边界：一轮抛错不挡后一轮（只有那一轮 reject）、重入被拒（DispatchReentrancyError）而非挂死。
  *
  * 宿主服务（agents / sessionPersistence / agentPresets / agentDefaultModel）用最小结构替身，
  * 会话确保用真的 `ensureSession`（依赖注入这些替身），所以这里跑到的是真接线：
@@ -23,6 +24,7 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm/message'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { WorkItem } from '../src/domain/workitem.js'
 import {
+  DispatchReentrancyError,
   createSessionDispatcher,
   createSessionLiveProbe,
   presetOfRole,
@@ -43,6 +45,7 @@ import {
 import {
   DISPATCH_FAILED_REASON,
   createWorkitemRuntime,
+  type SessionLiveProbe,
   type WorkitemRuntime,
 } from '../src/runtime/workitem-runtime.js'
 import { openStoreAndMigrate } from '../src/store/migrate.js'
@@ -76,6 +79,9 @@ let deliveries: Array<{ agentId: string; text: string }>
 let followupMessages: Array<{ id: string; message: UserMessage }>
 let warns: string[]
 let deliverBehavior: (agent: EnsureAgent, text: string) => void | Promise<void>
+/** 会话 live 探针的可替换实现（测「回收段探针抛错」时换成会抛的那个）。 */
+let probeBehavior: SessionLiveProbe
+let healthyProbe: SessionLiveProbe
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), 'dev-company-dispatch-'))
@@ -96,6 +102,9 @@ beforeEach(() => {
   deliverBehavior = (agent: EnsureAgent, text: string): void => {
     deliveries.push({ agentId: agent.id, text })
   }
+  // 会话 live 探针由本卡提供（agents.get(会话号) 命中即 live）；默认 healthy，用例可换成会抛的那个
+  healthyProbe = createSessionLiveProbe({ agents: agentsLike, rolePreset: ROLE_PRESET })
+  probeBehavior = healthyProbe
   runtime = createWorkitemRuntime({
     db,
     from: 'human:web',
@@ -103,8 +112,7 @@ beforeEach(() => {
     nextId: () => 'w' + ++idSeq,
     nextLeaseId: () => 'lease-' + ++leaseSeq,
     leaseTtlMs: LEASE_TTL_MS,
-    // 会话 live 探针由本卡提供（agents.get(会话号) 命中即 live）
-    isSessionLive: createSessionLiveProbe({ agents: agentsLike, rolePreset: ROLE_PRESET }),
+    isSessionLive: (session) => probeBehavior(session),
   })
   dispatcher = makeDispatcher()
 })
@@ -511,9 +519,10 @@ describe('⑤ ensure / followup 失败：未到上限回 queued，到上限落 f
       expect(row.lease_id).toBeNull()
     }
 
-    // 第 3 次：attempt 3 >= max_attempts → 落 failed（与 lease_expired 区分）
+    // 第 3 次：attempt 3 >= max_attempts → 落 failed（与 lease_expired 区分）；
+    // skipped 的 reason 也从「回 queued 等重试」的 followup_failed 拆成 dispatch_failed
     const third = await dispatcher.onTick()
-    expect(third.skipped).toEqual([{ workitem_id: item.id, reason: 'followup_failed' }])
+    expect(third.skipped).toEqual([{ workitem_id: item.id, reason: 'dispatch_failed' }])
     const exhausted = runtime.workitem_get({ id: item.id })
     expect(exhausted.state).toBe('failed')
     expect(exhausted.reason).toBe(DISPATCH_FAILED_REASON)
@@ -531,7 +540,7 @@ describe('⑤ ensure / followup 失败：未到上限回 queued，到上限落 f
     expect(runtime.workitem_get({ id: item.id }).state).toBe('failed')
   })
 
-  it('ensureSession 失败（返回 undefined）→ 工单回 queued、租约被清', async () => {
+  it('ensureSession 失败（返回 undefined）→ 工单回 queued、租约被清；到上限同样记 dispatch_failed', async () => {
     const noSession = makeDispatcher({ ensureSession: async () => undefined })
     const item = await createWorkitem({ title: '会话建不起来的一张' })
 
@@ -543,6 +552,17 @@ describe('⑤ ensure / followup 失败：未到上限回 queued，到上限落 f
     expect(after.lease_id).toBeNull()
     expect(after.lease_until).toBeNull()
     expect(created).toEqual([])
+
+    // 再失败两次：第 3 次 attempt 到上限 → 落 failed，skipped 的 reason 换成 dispatch_failed
+    const reasons: string[] = []
+    reasons.push((await noSession.onTick()).skipped[0]?.reason ?? '')
+    const exhausted = await noSession.onTick()
+    reasons.push(exhausted.skipped[0]?.reason ?? '')
+    expect(reasons).toEqual(['ensure_failed', 'dispatch_failed'])
+    const terminal = runtime.workitem_get({ id: item.id })
+    expect(terminal.state).toBe('failed')
+    expect(terminal.reason).toBe(DISPATCH_FAILED_REASON)
+    expect(terminal.finished_at).not.toBeNull()
   })
 
   it('ensureSession 抛错也按失败处理（不把整轮触发带崩）', async () => {
@@ -700,6 +720,74 @@ describe('⑥ 五种触发时机', () => {
     expect(Date.parse(after.lease_until as string)).toBeGreaterThan(
       Date.parse(before.lease_until as string),
     )
+  })
+})
+
+describe('单飞链的边界（一轮抛错不挡后一轮、重入被拒而非挂死）', () => {
+  it('一轮 pass 抛错（isSessionLive 探针抛错走 onTick 回收段）→ 后一轮照跑，只有那一轮的调用方收到 reject', async () => {
+    // 先有一张 working + lease 的工单：onTick 的续租段才会去问 isSessionLive 探针
+    const running = await createWorkitem({ title: '探针挂掉时还在跑的一张' })
+    const claimed = await runtime.claim(running.id)
+    expect(claimed.claimed).toBe(true)
+    // 随后新建一张别的角色的工单（不碰探针，第二轮能自己派出）
+    const queued = await createWorkitem({ to: 'cto', title: '随后新建的一张' })
+
+    probeBehavior = (): boolean => {
+      throw new Error('isSessionLive 探针挂了')
+    }
+    const failing = dispatcher.onTick()
+    const next = dispatcher.onWorkitemCreated(queued.id)
+
+    // 失败那一轮：只有它的调用方收到 reject
+    await expect(failing).rejects.toThrow('isSessionLive 探针挂了')
+    // 后一轮照跑（回到探针健康时的行为，且它自己不碰探针）
+    probeBehavior = healthyProbe
+    const pass = await next
+    expect(pass.trigger).toBe('new_workitem')
+    expect(dispatchedIds(pass)).toEqual([queued.id])
+    // 失败那一轮没把库改坏：running 还在 working（回收段抛在续租，sweep 没跑）
+    const afterRunning = runtime.workitem_get({ id: running.id })
+    expect(afterRunning.state).toBe('working')
+    expect(afterRunning.lease_id).toBe(claimed.claimed ? claimed.workitem.lease_id : null)
+    // 链也没卡住：再来一轮正常返回
+    advance(1000)
+    const again = await dispatcher.onTick()
+    expect(again.trigger).toBe('tick')
+    expect(again.dispatched).toEqual([])
+  })
+
+  it('链上重入被拒而不是挂死：deliver 回调里再调钩子拿到 DispatchReentrancyError', async () => {
+    let reentrant: Promise<unknown> | undefined
+    let caught: unknown
+    let tried = false
+    deliverBehavior = (agent: EnsureAgent, text: string): void => {
+      deliveries.push({ agentId: agent.id, text })
+      if (!tried) {
+        tried = true
+        // 不 await：只发起调用，验证它被立刻拒掉，不是排队等自己
+        reentrant = dispatcher.onTick().then(
+          (): void => {
+            throw new Error('重入调用不该成功')
+          },
+          (error: unknown): void => {
+            caught = error
+          },
+        )
+      }
+    }
+    const item = await createWorkitem({ title: '重入调用的一张' })
+
+    const pass = await dispatcher.onTick()
+    expect(dispatchedIds(pass)).toEqual([item.id])
+    await reentrant
+    expect(caught).toBeInstanceOf(DispatchReentrancyError)
+    expect((caught as Error).message).toContain('单飞链上等自己')
+
+    // 链没被卡死：下一轮照常跑
+    advance(1000)
+    const after = await dispatcher.onTick()
+    expect(after.trigger).toBe('tick')
+    expect(after.dispatched).toEqual([])
   })
 })
 

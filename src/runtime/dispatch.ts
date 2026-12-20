@@ -10,7 +10,8 @@
  *      `rolePreset` 里没这个角色 → 不派（串不进去会话）；都不拦才走下一步；
  *   4. 认领（`runtime.claim`，队列内 CAS）：`rowsAffected = 1` 才算成功；
  *   5. `ensureSession` → `followup`（`renderDispatchPrompt` 渲染的文本）；
- *   6. ensure / followup 失败：`runtime.releaseLease` 清 lease 退回 `queued`（方案 §2.2），下一轮重试。
+ *   6. ensure / followup 失败：`runtime.releaseLease` 按 `attempt / max_attempts` 分支（方案 §2.2）——未到上限
+ *      清 lease 退回 `queued`（下一轮重试），到上限落 `failed`（`reason = 'dispatch_failed'`，不再重试）。
  *
  * 触发时机（方案 §2.3）对应五个钩子：`onWorkitemCreated`（新工单创建）、`onDependencyResolved`（依赖
  * 工单变 done / cancelled）、`onReviewRejected`（审核驳回）、`onHostStartup`（Host 启动）、`onTick`
@@ -18,12 +19,25 @@
  * 派发顺序是会话内 FIFO（方案 §2.2「空出后取该会话最早的候选」），只派指定 id 会插队。
  *
  * **并发：pass 单飞**（`enqueuePass`）——同一个调度器实例同一时间只跑一轮，并发触发在内部排成 FIFO 链，
- * 各自拿到自己那一轮的结果。理由：会话键是 `<project>--<preset>`（两个角色映射到同一 preset 就共用一个
- * 会话），而 `claim` 的占用预检与 DB 唯一索引 `ux_workitems_session_working` 的键是 `(project_id, to)`；
- * 两轮 pass 并发时，先到的一轮在 `await ensureSession` 处让出，后到的一轮认领**另一个 to** 的工单时预检
- * 查不到占用，两张工单就都投进同一个会话。单飞 + pass 内不失效的 busy 快照才是会话占用的真闸门；
- * DB 那条唯一索引只兜「同角色同项目重复 working」（见 `wiki/modules/runtime.md`）。
- * 反过来说：`deliver` / `ensureSession` 的回调里**不要**再调本调度器的钩子（会等自己，死锁在单飞链上）。
+ * 各自拿到自己那一轮的结果。为什么必须单飞：会话键是 `<project>--<preset>`（两个角色映射到同一 preset 就
+ * 共用一个会话），而 `claim` 的占用预检与 DB 唯一索引 `ux_workitems_session_working` 的键是
+ * `(project_id, to)`；两轮 pass 并发时，先到的一轮在 `await ensureSession` 处让出，后到的一轮认领**另一个
+ * to** 的工单时预检查不到占用，两张工单就都投进同一个会话。单飞 + pass 内不失效的 busy 快照才是会话占用的
+ * 真闸门；DB 那条唯一索引只兜「同角色同项目重复 working」（见 `wiki/modules/runtime.md`）。
+ *
+ * **单飞是实例级闸门，所以整个 Host 只建一个调度器实例**（`createSessionDispatcher` 调一次，作为服务挂在
+ * 插件 / ctx 上，与 runtime 同一条不变量）：按项目 / 按请求 / 按会话各建一个 = 每实例一条链，两实例并发又把
+ * 上面那个双派窗口放回来（会话占用只看得到自己实例的链）。
+ *
+ * 单飞的代价（接线层必须知道）：
+ * - **不合并同类轮次**：五个触发各占一轮，tick 与事件触发的轮次不会合并成一次；`setInterval` 别叠加打 tick
+ *   ——一轮没跑完时下一轮排在链上，间隔小于一轮耗时就会**逐轮堆积**（堆积的是排队项，不是并发）；
+ * - **`ensureSession` 与 `deliver` 必须自带超时**：单飞不打断在跑的那一轮，一个慢调用会顶住整条链
+ *   （`ensureSession` 里的宿主 create / resume、`deliver` 的 followup 都算）；
+ * - **一轮挂住 = 所有触发停摆**（不报错也不推进，链上没有超时）：要么等它自己返回，要么接线层加看门狗；
+ * 「同类触发在飞时就并入现有轮次」（in-flight 合并）留给接线层（dev09）；
+ * - **重入被拒而非挂死**：`deliver` / `ensureSession` / 其它回调里再调本调度器的钩子，直接 reject
+ *   `DispatchReentrancyError`（与 `SerialQueue` 同口径：令牌还没 done 才算重入，轮留下的延后回调正常排队）。
  *
  * 回收段的异常（例如 `agents.get` 探针抛错）**不吞**：直接冒给钩子调用方，由接线层的 ticker 兜（与 runtime
  * 探针「异常冒给调用方」同口径）；吞掉反而会让「会话探针坏了」表现为静默不派发。
@@ -38,6 +52,7 @@
  * - followup 文本只放工单事实、不放操作指示（`renderDispatchPrompt`，与 kit `dispatch-format.ts` 同口径）；
  * - resume 时 header 缺 `agentPreset` → 按 kit 退回本次请求的 preset 并挂上（见 `session-ensure.ts`）。
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm/message'
 import { WorkitemError, isHumanTarget, type WorkItem, type WorkitemState } from '../domain/workitem.js'
 import {
@@ -53,6 +68,17 @@ import {
   type SessionLiveProbe,
   type WorkitemRuntime,
 } from './workitem-runtime.js'
+
+/**
+ * 在某一轮派发里又调同一个调度器的钩子：会在这条单飞链上等自己，直接拒掉而不是挂死
+ * （与 `SerialQueueReentrancyError` 同口径）。
+ */
+export class DispatchReentrancyError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'DispatchReentrancyError'
+  }
+}
 
 /** 日志前缀。 */
 const TAG = '[dsh-dev-company/dispatch]'
@@ -82,7 +108,15 @@ export type DispatchTrigger =
   | 'host_startup'
   | 'tick'
 
-/** 候选没派出去的原因。前四个来自 `claim` 的冲突结果，其余是调度器自己的判断。 */
+/**
+ * 候选没派出去的原因。`session_busy` / `not_queued` / `not_found` / `conflict` 也来自 `claim` 的冲突结果，
+ * 其余是调度器自己的判断。
+ *
+ * 三个「派发失败」的 reason 要分清**这张工单还能不能重试**：
+ * - `ensure_failed` / `followup_failed`：attempt 还没到上限 → 已清 lease 退回 `queued`，下一轮触发会再派；
+ * - `dispatch_failed`：attempt 已到 `max_attempts` → 工单已落 `failed`（`reason = 'dispatch_failed'`），
+ *   终态，不再进候选（与「回 queued 等重试」在 `DispatchPass` 里因此不会同形）。
+ */
 export type DispatchSkipReason =
   | 'human_target'
   | 'no_role_preset'
@@ -93,6 +127,7 @@ export type DispatchSkipReason =
   | 'missing_lease'
   | 'ensure_failed'
   | 'followup_failed'
+  | 'dispatch_failed'
 
 /** 一条没派出去的候选。 */
 export interface DispatchSkip {
@@ -120,6 +155,10 @@ export interface DispatchPass {
    * 以及不带工单号的 `onDependencyResolved`）会扫到每个项目，所以其中必然含**所有** `to=human` 的待办
    * （`human_target`）、所有被会话占用挡下的候选（`session_busy`）与没配 `rolePreset` 的角色
    * （`no_role_preset`）。按项目的触发只含该项目的候选。调用方别把 `skipped` 当待办队列用。
+   *
+   * 派发失败分两种：`ensure_failed` / `followup_failed` 是**回 queued 等重试**（`attempt < max_attempts`）；
+   * `dispatch_failed` 是**到上限落 failed**（终态）。终态那一种记在这里而不是本结构的 `failed`——
+   * `failed` 只记**回收段**（`onTick` / `onHostStartup`）里到上限的工单。
    */
   readonly skipped: readonly DispatchSkip[]
   /** `onTick` 续上租的工单（其余触发为空）。 */
@@ -154,7 +193,14 @@ const defaultDelivery: DispatchDelivery = (agent: EnsureAgent, text: string): vo
   )
 }
 
-/** 构造调度器的依赖。 */
+/**
+ * 构造调度器的依赖。
+ *
+ * **整个 Host 只建一个调度器实例**（`createSessionDispatcher` 调一次，作为服务挂在插件 / ctx 上——与 runtime
+ * 同一条不变量）：单飞（`enqueuePass`）是**实例级**的闸门——按项目 / 按请求 / 按会话各建一个调度器 = 每实例
+ * 一条 FIFO 链，两个实例并发时各自都能看到「自己这轮开始时没有 working」，会话占用的闸门就没了，
+ * 两个角色映射同一 preset 时会双派进同一个会话。
+ */
 export interface SessionDispatcherDeps {
   /**
    * WorkItem runtime：**整个 Host 只建一个实例**（方案 §2.5），调度循环复用它做 claim / 续租 / 回收 / 读。
@@ -173,7 +219,15 @@ export interface SessionDispatcherDeps {
   warn?: (message: string) => void
 }
 
-/** 调度器：五个触发钩子，每个跑一轮派发并返回这一轮的结果。 */
+/**
+ * 调度器：五个触发钩子，每个跑一轮派发并返回这一轮的结果。
+ *
+ * **整个 Host 一个实例**：钩子内部排一条 FIFO 链（单飞），并发触发排队、各自拿到自己那一轮的结果；前一轮抛错
+ * 不挡后一轮，只有那一轮的调用方收到 reject。实例级单飞是会话占用的闸门，多个实例 = 闸门失效（见
+ * `SessionDispatcherDeps`）。同一轮里再调钩子会被拒（`DispatchReentrancyError`），不挂死。
+ * 钩子不做节流也不合并同类轮次：`setInterval` 别叠加，一轮挂住会顶住后面所有触发（调用方给
+ * `ensureSession` / `deliver` 自带超时）。
+ */
 export interface SessionDispatcher {
   /** 触发 1：新工单创建（工单已落库在 queued）。按该工单所属项目扫候选。 */
   onWorkitemCreated(workitemId: string): Promise<DispatchPass>
@@ -292,8 +346,14 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
    * 派发失败后的释放（方案 §2.2 / §2.5，Leader 追认 2026-12-20）：交给 runtime 按 `attempt / max_attempts`
    * 分支——未到上限清 lease 回 `queued`（等下一次派发），到上限落 `failed`（`reason = 'dispatch_failed'`）。
    * 释放本身没命中时只 warn：lease 到期后过期回收会把它退回 queued，不会挂死在 working。
+   *
+   * @returns `'queued'` 回 queued 等重试 / `'failed'` 到上限已落终态 / `'unreleased'` 没命中（等过期回收）。
+   * 调用方按它决定 `skipped` 的 reason（`ensure_failed` / `followup_failed` 与 `dispatch_failed` 的区别）。
    */
-  const releaseClaim = async (workitem: WorkItem, leaseId: string): Promise<void> => {
+  const releaseClaim = async (
+    workitem: WorkItem,
+    leaseId: string,
+  ): Promise<'queued' | 'failed' | 'unreleased'> => {
     const released = await runtime.releaseLease(workitem.id, leaseId)
     if (!released.released) {
       warn(
@@ -304,7 +364,7 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
           released.reason +
           '）：lease 到期后由过期回收退回 queued',
       )
-      return
+      return 'unreleased'
     }
     if (released.state === 'failed') {
       warn(
@@ -319,7 +379,9 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
           DISPATCH_FAILED_REASON +
           '）',
       )
+      return 'failed'
     }
+    return 'queued'
   }
 
   const runPass = async (
@@ -383,8 +445,12 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
         ensured = undefined
       }
       if (ensured === undefined) {
-        await releaseClaim(workitem, leaseId)
-        skipped.push({ workitem_id: workitem.id, reason: 'ensure_failed' })
+        const released = await releaseClaim(workitem, leaseId)
+        // 到上限 → 已落 failed（终态，不再重试）；否则回 queued 等下一轮
+        skipped.push({
+          workitem_id: workitem.id,
+          reason: released === 'failed' ? 'dispatch_failed' : 'ensure_failed',
+        })
         continue
       }
 
@@ -400,8 +466,11 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
             '）：' +
             messageOf(error),
         )
-        await releaseClaim(workitem, leaseId)
-        skipped.push({ workitem_id: workitem.id, reason: 'followup_failed' })
+        const released = await releaseClaim(workitem, leaseId)
+        skipped.push({
+          workitem_id: workitem.id,
+          reason: released === 'failed' ? 'dispatch_failed' : 'followup_failed',
+        })
         continue
       }
 
@@ -464,23 +533,44 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
   }
 
   /**
-   * 单飞链：同一个调度器实例**同一时间只跑一轮** pass，并发触发按到达顺序排队，各自拿到自己那一轮的结果。
+   * 单飞链：**同一个调度器实例**同一时间只跑一轮 pass，并发触发按到达顺序排队，各自拿到自己那一轮的结果。
    *
    * 为什么必须单飞：会话键是 `<project>--<preset>`（两个角色同 preset 共用一个会话），而 `claim` 的占用
    * 预检与 DB 唯一索引 `ux_workitems_session_working` 的键是 `(project_id, to)`。两轮并发时，先到的一轮
    * 在 `await ensureSession` 处让出，后到的一轮认领另一个 `to` 的工单时预检查不到占用，两张工单就都会
-   * 投进同一个会话。单飞 + 轮内不变的 busy 快照是会话占用的闸门。
+   * 投进同一个会话。单飞 + 轮内不变的 busy 快照是会话占用的闸门——而这条链是**实例级**的，
+   * 所以整个 Host 只能有一个调度器实例。
    *
-   * 前一轮失败不挡住后一轮（`then(run, run)`）；链尾只记「已结束」，不把某一轮的 rejection 传给下一轮。
+   * 两条边界（与 `SerialQueue` 同口径）：
+   * - 前一轮失败不挡住后一轮：链尾只记「已结束」，某一轮的 rejection 只交给它的调用方；
+   * - 链上重入**被拒而不是挂死**：`deliver` / `ensureSession` 等回调继承了在跑那一轮的异步上下文，
+   *   此时再调钩子直接 reject `DispatchReentrancyError`；令牌 settle 后置 done，轮里留下的延后回调
+   *   （`setTimeout` 等）再调钩子正常排队，不误报重入。
    */
-  let passChain: Promise<unknown> = Promise.resolve()
+  let passTail: Promise<void> = Promise.resolve()
+  const passToken = new AsyncLocalStorage<{ done: boolean }>()
   const enqueuePass = (run: () => Promise<DispatchPass>): Promise<DispatchPass> => {
-    const next = passChain.then(run, run)
-    passChain = next.then(
+    const current = passToken.getStore()
+    if (current !== undefined && !current.done) {
+      return Promise.reject(
+        new DispatchReentrancyError(
+          '一轮派发里不能再调调度器的钩子：那一轮还在跑，再调会在这条单飞链上等自己（死锁）；' +
+            '要在派发过程中触发下一轮，交给接线层在轮外调',
+        ),
+      )
+    }
+    const token = { done: false }
+    const result = passTail.then(() => passToken.run(token, run))
+    const settle = (): void => {
+      token.done = true
+    }
+    void result.then(settle, settle)
+    // 链尾只关心「这一轮结束了没有」；成败由调用方拿 result 处理，不能把链卡死
+    passTail = result.then(
       (): void => undefined,
       (): void => undefined,
     )
-    return next
+    return result
   }
 
   return {
