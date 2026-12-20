@@ -55,10 +55,12 @@ stateDiagram-v2
 
 - 路由键：`to`（承接方）+ `project_id`；`from` 只记录交办方，不参与路由。
 - `to` 是角色时，按配置里的 `rolePreset`（角色 → preset）映射解析；`to = human` 不建会话，WorkItem 进收件箱。
+  - **Leader 追认（2026-12-20，非人工拍板）**：`rolePreset` 里没有这个角色的映射时**不派发**——工单留在 `queued`，调度器写一条 warn 并把跳过原因记进这一轮的快照（`no_role_preset`），**不猜默认 preset**（映射表缺项是配置问题，猜一个会把活投给错的角色；补上配置后下一轮触发即派）。
 - **sessionId = `<project_id>--<preset_id>`**（与 kit 一致；分隔符 `--`，不能用 `:`）。
 - `ensureSession` 与 kit 一致，三步：
   1. `agents.get(id)` 命中 → 复用；
-  2. `sessionPersistence.stat(id)` 命中 → `resume`（preset 以 header 的 `agentPreset` 为准；缺失或解析失败只 warn，不挂 preset 继续 resume）；
+  2. `sessionPersistence.stat(id)` 命中 → `resume`（preset 以 header 的 `agentPreset` 为准；解析失败只 warn、不挂 preset 继续 resume）；
+     - **Leader 追认（2026-12-20，非人工拍板）**：header **没记** `agentPreset` 时**退回本次请求的 preset 并挂上**（同 kit 口径），不是「不挂」——header 记录了就用记录的那个（历史事实，解析失败只 warn、不挂 preset 继续恢复）；只有连着两处都没有 preset 才不挂。原文写「缺失或解析失败只 warn，不挂 preset 继续 resume」，与本条一起按 kit 对齐。
   3. 都不存在 → `create`：`sessionId=id`、`meta={cwd: 工作区根, agentPreset: preset}`、`setup` 里 mount preset。
 - `create` / `resume` 都带 `agentOptions`（agentDefaultModel）；缺了模型会话会空转。
 - 新建会话的 `cwd` 是工作区根目录本身，不按项目建子目录（同 kit）。
@@ -68,8 +70,12 @@ stateDiagram-v2
 
 - 候选：`state=queued` 且 `blocked_by` 全部 `done / cancelled`。
 - **一个会话同时只派一个**：该会话已有 `working` 工单时不派下一条；空出后取该会话最早的候选（同角色串行，按 `created_at` FIFO）。
+  - **Leader 追认（2026-12-20，非人工拍板）**：会话占用的**真闸门**是「调度器同一时间只跑一轮派发（单飞）+ 轮内不变的 `working` 快照」，会话键取会话号 `<project_id>--<preset>`；§2.5 的 `ux_workitems_session_working` 键是 `(project_id, to)`，**只兜同角色同项目的重复 `working`**——两个角色映射到同一个 preset 时它们共用一个会话，但 `(project_id, to)` 查不到对方，只能靠单飞拦（不单飞时：先到那轮在 `ensureSession` 处让出，后到那轮认领另一个 `to` 的工单时预检看不到占用，两张会都投进同一个会话）。
 - 认领（事务内 CAS）：`queued → working`，写 `lease_id`、`lease_until`、`attempt = attempt + 1`；`rowsAffected = 1` 才算成功 → ensureSession → `followup(workitem id + lease_id + title + input_content + inputs)`。
-- ensure 或 followup 失败：清租约、退回 `queued`（由租约回收重试）。
+  - **Leader 追认（2026-12-20，非人工拍板）**：这条 `followup` 文本**只放工单事实**（编号、租约、标题、承接方、交接内容、输入文件、是否人审、上次驳回原因），**不放「怎么开工 / 怎么交付 / 开不开 PR」这类操作指示**——那属于各角色自己的规范，写进派发文本会让调度层与角色规范互相耦合（与 kit `dispatch-format.ts` 同口径）。
+- ensure 或 followup 失败（**Leader 追认（2026-12-20，非人工拍板）** 补分支）：按 `attempt / max_attempts` 分两路，与 §2.5 的回收分支同形、同一事务内落库：
+  - `attempt < max_attempts` → 清租约，退回 `queued`（等下一次派发，尝试次数不回退，下次认领再 `attempt + 1`）；
+  - `attempt >= max_attempts` → `failed`、`reason = 'dispatch_failed'`（与租约到期的 `lease_expired` 区分）、写 `finished_at`、清租约。
 - `to = human`：不派发、不建会话；WorkItem 留在 `queued`，出现在收件箱。
 
 ### 2.3 触发时机
@@ -89,12 +95,13 @@ stateDiagram-v2
 ### 2.5 并发与租约
 
 - **单写者**：runtime 内所有 WorkItem 写操作（create / update / claim / submit / cancel / lease sweep）走同一个串行队列，一次只执行一个事务。
-- **认领 CAS**：见 2.2；另建唯一索引 `ux_workitems_session_working ON workitems(project_id, to) WHERE state='working'`，一个会话同时只能有一条 `working`。
+- **认领 CAS**：见 2.2；另建唯一索引 `ux_workitems_session_working ON workitems(project_id, to) WHERE state='working'`，**同一角色**同时只能有一条 `working`（索引的键是 `(project_id, to)`，不是会话号；跨角色的同会话占用由 §2.2 的单飞派发拦，见那里的 Leader 追认）。
 - **租约（同 kit）**：认领写 `lease_id` + `lease_until`（`lease_ttl` 配置，默认 60s）。调度 tick 给「`working` 且会话 live」的工单续租；会话不在 / 进程退出则不再续租。
 - **回收**：每 tick + Host 启动扫 `state='working' AND lease_until < now`：
   - `attempt < max_attempts` → 清租约，回 `queued`；
   - `attempt >= max_attempts` → `failed`（reason=`lease_expired`）。
   - Host 启动时，上一进程留下的 `working` 直接按过期回收。
+- **派发失败释放**（**Leader 追认（2026-12-20，非人工拍板）**）：§2.2 的 ensure / followup 失败由调度器调 runtime 的释放入口（`releaseLease(id, lease_id)`），与认领 / 回收同一条串行队列的 `BEGIN IMMEDIATE` 里做，`working AND lease_id=?` 才命中；落哪同样按 `attempt / max_attempts` 分支——未到上限清租约回 `queued`，到上限落 `failed` 并写 `reason = 'dispatch_failed'`（与 `lease_expired` 区分）。释放没命中（租约已被回收 / 换了新租约）不抛错，租约到期后仍由过期回收兜底。
 - **提交校验**：agent 调 `workitem_submit` 必须带 `lease_id`，且 `state='working' AND lease_id=?` 才落库；不匹配返回 409 `lease_lost`（同 kit）。
 - **字段更新**：`workitem_update` 只允许 `queued`，或 `working` 且带匹配的 `lease_id`（改 `blocked_by` 时 `working → queued`）；事务内校验状态与无环。人承接（`to` 是 `human` / `human:*`）的 `working` 工单不要求 `lease_id`（实现选择：人承接不认领、没有租约可带，见 `wiki/modules/workitem-model.md`）。
 - **SQLite**：`BEGIN IMMEDIATE` + WAL；串行队列已保证单写，CAS / 唯一索引作为第二道保险。

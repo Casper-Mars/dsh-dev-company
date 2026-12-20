@@ -30,6 +30,7 @@
 | [workitem-model](modules/workitem-model.md) | WorkItem 状态机（含人承接提交的裁定）、实体校验、六个工具与唯一写入入口 | `src/domain/workitem.ts#WORKITEM_TRANSITIONS` |
 | [product-project](modules/product-project.md) | 产品 / 项目的字段校验、seq_no 与 project_id 分配、关闭项目的边、关闭后拒建 WorkItem 与两个导出写入口 | `src/domain/product-project.ts#PROJECT_TRANSITIONS` |
 | [runtime](modules/runtime.md) | WorkItem 单写者串行队列、认领 CAS、租约续租 / 过期回收 / 重启回收与 lease_lost 的边界 | `src/runtime/workitem-runtime.ts#createWorkitemRuntime` |
+| [dispatch](modules/dispatch.md) | 调度器：候选筛选、一会话一条 working、会话确保（kit 三步）、派发失败回退与五种触发时机 | `src/runtime/dispatch.ts#createSessionDispatcher` |
 | [files](modules/files.md) | 文件本体落盘、名单点归一与越界拒绝，files.list / read / upload 与元数据配合 | `src/files/file-service.ts#normalizeFilePath` |
 
 ## 运维
