@@ -1,8 +1,10 @@
 /**
  * WorkItem 的落库映射：`workitems` 行 ↔ 领域实体，以及 `workitem_deps` 边的读写。
  *
- * 这里不校验业务规则、不开事务——事务在唯一的写入入口（`workitem-tools.ts` 导出的 `writeWorkitem`）里开，
- * 领域校验在那边做；claim / lease sweep 等后续写路径也走那个入口，别在本文件开事务。
+ * 这里不校验业务规则、不开事务——业务写（create / update / submit / cancel）的事务在唯一的写入入口
+ * （`workitem-tools.ts` 导出的 `writeWorkitem`）里开，领域校验在那边做；runtime 的认领 / 续租 / lease 回收
+ * （`src/runtime/workitem-runtime.ts`）自己开 `BEGIN IMMEDIATE`，只在回收时复用本文件的 read / persist。
+ * 别在本文件开事务。
  *
  * 口径（同 `src/store/schema.ts` 与 `wiki/modules/store.md`）：
  * - `"from"` / `"to"` 是 SQL 保留字，落 SQL 一律加双引号；

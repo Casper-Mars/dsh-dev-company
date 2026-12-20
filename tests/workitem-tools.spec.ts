@@ -7,11 +7,13 @@
  * ② blocked_by 成环被拒绝并给出可读错误，非法状态迁移被拒绝；
  * ③ requires_review=false 提交即 done；
  * ④ 六个工具的入参回包与方案第六节签名一致，报错含字段名；
- * ⑤ lease_id 校验位已预留（本卡不做 409 lease_lost 判定）。
+ * ⑤ lease_id 匹配（方案 §2.5）：非 human 承接的 working 工单缺 lease_id 报 invalid_argument，
+ *   值不匹配报 lease_lost（409 语义）且不落库；human 承接不要求租约。
  *
  * 夹具事实（wiki/modules/store.md）：外键真生效，写 workitems 前要有 products / projects 行；
- * 认领（queued → working）、审核（in_review → done）、失败（working → failed）不在本卡六个工具里，
- * 测试用 SQL 直接落库（先过领域状态机），模拟后续 runtime / 审核卡的动作。
+ * 认领（queued → working）、审核（in_review → done）、失败（working → failed）不在六个工具里，
+ * 测试用 SQL 直接落库（先过领域状态机），模拟后续 runtime / 审核卡的动作；认领与租约本身的用例在
+ * `tests/workitem-runtime.spec.ts`。
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -33,7 +35,7 @@ import {
 } from '../src/tools/workitem-tools.js'
 
 const NOW = '2026-01-01T00:00:00.000Z'
-/** 夹具里的租约到期时间：只是占位值，本卡不判租约是否过期。 */
+/** 夹具里的租约到期时间：只做占位，租约是否过期由 runtime 的回收判定（见 workitem-runtime.spec.ts）。 */
 const LEASE_UNTIL = '2026-01-01T00:01:00.000Z'
 
 let dir: string
@@ -89,7 +91,7 @@ function stateOf(id: string): WorkitemState {
   return String((row as { state?: unknown } | undefined)?.state) as WorkitemState
 }
 
-/** 模拟 runtime 的认领（queued → working，写租约、attempt + 1、started_at）；不在本卡六个工具里。 */
+/** 模拟 runtime 的认领（queued → working，写租约、attempt + 1、started_at）；不在六个工具里。 */
 function claim(id: string, leaseId = 'lease-' + id): void {
   assertTransition(stateOf(id), 'working', id)
   db.prepare(
@@ -532,7 +534,7 @@ describe('workitem_update 口径（方案 §2.5）', () => {
     expect(updated.state).toBe('queued')
   })
 
-  it('working 且非 human：update 必须带 lease_id（校验位，不判匹配）', () => {
+  it('working 且非 human：update 必须带匹配的 lease_id，缺了报 invalid_argument、错了报 lease_lost', () => {
     create()
     claim('w1', 'lease-w1')
     advance(1000)
@@ -543,8 +545,18 @@ describe('workitem_update 口径（方案 §2.5）', () => {
     expect(missing.message).toContain('lease_id')
     expect(tools.workitem_get({ id: 'w1' }).title).toBe('写方案')
 
-    // 值是否匹配当前租约不判（409 lease_lost 归 runtime 卡，见 AC⑤），这里只验「位」在
-    const updated = tools.workitem_update({ id: 'w1', lease_id: 'lease-other', title: '改标题' })
+    // 租约对不上（方案 §2.5：working 且带匹配的 lease_id）→ 409 lease_lost 语义、不落库
+    const wrongLease = workitemError(() =>
+      tools.workitem_update({ id: 'w1', lease_id: 'lease-other', title: '改标题' }),
+    )
+    expect(wrongLease.code).toBe('lease_lost')
+    expect(wrongLease.field).toBe('lease_id')
+    expect(wrongLease.message).toContain('lease_lost')
+    const untouched = tools.workitem_get({ id: 'w1' })
+    expect(untouched.title).toBe('写方案')
+    expect(untouched.updated_at).toBe(NOW)
+
+    const updated = tools.workitem_update({ id: 'w1', lease_id: 'lease-w1', title: '改标题' })
     expect(updated.title).toBe('改标题')
     expect(updated.state).toBe('working')
     expect(updated.lease_id).toBe('lease-w1')
@@ -606,7 +618,7 @@ describe('workitem_update 口径（方案 §2.5）', () => {
   })
 })
 
-describe('workitem_submit 与 AC⑤ lease_id 校验位', () => {
+describe('workitem_submit 与 AC⑤ lease_id 匹配（方案 §2.5）', () => {
   it('agent 承接提交必须带 lease_id，缺了报错带字段名，工单不动', () => {
     create()
     claim('w1', 'lease-w1')
@@ -618,16 +630,31 @@ describe('workitem_submit 与 AC⑤ lease_id 校验位', () => {
     expect(tools.workitem_get({ id: 'w1' }).output_content).toBe('')
   })
 
-  it('带上 lease_id 就落库；本卡不判匹配（对不上也不按 409 lease_lost 拒）', () => {
+  it('lease_id 对不上（上一轮 / 别的租约）报 lease_lost，整笔不落库；对上了才落库', () => {
     create()
     claim('w1', 'lease-w1')
+    advance(1000)
+    const before = tools.workitem_get({ id: 'w1' })
+    const wrong = workitemError(() =>
+      tools.workitem_submit({
+        id: 'w1',
+        lease_id: 'lease-from-previous-attempt',
+        output_content: '完成',
+      }),
+    )
+    expect(wrong.code).toBe('lease_lost')
+    expect(wrong.field).toBe('lease_id')
+    expect(wrong.message).toContain('lease_lost')
+    expect(tools.workitem_get({ id: 'w1' })).toEqual(before)
+
     const submitted = tools.workitem_submit({
       id: 'w1',
-      lease_id: 'lease-from-previous-attempt',
+      lease_id: 'lease-w1',
       output_content: '完成',
     })
     expect(submitted.state).toBe('in_review')
     expect(submitted.lease_id).toBeNull()
+    expect(submitted.output_content).toBe('完成')
   })
 
   it('human 承接从 queued 提交，不带 lease_id：免审 → done，写 finished_at', () => {

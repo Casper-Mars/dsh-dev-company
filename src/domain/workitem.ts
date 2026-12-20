@@ -92,7 +92,11 @@ export interface WorkItem {
  * - `blocked_by_cycle`：`blocked_by` 成环；
  * - `corrupt`：库里的行读不出来 / 不合法（坏 JSON、非法 state——有人绕过写入入口改了库）；
  * - `project_closed`：所属项目已关闭，不能再新建工单（Leader 追认 2026-12-20，非人工拍板；只拦
- *   `workitem_create`，已有的工单照常 update / submit / cancel，列表照常读）。
+ *   `workitem_create`，已有的工单照常 update / submit / cancel，列表照常读）；
+ * - `lease_lost`：lease 不匹配（方案 §2.5 的 409 `lease_lost` 语义）：agent 承接的工单在
+ *   `working` 上提交 / 更新时带的 `lease_id` 与当前 lease 对不上（已过期被回收、被别人重新认领、或
+ *   本来就是错的），判在工具层（`src/tools/workitem-tools.ts`），不是 runtime 的认领冲突。
+ *   HTTP / 平台错误码映射由接线卡做，本层只给 code。
  */
 export type WorkitemErrorCode =
   | 'invalid_argument'
@@ -101,6 +105,7 @@ export type WorkitemErrorCode =
   | 'conflict'
   | 'project_closed'
   | 'blocked_by_cycle'
+  | 'lease_lost'
   | 'corrupt'
 
 /**
