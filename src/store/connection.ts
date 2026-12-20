@@ -48,6 +48,11 @@ type SyncOnly<T> = T extends PromiseLike<unknown> ? never : T
  * await 之前，后续语句落到事务外、rejection 也没人接。所以这里两道拦：
  * 类型上 `async` 函数过不了（`SyncOnly`），运行时拿到 Promise 就回滚并抛 `AsyncTransactionError`。
  *
+ * 注意 `AsyncTransactionError` 之后的后果：回滚只撤销已经落库的那部分；那个 async body 在
+ * await 之后**还会继续跑**，它后面的语句会在事务外（连接还活着）写库，本函数管不到。
+ * 拿到 `AsyncTransactionError` 的调用方应当丢弃这个连接（关掉后重新 `openStore`），
+ * 不要继续在上面读写。
+ *
  * 不支持嵌套调用（`BEGIN` 在事务里会报错）。
  */
 export function withImmediateTransaction<T>(db: DatabaseSync, body: () => T & SyncOnly<T>): T {

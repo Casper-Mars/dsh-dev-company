@@ -29,6 +29,9 @@ export class StoreMigrationError extends Error {
  * 抛 `StoreMigrationError`，**不静默放行**——否则新库会拒、老库会放，同一份声明两套行为。
  * 这类库要么重建表，要么单独写一个重建迁移。
  *
+ * 比对范围就是 `TABLES` 与 `INDEXES` 里声明的六张表、八个索引：库里多出来的表或索引（别的
+ * 模块建的）不在比对范围，既不会报错也不会被动。
+ *
  * 整段 DDL 在一个 `BEGIN IMMEDIATE` 事务里：中途失败就整段回滚，库停在迁移前的样子，
  * 不会留下「加了一半」的 schema。因此不要在已经开着的事务里调用它。
  */
