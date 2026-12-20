@@ -233,7 +233,8 @@ stateDiagram-v2
 
 ## 六、实现
 
-- 存储：`ctx.storageDomain` + `storage-sqlite`；表字段照 echuan：
+- 存储：store 模块自管 SQLite 连接（`node:sqlite`，`PRAGMA journal_mode = WAL`，写事务走 `BEGIN IMMEDIATE`；schema 与迁移在 `src/store/`）；表字段照 echuan：
+  - 偏离（2026-12-20 人已确认）：原写 `ctx.storageDomain` + `storage-sqlite`，但这两个包是 KV 表（每表只有 key / value 两列、记录整体存 JSON），没有列、部分唯一索引与迁移执行器；§2.5 的 `ux_workitems_session_working` 与增量迁移在 KV 之上不成立，因此由 store 自管连接。
   - `products`（`product_id` / `name` / `git_url` / `description` / `license` / 时间）
   - `projects`（`project_id` / `product_id` / `seq_no` / `name` / `context_md` / `status` / 时间 / `closed_at`）
   - `workitems`（第一节字段 + `lease_id` / `lease_until` / `attempt` / `max_attempts` / `reason`）

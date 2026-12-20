@@ -6,10 +6,17 @@
  *
  * 约定：
  * - 时间是 RFC3339 毫秒 UTC 字符串，SQL 按字典序比较；
+ * - 时间列两套命名沿用平台原表：`products` / `projects` / `gate_decisions` 用
+ *   `create_time` / `update_time`，`workitems` 用第一节的 `created_at` / `updated_at` /
+ *   `started_at` / `finished_at`。不统一，是为了字段名与方案第一节、原表都能按字面查；
  * - 枚举一律 TEXT，取值写进 CHECK（state / status / decision）；
  * - `inputs` / `outputs` 存 JSON 数组字符串，元素 `{ id, title, kind, path }`；
  * - `from` / `to` 是 SQL 保留字，落 SQL 时一律加引号；
- * - 版本号写在 `PRAGMA user_version`，不额外建记录表（迁移后库里就是这六张表）。
+ * - 版本号写在 `PRAGMA user_version`，不额外建记录表（迁移后库里就是这六张表）。版本号只是
+ *   「库是第几版 schema」的记号，用来拒绝比本代码更新的库；**要不要收敛、收不了就算漂移**，由
+ *   `migrate` 把这份声明与库里的实际结构（`PRAGMA table_info` / `index_list` /
+ *   `foreign_key_list` / `sqlite_master.sql`）逐项比对决定，不看版本号；
+ * - 加表 / 加列 / 加索引、或改了什么约束时，记得把 `SCHEMA_VERSION` +1。
  */
 
 /** 一列的声明。建表与补列共用它，补列需要的填充默认值单列字段。 */
@@ -33,12 +40,21 @@ export interface ColumnSpec {
   alterDefault?: string
 }
 
-/** 一张表的声明。 */
+/**
+ * 一张表的声明。
+ *
+ * 表级约束写成结构化字段（而不是一坨 SQL 文本）：`migrate` 要拿它与库里实际的主键 / 唯一约束
+ * 逐组比对，文本没法比。
+ */
 export interface TableSpec {
   name: string
   columns: readonly ColumnSpec[]
-  /** 表级约束（复合主键、跨列 UNIQUE / CHECK），原样进 CREATE TABLE */
-  constraints?: readonly string[]
+  /** 复合主键（列名，按序）；单列主键写在 `ColumnSpec.primaryKey` 上 */
+  primaryKey?: readonly string[]
+  /** 跨列唯一约束（每组列名按序） */
+  unique?: readonly (readonly string[])[]
+  /** 跨列 CHECK 表达式，不含 `CHECK` 关键字 */
+  checks?: readonly string[]
 }
 
 /** 一个索引的声明。DDL 自带 `IF NOT EXISTS`，重复执行安全。 */
@@ -48,7 +64,12 @@ export interface IndexSpec {
   sql: string
 }
 
-/** 当前 schema 版本号，迁移后写进 `PRAGMA user_version`。加表 / 加列 / 加索引时 +1。 */
+/**
+ * 当前 schema 版本号，迁移后写进 `PRAGMA user_version`。
+ *
+ * 加表 / 加列 / 加索引、或改约束时 +1。它只用来判断「库是不是比本代码新」（是就拒绝启动），
+ * 不参与收敛判断——结构对不对由 `migrate` 逐项比对声明与现状决定。
+ */
 export const SCHEMA_VERSION = 1
 
 /** 表名与列名一律加双引号（`from` / `to` 是保留字，统一引号省得记哪张表要转义）。 */
@@ -70,7 +91,16 @@ export function columnDefinition(column: ColumnSpec): string {
 
 /** 建表语句（`IF NOT EXISTS`：表已存在时是空操作，迁移的幂等由此保证）。 */
 export function createTableSql(table: TableSpec): string {
-  const body = [...table.columns.map(columnDefinition), ...(table.constraints ?? [])]
+  const body = table.columns.map(columnDefinition)
+  if (table.primaryKey !== undefined) {
+    body.push('PRIMARY KEY (' + table.primaryKey.map(quoteIdent).join(', ') + ')')
+  }
+  for (const group of table.unique ?? []) {
+    body.push('UNIQUE (' + group.map(quoteIdent).join(', ') + ')')
+  }
+  for (const check of table.checks ?? []) {
+    body.push('CHECK (' + check + ')')
+  }
   return 'CREATE TABLE IF NOT EXISTS ' + quoteIdent(table.name) + ' (\n  ' + body.join(',\n  ') + '\n)'
 }
 
@@ -107,7 +137,7 @@ export const TABLES: readonly TableSpec[] = [
       { name: 'update_time', type: 'TEXT', notNull: true, alterDefault: "''" },
       { name: 'closed_at', type: 'TEXT' },
     ],
-    constraints: ['UNIQUE ("product_id", "seq_no")'],
+    unique: [['product_id', 'seq_no']],
   },
   {
     name: 'workitems',
@@ -158,10 +188,8 @@ export const TABLES: readonly TableSpec[] = [
       { name: 'workitem_id', type: 'TEXT', notNull: true, references: 'workitems(id)' },
       { name: 'blocked_workitem_id', type: 'TEXT', notNull: true, references: 'workitems(id)' },
     ],
-    constraints: [
-      'PRIMARY KEY ("workitem_id", "blocked_workitem_id")',
-      'CHECK ("workitem_id" <> "blocked_workitem_id")',
-    ],
+    primaryKey: ['workitem_id', 'blocked_workitem_id'],
+    checks: ['"workitem_id" <> "blocked_workitem_id"'],
   },
   {
     name: 'gate_decisions',
