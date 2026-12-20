@@ -19,8 +19,11 @@ export interface ImCardAction {
   openId: string
   /** 按钮 name：`approve` / `reject`。 */
   action: string
-  /** 表单字段（按组件 name，例如 `reason`）。 */
-  form?: Readonly<Record<string, string | undefined>>
+  /**
+   * 表单字段（按组件 name，例如 `reason`）。值是不可信输入（飞书事件解析出来的 JSON，可能不是
+   * 字符串）：回调**原样**交给审核决定，由 `decide` 的 `reason` 校验去拒，别在回调里静默吞成空串。
+   */
+  form?: Readonly<Record<string, unknown>>
 }
 
 /** 卡片回调的 toast 结果（回调永远返回 toast，不抛错）。 */

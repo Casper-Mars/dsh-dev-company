@@ -46,6 +46,11 @@ export interface ReviewCardSubject {
   age_ms: number
   /** 上次打回原因（工单 reason 列）；没有就是 null。 */
   reason: string | null
+  /**
+   * reason 的标签（缺省「上次打回」）。工单 reason 也可能是系统失败原因（`lease_expired` /
+   * `dispatch_failed`），轮询层按来源改成「上次失败」，别把失败原因说成打回。
+   */
+  reason_label?: string
 }
 
 /** 渲染参数：当前版本产物链接（顺序同 Web）。 */
@@ -205,10 +210,16 @@ function reviewForm(): FeishuElement {
   }
 }
 
+/** reason 的缺省标签：上次打回。 */
+export const REVIEW_REASON_DEFAULT_LABEL = '上次打回'
+
 function markdownBody(subject: ReviewCardSubject, options: ReviewCardOptions): string {
   const lines: string[] = ['已等待 ' + humanAge(subject.age_ms) + ' · 提交']
   const reason = subject.reason?.trim() ?? ''
-  if (reason !== '') lines.push('上次打回：' + truncateChars(reason, REVIEW_REASON_MAX_CHARS))
+  if (reason !== '') {
+    const label = subject.reason_label ?? REVIEW_REASON_DEFAULT_LABEL
+    lines.push(label + '：' + truncateChars(reason, REVIEW_REASON_MAX_CHARS))
+  }
   const links = renderReviewLinks(options.links ?? [])
   if (links !== '') lines.push(links)
   return lines.join('\n')

@@ -29,7 +29,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { describeValue } from '../domain/error-text.js'
 import { WorkitemError, assertTransition, type WorkItem, type WorkitemState } from '../domain/workitem.js'
-import { optionalText, requireText } from '../domain/validation.js'
+import { requireText, validateReason } from '../domain/validation.js'
 import {
   insertGateDecision,
   type GateDecision,
@@ -41,11 +41,16 @@ import type { WorkitemRuntime } from './workitem-runtime.js'
 /** 审核决定：通过 / 打回（与 `gate_decisions.decision` 同值）。 */
 export type ReviewDecision = GateDecisionValue
 
-/** 一次审核决定的入参（Web 收件箱与卡片回调都喂这个形状）。 */
+/**
+ * 一次审核决定的入参（Web 收件箱与卡片回调都喂这个形状）。
+ *
+ * 字段名口径：工单编号在这里叫 `workitem_id`（报错的 `field` 也是 `workitem_id`）；
+ * 六个工具层同义字段叫 `id`，两边不统一是沿用各自入口的命名，别互相套用。
+ */
 export interface ReviewDecideInput {
   workitem_id: string
   decision: ReviewDecision
-  /** 打回必填；通过可选。空串 / 纯空白按「没带」。 */
+  /** 打回必填；通过可选（`validateReason` 同一份校验）。空串 / 纯空白按「没带」。 */
   reason?: string | null
   /** 决定人：Web 用 `human:web`，飞书用 `human:feishu:<open_id>`。 */
   decided_by: string
@@ -150,7 +155,7 @@ export function createReviewDecider(deps: ReviewDeciderDeps): ReviewDecider {
     const rawReason =
       decision === 'reject'
         ? requireText(input.reason, 'reason', { trim: true })
-        : optionalText(input.reason, 'reason')
+        : validateReason(input.reason)
     // 打回时 rawReason 必是非空字符串（上面 requireText 拦过）；通过时可以没带，存成 NULL
     const reason: string | null = rawReason ?? null
 

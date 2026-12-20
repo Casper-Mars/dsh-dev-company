@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { WorkItem } from '../src/domain/workitem.js'
+import { WorkitemError, type WorkItem } from '../src/domain/workitem.js'
 import {
   createCardActionHandler,
   FEISHU_ACTOR_PREFIX,
@@ -43,11 +43,16 @@ import {
   type ReviewDecider,
   type ReviewWakeHookName,
 } from '../src/runtime/review.js'
-import { createWorkitemRuntime, type WorkitemRuntime } from '../src/runtime/workitem-runtime.js'
+import {
+  DISPATCH_FAILED_REASON,
+  LEASE_EXPIRED_REASON,
+  createWorkitemRuntime,
+  type WorkitemRuntime,
+} from '../src/runtime/workitem-runtime.js'
 import { listGateDecisions } from '../src/store/gate-decision-rows.js'
 import { listImCards, readImCard } from '../src/store/im-card-rows.js'
 import { openStoreAndMigrate } from '../src/store/migrate.js'
-import type { WorkitemCreateArgs } from '../src/tools/workitem-tools.js'
+import { writeWorkitem, type WorkitemCreateArgs } from '../src/tools/workitem-tools.js'
 
 const NOW = '2026-01-01T00:00:00.000Z'
 const CHAT_ID = 'chat-1'
@@ -147,6 +152,8 @@ function makePoller(overrides: Partial<ReviewCardPollerDeps> = {}): ReviewCardPo
     messenger,
     config: { allowedChatIds: [CHAT_ID], maxCards: 10 },
     now: () => new Date(clockMs),
+    resolveProjectName: (projectId: string) =>
+      projectId === 'proj-1' ? '项目 proj-1' : undefined,
     warn: (message: string) => warns.push(message),
     ...overrides,
   })
@@ -529,6 +536,115 @@ describe('④ 指纹 / 补丁 / 关单', () => {
   })
 })
 
+describe('单飞 / 配置校验 / 读层失败 / 原因标签', () => {
+  it('并发 tick 单飞：上一轮没结束时并发的 tick 返回空结果并 warn，只发一张卡，该卡回调仍可找到工单', async () => {
+    const item = await createInReview()
+    let releaseSend: (() => void) | undefined
+    let sendStarted: (() => void) | undefined
+    const sendStartedPromise = new Promise<void>((resolve) => {
+      sendStarted = resolve
+    })
+    sendBehavior = (): Promise<string> =>
+      new Promise<string>((resolve) => {
+        sendStarted?.()
+        releaseSend = (): void => resolve('msg-concurrent')
+      })
+    const poller = makePoller()
+    const firstTick = poller.tick()
+    await sendStartedPromise
+    const concurrent = await poller.tick()
+    expect(concurrent).toEqual({ sent: [], patched: [], closed: [], unchanged: [], skipped: [] })
+    expect(warns.some((message) => message.includes('上一轮轮询还没结束'))).toBe(true)
+    expect(sentCards).toHaveLength(1)
+    releaseSend?.()
+    const firstResult = await firstTick
+    expect(firstResult.sent).toEqual([item.id])
+    expect(sentCards).toHaveLength(1)
+    const row = readImCard(db, item.id)
+    expect(row?.message_id).toBe('msg-concurrent')
+    // 只留一张、message_id 唯一：这张卡的回调能按 message_id 找到工单（不会变「已失效」）
+    expect(listImCards(db)).toHaveLength(1)
+    const toast = await makeHandler().handle({
+      messageId: 'msg-concurrent',
+      chatId: CHAT_ID,
+      openId: 'ou_abc123',
+      action: 'approve',
+    })
+    expect(toast).toEqual({ type: 'success', content: '已通过' })
+    expect(runtime.workitem_get({ id: item.id }).state).toBe('done')
+  })
+
+  it('maxCards 非正整数：构造期报 WorkitemError invalid_argument / field=max_cards（不是裸 RangeError）', () => {
+    for (const maxCards of [0, -1, 1.5, Number.NaN]) {
+      let caught: unknown
+      try {
+        makePoller({ config: { allowedChatIds: [CHAT_ID], maxCards } })
+      } catch (error) {
+        caught = error
+      }
+      expect(caught).toBeInstanceOf(WorkitemError)
+      expect(caught).toMatchObject({ code: 'invalid_argument', field: 'max_cards' })
+    }
+  })
+
+  it('读层坏了整轮放弃（tick reject，由接线层告警），轮内抛错不把单飞锁挂死', async () => {
+    const item = await createInReview()
+    let broken = true
+    const poller = makePoller({
+      resolveProjectName: () => {
+        if (broken) throw new Error('项目表读不出来')
+        return '项目 proj-1'
+      },
+    })
+    await expect(poller.tick()).rejects.toThrow('项目表读不出来')
+    expect(sentCards).toEqual([])
+    expect(listImCards(db)).toEqual([])
+    broken = false
+    const retried = await poller.tick()
+    expect(retried.sent).toEqual([item.id])
+    expect(readImCard(db, item.id)?.message_id).toBe('msg-1')
+  })
+
+  it('工单 reason 是系统失败原因时正文说「上次失败：…」，不把失败原因说成打回', async () => {
+    const item = await createInReview()
+    await runtime.runWrite(() =>
+      writeWorkitem(db, item.id, (current) => {
+        if (current === null) throw new Error('工单不存在：' + item.id)
+        return {
+          record: {
+            ...current,
+            reason: LEASE_EXPIRED_REASON,
+            updated_at: new Date(clockMs).toISOString(),
+          },
+        }
+      }),
+    )
+    const poller = makePoller()
+    await poller.tick()
+    const markdown = findMarkdownContent(parseCard(sentCards[0]?.card ?? ''))
+    expect(markdown).toContain('上次失败：' + LEASE_EXPIRED_REASON)
+    expect(markdown).not.toContain('上次打回：' + LEASE_EXPIRED_REASON)
+
+    const second = await createInReview({ title: '失败过的工单' })
+    await runtime.runWrite(() =>
+      writeWorkitem(db, second.id, (current) => {
+        if (current === null) throw new Error('工单不存在：' + second.id)
+        return {
+          record: {
+            ...current,
+            reason: DISPATCH_FAILED_REASON,
+            updated_at: new Date(clockMs).toISOString(),
+          },
+        }
+      }),
+    )
+    await poller.tick()
+    expect(findMarkdownContent(parseCard(sentCards[1]?.card ?? ''))).toContain(
+      '上次失败：' + DISPATCH_FAILED_REASON,
+    )
+  })
+})
+
 describe('③ 卡片回调（与 Web 收件箱共用 decide）', () => {
   it('通过：工单落 done，gate_decisions 的 decided_by 记飞书 open_id，唤醒 onDependencyResolved，下一轮关单', async () => {
     const item = await createInReview()
@@ -606,7 +722,13 @@ describe('③ 卡片回调（与 Web 收件箱共用 decide）', () => {
     const poller = makePoller()
     await poller.tick()
     const handler = makeHandler()
-    for (const form of [undefined, {}, { reason: '' }, { reason: '   ' }]) {
+    for (const form of [
+      undefined,
+      {},
+      { reason: '' },
+      { reason: '   ' },
+      { reason: 42 as unknown as string },
+    ]) {
       const toast = await handler.handle({
         messageId: 'msg-1',
         chatId: CHAT_ID,
@@ -617,6 +739,24 @@ describe('③ 卡片回调（与 Web 收件箱共用 decide）', () => {
       expect(toast).toEqual({ type: 'warning', content: '打回必须填写理由' })
       expect(runtime.workitem_get({ id: item.id }).state).toBe('in_review')
     }
+    expect(listGateDecisions(db, item.id)).toEqual([])
+    expect(wakes).toEqual([])
+  })
+
+  it('通过路径带了非字符串 reason：按参数错误提示，不说「打回必须填写理由」，工单不动', async () => {
+    const item = await createInReview()
+    const poller = makePoller()
+    await poller.tick()
+    const handler = makeHandler()
+    const toast = await handler.handle({
+      messageId: 'msg-1',
+      chatId: CHAT_ID,
+      openId: 'ou_abc123',
+      action: 'approve',
+      form: { reason: 42 },
+    })
+    expect(toast).toEqual({ type: 'warning', content: 'reason 必须是字符串（收到 42）' })
+    expect(runtime.workitem_get({ id: item.id }).state).toBe('in_review')
     expect(listGateDecisions(db, item.id)).toEqual([])
     expect(wakes).toEqual([])
   })

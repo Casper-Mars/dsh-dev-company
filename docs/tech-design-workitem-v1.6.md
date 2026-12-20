@@ -113,6 +113,10 @@ stateDiagram-v2
 - 记录 `decided_by`、`decision`、`reason`、`decided_at` → 写 `gate_decisions`（同 echuan）。
 - 不涉及产物版本：agent 直接改并覆盖文件（`outputs`），审核只对当前 `outputs` 生效。
 - 飞书卡片与 Web 收件箱使用同一套审核逻辑。
+- **审核决定一份、走串行队列**（**Leader 追认（2026-12-20，非人工拍板）**）：通过 / 打回、reason 必填、写 `gate_decisions` 与决定后的唤醒只有一份逻辑（`src/runtime/review.ts` 的 `createReviewDecider`），Web 收件箱与飞书卡片回调共用；决定排在 runtime 的同一条串行队列（`runWrite`）里、经 `writeWorkitem` 落库，`gate_decisions` 那一行与工单状态迁移同事务提交 / 回滚。
+- **通过 / 打回落什么**（**Leader 追认（2026-12-20，非人工拍板）**）：通过 → `done` 并**清空工单 `reason`**（通过若带了 `reason` 记进 `gate_decisions.reason`，没带记 NULL，工单 `reason` 仍清空）；打回 → `queued`，`reason` 去首尾空白后同时写工单与 `gate_decisions`；`decided_by` 必填（Web `human:web`，飞书 `human:feishu:<open_id>`）。
+- **状态门与错误码**（**Leader 追认（2026-12-20，非人工拍板）**）：只有 `in_review` 且 `requires_review=true` 的工单可以审核；非 `in_review` 报 `invalid_transition`（`field='state'`），`requires_review=false` 报 `invalid_transition`（`field='requires_review'`），不新增 `review_not_required`；审核决定层的字段名是 `workitem_id`（报错 `field` 也是它；工具层同义字段叫 `id`）。
+- **决定后的会话唤醒**（**Leader 追认（2026-12-20，非人工拍板）**）：通过注入的钩子触发、不直接依赖调度器——打回调 `onReviewRejected(workitemId)`；通过落 `done` 后**无条件**调 `onDependencyResolved(workitemId)`（不预查下游依赖，交给调度器按项目扫候选，重复触发幂等）；钩子不注入就只落库。钩子在串行队列**外**调用（钩子会再进 runtime）；`decide` 会 **await** 钩子——接线层若要求回调 3 秒内返回，自行 fire-and-forget / 加超时。钩子抛错不回滚已落库的决定（warn 一行、结果里带 error），重试只会撞 `invalid_transition`。
 
 ## 四、Web 页面（产品 / 项目 / 工单管理）
 
@@ -213,6 +217,12 @@ stateDiagram-v2
 | 关单 | WorkItem 离开 `in_review` → patch 成终态（灰头、去表单、正文「处理结果：已处理」+ 链接） |
 | 回调 | 按 `message_id` 找 WorkItem → 审核结果（通过 `done` / 打回 `queued` + reason）→ 唤醒会话；`decided_by` 记飞书操作人 open_id |
 
+- **指纹**（**Leader 追认（2026-12-20，非人工拍板）**）：sha256 十六进制前 32 位，输入 = 工单 id / state / requires_review / title / 项目名 / `updated_at` / 上次打回原因 / `finished_at` / outputs 清单（id, title, kind, path）/ 链接（title + URL）；**不含年龄**（`已等待 X` 随每轮漂移，纳入会每轮 patch）。指纹没变不重发也不 patch；变了且已有未关单的卡就 patch 原卡，没有就发新卡并换掉 `im_card.message_id`、清 `closed_at`。
+- **候选窗口**（**Leader 追认（2026-12-20，非人工拍板）**）：`in_review` 且 `requires_review` 按工单列表 FIFO 取前 `max_cards` 条；窗口内已有卡且指纹不变时，窗口外的候选要等前面的离开窗口（饿死与平台原实现同窗口口径，不另做分页 / 重排）。
+- **轮询单飞与失败分层**（**Leader 追认（2026-12-20，非人工拍板）**）：同一 poller 实例同一时间只跑一轮；上一轮没结束时并发进入的 `tick` warn 并返回空结果（不排队），`finally` 释放锁；接线层不叠加定时器。读层（`workitem_list` / `workitem_get` 非 not_found / `listImCards` / 项目名解析）抛错整轮放弃、由接线层告警；链接解析 / 渲染 / 发卡 / patch / 关单的单张失败只影响那一张（warn + skipped，下一轮重试）；`maxCards` 非正整数构造期报 `invalid_argument`（`field='max_cards'`）。
+- **回调幂等与提示**（**Leader 追认（2026-12-20，非人工拍板）**）：不设动作日志表，重复点击靠审核状态门兜底（决定落库后状态离开 `in_review`，再点只报 `invalid_transition` → info toast，不多写 `gate_decisions`、不重复唤醒）；回调永远只回 toast 不抛错；打回缺 reason 提示「打回必须填写理由」，通过路径的 reason 非字符串按参数错误原文提示（表单值是不可信输入，原样交给审核决定校验）。
+- **投影与终态文案**（**Leader 追认（2026-12-20，非人工拍板）**）：`im_card.version` 恒写 0（列保留，语义未定）；终态正文统一「处理结果：已处理」+ 链接（通过 / 打回不区分文案）；关单判据看工单自身状态（`in_review` 且 `requires_review` 才保持开启），不看本轮候选窗口；工单 `reason` 是系统失败原因（`lease_expired` / `dispatch_failed`）时卡片正文标签写「上次失败：…」，其余写「上次打回：…」。
+
 ### 5.2 配置（dsh patch 文件，同 kit 配置方式）
 
 放在 `agents/dsh-agent.patch.yml` 的 `dev-company`（`dev-domain`）配置里：
@@ -244,6 +254,7 @@ stateDiagram-v2
 
 - Web 人身份固定为 `human:web`（硬编码）；`to = human` 即投给这个用户；`decided_by` / `from` 用该 actor。
 - 飞书回调仍可取 open_id 记 `decided_by`（可选）。
+- **decided_by 形态**（**Leader 追认（2026-12-20，非人工拍板）**）：飞书回调的 `decided_by` 写 `human:feishu:<open_id>`（与原生实现 actor 同形，open_id 在其中），不是裸 open_id；审核决定只要求 `decided_by` 非空、去首尾空白落库，不解析身份。
 
 ## 六、实现
 

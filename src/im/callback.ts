@@ -88,7 +88,12 @@ export function createCardActionHandler(deps: CardActionHandlerDeps): CardAction
       return toast('warning', '无法识别操作人，请回 Web 查看')
     }
     const rawReason = action.form?.reason
-    const reason = typeof rawReason === 'string' ? rawReason.trim() : ''
+    // 字符串去首尾空白；非字符串**原样**透传给 decide 的 reason 校验（别吞成空串，否则通过路径的
+    // 非法 reason 会被静默忽略、拒绝路径的文案也分不出是哪一种错）
+    const reason =
+      typeof rawReason === 'string'
+        ? rawReason.trim()
+        : (rawReason as string | undefined)
     const decidedBy = FEISHU_ACTOR_PREFIX + openId
     info(
       TAG +
@@ -122,18 +127,29 @@ export function createCardActionHandler(deps: CardActionHandlerDeps): CardAction
       }
       return toast('success', decision === 'approve' ? '已通过' : '已打回')
     } catch (error) {
-      return failureToast(error, warn)
+      return failureToast(error, decision, warn)
     }
   }
 
   return { handle }
 }
 
-/** 审核失败翻成 toast（映射见文件头）。 */
-function failureToast(error: unknown, warn: (message: string) => void): ImCardActionResult {
+/**
+ * 审核失败翻成 toast（映射见文件头）。
+ *
+ * `reason` 的报错按 `decision` 区分：只有**打回**缺 reason 说「打回必须填写理由」；通过路径带了非字符串
+ * reason 时是参数不合法，按原始错误文案提示（别说成打回理由——那张卡根本不是打回）。
+ */
+function failureToast(
+  error: unknown,
+  decision: ReviewDecision,
+  warn: (message: string) => void,
+): ImCardActionResult {
   if (error instanceof WorkitemError) {
     if (error.code === 'invalid_argument') {
-      if (error.field === 'reason') return toast('warning', '打回必须填写理由')
+      if (error.field === 'reason' && decision === 'reject') {
+        return toast('warning', '打回必须填写理由')
+      }
       return toast('warning', error.message)
     }
     if (error.code === 'invalid_transition') {

@@ -13,6 +13,7 @@
  * - 时间是 RFC3339 毫秒 UTC 字符串。
  */
 import type { DatabaseSync } from 'node:sqlite'
+import { WorkitemError } from '../domain/workitem.js'
 import { asRecord, nullableTextOf, textOf } from '../tools/row-values.js'
 
 /** `im_card` 的一行。 */
@@ -79,7 +80,11 @@ export function upsertImCard(db: DatabaseSync, record: ImCardRecord): ImCardReco
   )
   const saved = readImCard(db, record.workitem_id)
   if (saved === null) {
-    throw new Error('im_card ' + record.workitem_id + ' 写入后读不到')
+    throw new WorkitemError(
+      'corrupt',
+      'im_card ' + record.workitem_id + ' 写入后读不到',
+      'workitem_id',
+    )
   }
   return saved
 }
