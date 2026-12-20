@@ -113,9 +113,16 @@ export type DispatchTrigger =
  * 其余是调度器自己的判断。
  *
  * 三个「派发失败」的 reason 要分清**这张工单还能不能重试**：
- * - `ensure_failed` / `followup_failed`：attempt 还没到上限 → 已清 lease 退回 `queued`，下一轮触发会再派；
+ * - `ensure_failed` / `followup_failed`：派发没成且 attempt 还没到上限 → 正常情况下已清 lease 退回
+ *   `queued`，下一轮触发会再派；
  * - `dispatch_failed`：attempt 已到 `max_attempts` → 工单已落 `failed`（`reason = 'dispatch_failed'`），
  *   终态，不再进候选（与「回 queued 等重试」在 `DispatchPass` 里因此不会同形）。
+ *
+ * **`ensure_failed` / `followup_failed` 也覆盖「释放未命中」**（`releaseClaim` 返回 `unreleased`：
+ * `not_found` / `not_working` / `lease_mismatch` / `conflict`）：那种情况下**什么都没清**——工单状态由
+ * lease 过期回收兜底（仍是 `working` 等过期，或已被回收 / 重新认领换了 lease），或者它已在
+ * `ensureSession` / `deliver` 的 await 期间被 cancel / 改 `blocked_by` 移走（不再进候选）。这两种都不另立
+ * reason：`skipped` 的 reason 只回答「这一轮为什么没派出去」，工单是不是终态由它自己的 `state` 说话。
  */
 export type DispatchSkipReason =
   | 'human_target'
@@ -347,8 +354,10 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
    * 分支——未到上限清 lease 回 `queued`（等下一次派发），到上限落 `failed`（`reason = 'dispatch_failed'`）。
    * 释放本身没命中时只 warn：lease 到期后过期回收会把它退回 queued，不会挂死在 working。
    *
-   * @returns `'queued'` 回 queued 等重试 / `'failed'` 到上限已落终态 / `'unreleased'` 没命中（等过期回收）。
-   * 调用方按它决定 `skipped` 的 reason（`ensure_failed` / `followup_failed` 与 `dispatch_failed` 的区别）。
+   * @returns `'queued'` 回 queued 等重试 / `'failed'` 到上限已落终态 / `'unreleased'` 没命中（什么都没清：
+   * 等 lease 过期回收兜底，或工单已被 cancel / 改 `blocked_by` 移走）。调用方只按 `'failed'` 与其余两值区分
+   * `skipped` 的 reason（`dispatch_failed` 与 `ensure_failed` / `followup_failed`）——`unreleased` 与 `queued`
+   * 记同一个 reason，口径见 `DispatchSkipReason`。
    */
   const releaseClaim = async (
     workitem: WorkItem,

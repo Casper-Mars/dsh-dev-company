@@ -10,7 +10,8 @@
  *    （reason=dispatch_failed，与 lease_expired 区分）；
  * ⑥ 五种触发时机各一例：新工单创建 / blocked_by 解锁 / 审核打回 / Host 启动 / 租约回收与重试；
  * ⑦ 并发：pass 单飞——两个角色映射同一个 preset 时并发触发也只能派出一条 working；
- * ⑧ 单飞链的边界：一轮抛错不挡后一轮（只有那一轮 reject）、重入被拒（DispatchReentrancyError）而非挂死。
+ * ⑧ 单飞链的边界：一轮抛错不挡后一轮（只有那一轮 reject）、重入被拒（DispatchReentrancyError）而非挂死、
+ *   轮里注册的延后回调再调钩子正常排队（令牌 settle 后置 done，不误报重入）。
  *
  * 宿主服务（agents / sessionPersistence / agentPresets / agentDefaultModel）用最小结构替身，
  * 会话确保用真的 `ensureSession`（依赖注入这些替身），所以这里跑到的是真接线：
@@ -788,6 +789,36 @@ describe('单飞链的边界（一轮抛错不挡后一轮、重入被拒而非�
     const after = await dispatcher.onTick()
     expect(after.trigger).toBe('tick')
     expect(after.dispatched).toEqual([])
+  })
+
+  it('一轮里注册的延后回调（setTimeout）再调钩子：正常排队，不误报 DispatchReentrancyError', async () => {
+    let delayed: Promise<DispatchPass> | undefined
+    let scheduled = false
+    deliverBehavior = (agent: EnsureAgent, text: string): void => {
+      deliveries.push({ agentId: agent.id, text })
+      if (scheduled) return
+      scheduled = true
+      // 延后回调继承了这一轮的异步上下文，但那时这一轮已经结束（令牌置 done）→ 不算重入
+      // （口径同 tests/serial-queue.spec.ts 的「任务结束后，任务里注册的延后回调再 run」）
+      setTimeout(() => {
+        delayed = dispatcher.onTick()
+      }, 0)
+    }
+    const item = await createWorkitem({ title: '延后回调再触发的一张' })
+
+    const pass = await dispatcher.onTick()
+    expect(dispatchedIds(pass)).toEqual([item.id])
+
+    // 等延后回调排上：它要么正常跑完，要么被误判成重入（那是 bug，await 会把 DispatchReentrancyError 抛出来）
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(delayed).toBeDefined()
+    const late = await (delayed as Promise<DispatchPass>)
+    expect(late.trigger).toBe('tick')
+    // 这一轮是干净的一轮：工单还在 working（会话 live → 续租），没有候选可派
+    expect(late.dispatched).toEqual([])
+    expect(late.skipped).toEqual([])
+    expect(late.renewed).toEqual([item.id])
+    expect(runtime.workitem_get({ id: item.id }).state).toBe('working')
   })
 })
 
