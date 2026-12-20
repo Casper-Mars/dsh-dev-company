@@ -398,6 +398,68 @@ describe('与 WorkItem 工具的衔接', () => {
     expect(workitem.project_id).toBe('dev-company-1')
     expect(workitem.state).toBe('queued')
   })
+
+  it('已关闭的项目不能再新建 WorkItem：project_closed，错误指明 project_id（Leader 追认 2026-12-20）', () => {
+    const workitems = createWorkitemTools({
+      db,
+      from: 'human:web',
+      now: () => new Date(clockMs),
+      nextId: () => 'w1',
+    })
+    createProduct('dev-company')
+    createProject('dev-company', '一期')
+    tools.project_close({ project_id: 'dev-company-1' })
+
+    let rejected: unknown
+    try {
+      workitems.workitem_create({
+        project_id: 'dev-company-1',
+        title: '做一件事',
+        input_content: '正文',
+        to: 'dev',
+      })
+    } catch (error) {
+      rejected = error
+    }
+    expect(rejected).toBeInstanceOf(WorkitemError)
+    expect((rejected as WorkitemError).code).toBe('project_closed')
+    expect((rejected as WorkitemError).field).toBe('project_id')
+    expect((rejected as WorkitemError).message).toContain('project_id')
+    expect((rejected as WorkitemError).message).toContain('dev-company-1')
+    expect((rejected as WorkitemError).message).toContain('已关闭')
+    // 拒了就是拒了，库里不留半条工单
+    expect(db.prepare('SELECT COUNT(*) AS n FROM workitems').get()).toEqual({ n: 0 })
+  })
+
+  it('关项目只拦新建：已有工单的列表 / update / cancel 照常可用', () => {
+    let idSeq = 0
+    const workitems = createWorkitemTools({
+      db,
+      from: 'human:web',
+      now: () => new Date(clockMs),
+      nextId: () => 'w' + ++idSeq,
+    })
+    createProduct('dev-company')
+    createProject('dev-company', '一期')
+    const first = workitems.workitem_create({
+      project_id: 'dev-company-1',
+      title: '做一件事',
+      input_content: '正文',
+      to: 'dev',
+    })
+    advance(60_000)
+    tools.project_close({ project_id: 'dev-company-1' })
+
+    // 列表照常读
+    expect(workitems.workitem_list({ project_id: 'dev-company-1' }).map((w) => w.id)).toEqual([
+      first.id,
+    ])
+    // update / cancel 照常（queued 允许）
+    const updated = workitems.workitem_update({ id: first.id, title: '改个名' })
+    expect(updated.title).toBe('改个名')
+    const cancelled = workitems.workitem_cancel({ id: first.id, reason: '项目已关闭' })
+    expect(cancelled.state).toBe('cancelled')
+  })
 })
 
 describe('导出的写入口（给 dev03 的串行队列包装复用）', () => {

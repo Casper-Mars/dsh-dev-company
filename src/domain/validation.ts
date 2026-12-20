@@ -1,13 +1,18 @@
 /**
- * WorkItem 实体校验：入参形状、必填、枚举与 blocked_by 无环。
+ * 入参校验：必填 / 可选文本、枚举与 WorkItem 专属的 `blocked_by` 无环。
  *
  * 报错一律 `WorkitemError('invalid_argument')`（环是 `blocked_by_cycle`）：
  * `field` 指出是哪一项（含 `inputs[0].title` 这种下标路径），`message` 里也带字段名。
+ *
+ * **文本 helper（`requireText` / `optionalText`）与 `describeValue` 也是别的实体的公共件**：产品 / 项目
+ * （`product-project.ts`）只 import，传 `options.invalid` 换成自己的错误类，缺省仍抛 `WorkitemError`；
+ * 报错措辞只有这一份，别在别的文件再抄一遍。
  *
  * 不做的事（避免替方案做主）：
  * - 不给 `title` / `input_content` / `output_content` 加长度上限（方案没规定）；
  * - 不校验 `to` 的取值形态（方案只说承接方是 role / agent / human，没给枚举），只要求必填非空。
  */
+import { describeValue } from './error-text.js'
 import {
   WORKITEM_STATES,
   WorkitemError,
@@ -16,37 +21,44 @@ import {
   type WorkitemState,
 } from './workitem.js'
 
+/** 缺省的报错工厂：WorkItem 的 `invalid_argument`。 */
 function invalid(field: string, message: string): WorkitemError {
   return new WorkitemError('invalid_argument', message, field)
 }
 
-/** 值的可读描述：错误里回显收到的值，方便模型自纠（长字符串截断）。 */
-function describeValue(value: unknown): string {
-  if (value === undefined) return 'undefined'
-  if (value === null) return 'null'
-  if (typeof value === 'string') {
-    return JSON.stringify(value.length > 40 ? value.slice(0, 40) + '…' : value)
-  }
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (Array.isArray(value)) return 'array'
-  return typeof value
+/**
+ * 报错工厂：拿 `(field, message)` 就抛。缺省是 `WorkitemError('invalid_argument')`；
+ * 产品 / 项目传自己的错误类（文案由本文件的 helper 生成，它只决定错误类型）。
+ */
+export type InvalidFactory = (field: string, message: string) => Error
+
+/** 文本校验的可选项：`trim`（返回去首尾空白）与报错工厂。 */
+export interface TextValidationOptions {
+  trim?: boolean
+  invalid?: InvalidFactory
 }
 
 /** 必填文本：必须是字符串，且 `trim()` 后非空；`trim: true` 时返回值去首尾空白。 */
-export function requireText(value: unknown, field: string, options: { trim?: boolean } = {}): string {
+export function requireText(value: unknown, field: string, options: TextValidationOptions = {}): string {
+  const fail = options.invalid ?? invalid
   if (typeof value !== 'string') {
-    throw invalid(field, field + ' 必填，且必须是字符串（收到 ' + describeValue(value) + '）')
+    throw fail(field, field + ' 必填，且必须是字符串（收到 ' + describeValue(value) + '）')
   }
   const text = options.trim === true ? value.trim() : value
-  if (text.trim() === '') throw invalid(field, field + ' 不能为空')
+  if (text.trim() === '') throw fail(field, field + ' 不能为空')
   return text
 }
 
 /** 可选文本：`undefined` / `null` / 去空白后为空串都按「没带」；非字符串报错。 */
-export function optionalText(value: unknown, field: string): string | undefined {
+export function optionalText(
+  value: unknown,
+  field: string,
+  options: { invalid?: InvalidFactory } = {},
+): string | undefined {
+  const fail = options.invalid ?? invalid
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'string') {
-    throw invalid(field, field + ' 必须是字符串（收到 ' + describeValue(value) + '）')
+    throw fail(field, field + ' 必须是字符串（收到 ' + describeValue(value) + '）')
   }
   const text = value.trim()
   return text === '' ? undefined : text

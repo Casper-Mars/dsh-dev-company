@@ -15,7 +15,13 @@
  * 报错一律 `ProductProjectError`：`code` + `field` + 带字段名与收到值的 `message`，形状与 `WorkitemError`
  * 一致；不把两个实体并进 `WorkitemError`，是因为它已随 dev02 合入、测试按 `instanceof WorkitemError`
  * 断言，改父类属于跨卡重构。code 取值同口径，接线层按 `code` + `field` 分支即可。
+ *
+ * **校验器与报错措辞不在这里重写**：文本校验走 `validation.ts` 的 `requireText` / `optionalText`
+ * （传 `invalid` 换成本模块的错误类），`describeValue` 与状态迁移失败的措辞走 `error-text.ts`——
+ * 两处都与 WorkItem 共用同一份实现。
  */
+import { describeValue, transitionFailure } from './error-text.js'
+import { optionalText, requireText, type TextValidationOptions } from './validation.js'
 
 /** `product_id` 的格式（方案 §4.2）：字母开头，字母 / 数字 / 下划线 / 连字符，最长 32 个字符。 */
 export const PRODUCT_ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/
@@ -79,21 +85,16 @@ export function canTransitionProject(from: ProjectStatus, to: ProjectStatus): bo
  */
 export function assertProjectTransition(from: ProjectStatus, to: ProjectStatus, projectId?: string): void {
   if (canTransitionProject(from, to)) return
-  const subject = projectId === undefined ? '' : '项目 ' + projectId + ' '
-  if (from === to) {
-    throw new ProductProjectError(
-      'invalid_transition',
-      subject + '已经在 ' + from + ' 状态，不能再次迁移到 ' + to,
-      'status',
-    )
-  }
-  const allowed = PROJECT_TRANSITIONS[from]
-  const hint = allowed.length === 0 ? '终态没有可用的迁移' : '允许的迁移：' + allowed.join(' / ')
-  throw new ProductProjectError(
-    'invalid_transition',
-    subject + '不能从 ' + from + ' 迁移到 ' + to + '（' + hint + '）',
-    'status',
-  )
+  // 措辞与工单状态机共用（`error-text.ts`）：实体名词 + 字段名传进去，文案只有一份
+  const failure = transitionFailure({
+    noun: '项目',
+    id: projectId,
+    field: 'status',
+    from,
+    to,
+    allowed: PROJECT_TRANSITIONS[from],
+  })
+  throw new ProductProjectError('invalid_transition', failure.message, failure.field)
 }
 
 /**
@@ -129,50 +130,26 @@ export class ProductProjectError extends Error {
   }
 }
 
-function invalid(field: string, message: string): ProductProjectError {
+/**
+ * 本模块的报错工厂：`invalid_argument` + `ProductProjectError`。
+ * 文案由共享 helper 生成（`validation.ts` 的 `requireText` / `optionalText`），这里只决定错误类型。
+ */
+function invalidArgument(field: string, message: string): ProductProjectError {
   return new ProductProjectError('invalid_argument', message, field)
 }
 
-/** 值的可读描述：错误里回显收到的值，方便模型自纠（长字符串截断）。口径同 `src/domain/validation.ts`。 */
-function describeValue(value: unknown): string {
-  if (value === undefined) return 'undefined'
-  if (value === null) return 'null'
-  if (typeof value === 'string') {
-    return JSON.stringify(value.length > 40 ? value.slice(0, 40) + '…' : value)
-  }
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (Array.isArray(value)) return 'array'
-  return typeof value
-}
-
-/** 必填文本：必须是字符串，且 `trim()` 后非空；`trim: true` 时返回值去首尾空白。 */
-function requireText(value: unknown, field: string, options: { trim?: boolean } = {}): string {
-  if (typeof value !== 'string') {
-    throw invalid(field, field + ' 必填，且必须是字符串（收到 ' + describeValue(value) + '）')
-  }
-  const text = options.trim === true ? value.trim() : value
-  if (text.trim() === '') throw invalid(field, field + ' 不能为空')
-  return text
-}
-
-/** 可选文本：`undefined` / `null` / 去空白后为空串都按「没带」；非字符串报错。 */
-function optionalText(value: unknown, field: string): string | undefined {
-  if (value === undefined || value === null) return undefined
-  if (typeof value !== 'string') {
-    throw invalid(field, field + ' 必须是字符串（收到 ' + describeValue(value) + '）')
-  }
-  const text = value.trim()
-  return text === '' ? undefined : text
-}
+/** 共享 helper 的两个选项：文本一律去首尾空白，报错换成 `ProductProjectError`。 */
+const REQUIRED_TEXT: TextValidationOptions = { trim: true, invalid: invalidArgument }
+const OPTIONAL_TEXT: TextValidationOptions = { invalid: invalidArgument }
 
 /**
  * `product_id`：必填 + 格式（方案 §4.2：字母开头，`[A-Za-z][A-Za-z0-9_-]{0,31}`）。
  * 去首尾空白后校验，返回去空白后的值。
  */
 export function validateProductId(value: unknown): string {
-  const productId = requireText(value, 'product_id', { trim: true })
+  const productId = requireText(value, 'product_id', REQUIRED_TEXT)
   if (!PRODUCT_ID_PATTERN.test(productId)) {
-    throw invalid(
+    throw invalidArgument(
       'product_id',
       'product_id 必须匹配 ^[A-Za-z][A-Za-z0-9_-]{0,31}$（字母开头，字母 / 数字 / 下划线 / 连字符，最长 32 个字符；' +
         '收到 ' +
@@ -205,10 +182,10 @@ export interface ProductCreateValues {
 export function validateProductCreate(input: ProductCreateInput): ProductCreateValues {
   return {
     product_id: validateProductId(input.product_id),
-    name: requireText(input.name, 'name', { trim: true }),
-    git_url: requireText(input.git_url, 'git_url', { trim: true }),
-    description: optionalText(input.description, 'description'),
-    license: optionalText(input.license, 'license'),
+    name: requireText(input.name, 'name', REQUIRED_TEXT),
+    git_url: requireText(input.git_url, 'git_url', REQUIRED_TEXT),
+    description: optionalText(input.description, 'description', OPTIONAL_TEXT),
+    license: optionalText(input.license, 'license', OPTIONAL_TEXT),
   }
 }
 
@@ -235,9 +212,9 @@ export interface ProjectCreateValues {
  */
 export function validateProjectCreate(input: ProjectCreateInput): ProjectCreateValues {
   return {
-    product_id: requireText(input.product_id, 'product_id', { trim: true }),
-    name: requireText(input.name, 'name', { trim: true }),
-    context_md: optionalText(input.context_md, 'context_md') ?? '',
+    product_id: requireText(input.product_id, 'product_id', REQUIRED_TEXT),
+    name: requireText(input.name, 'name', REQUIRED_TEXT),
+    context_md: optionalText(input.context_md, 'context_md', OPTIONAL_TEXT) ?? '',
   }
 }
 
@@ -258,11 +235,11 @@ export function validateProjectList(input: ProjectListInput): ProjectListValues 
   const productId =
     input.product_id === undefined || input.product_id === null
       ? undefined
-      : requireText(input.product_id, 'product_id', { trim: true })
+      : requireText(input.product_id, 'product_id', REQUIRED_TEXT)
   let status: ProjectStatus | undefined
   if (input.status !== undefined && input.status !== null) {
     if (!isProjectStatus(input.status)) {
-      throw invalid(
+      throw invalidArgument(
         'status',
         'status 必须是 ' + PROJECT_STATUSES.join(' / ') + ' 之一（收到 ' + describeValue(input.status) + '）',
       )
@@ -278,5 +255,5 @@ export function validateProjectList(input: ProjectListInput): ProjectListValues 
  * 存不存在由写入入口在事务里查（`not_found`）。
  */
 export function validateProjectId(value: unknown): string {
-  return requireText(value, 'project_id', { trim: true })
+  return requireText(value, 'project_id', REQUIRED_TEXT)
 }

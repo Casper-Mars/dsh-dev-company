@@ -18,6 +18,9 @@
  *   `invalid_transition`；不碰该项目下的 WorkItem（方案没有 force 取消活动任务的语义）；
  * - `product_list` / `project_list`：新建倒序；`project_list` 可按 `product_id` 与 `status` 过滤，
  *   查不到返回空数组（不报错）。
+ *
+ * 跨模块的一条（不在这里实现）：**已关闭的项目不能再新建 WorkItem**——由 `workitem_create` 自己判，
+ * 报 `WorkitemError('project_closed')`（Leader 追认 2026-12-20，非人工拍板；只拦新建）。
  */
 import type { DatabaseSync } from 'node:sqlite'
 import {
@@ -187,6 +190,8 @@ export function createProductProjectTools(deps: ProductProjectToolDeps): Product
             'product_id',
           )
         }
+        // 防御：seq_no 由 MAX+1 在写锁里分配，正常永远撞不上；只有绕过写入口手插了同 id 的行
+        // 才会走到这里——报 conflict，而不是静默覆盖别人的行
         if (current !== null) {
           throw new ProductProjectError(
             'conflict',
@@ -222,6 +227,9 @@ export function createProductProjectTools(deps: ProductProjectToolDeps): Product
         throw new ProductProjectError('not_found', '项目 ' + projectId + ' 不存在', 'project_id')
       }
       assertProjectTransition(current.status, 'closed', projectId)
+      // 只改项目自己这一行：不读也不改该项目下的 WorkItem（方案 §4.3 只有 open → closed 一条边，
+      // 没有平台原实现那个 force 取消活动任务的语义）。关完之后「不能再新建工单」由 workitem_create
+      // 自己拦（`project_closed`），已有工单照常 update / submit / cancel。
       const closedAt = now().toISOString()
       return {
         ...current,

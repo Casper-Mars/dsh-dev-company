@@ -12,8 +12,8 @@
 | Skill 加载 | `src/firmware.ts` | SKILL.md 读取与 frontmatter 解析 |
 | Skill 正文 | `skills/<role>/<skill>/SKILL.md` | 唯一来源，只读 |
 | 存储 | `src/store/` | WorkItem 六张表的 schema、幂等迁移与 SQLite 连接（WAL + `BEGIN IMMEDIATE`）；为什么自管连接、迁移与事务口径见 `wiki/modules/store.md` |
-| WorkItem 领域 | `src/domain/` | WorkItem 类型、状态机、实体校验与 `blocked_by` 无环；状态机与提交路径的裁定、错误模型见 `wiki/modules/workitem-model.md` |
-| WorkItem 工具 | `src/tools/` | 方案第六节六个工具（create / list / get / update / submit / cancel）与落库，四个写工具收敛到唯一写入入口；口径见 `wiki/modules/workitem-model.md` |
+| 领域 | `src/domain/` | WorkItem 类型、状态机、实体校验与 `blocked_by` 无环（`workitem.ts` / `validation.ts`）；产品与项目（`product-project.ts`）的实体、`product_id` 格式、项目状态 `open → closed`；跨实体共用的报错文案在 `error-text.ts`。裁定与错误模型见 `wiki/modules/workitem-model.md`，产品 / 项目见 `wiki/modules/product-project.md` |
+| 工具 | `src/tools/` | 方案第六节六个 WorkItem 工具（create / list / get / update / submit / cancel）与产品 / 项目五个工具（`product_create` / `product_list` / `project_create` / `project_list` / `project_close`），落库在 `*-rows.ts`（行取值共用 `row-values.ts`），写路径收敛到导出写入口（`writeWorkitem` / `writeProduct` / `writeProject`）；口径见 `wiki/modules/workitem-model.md` 与 `wiki/modules/product-project.md` |
 | 装配 | `cordis.patch.yml` | 单 insert：dev-domain + registry + 7 preset；顶层 tool-subagent 覆盖 |
 | 知识库 | `wiki/` | agent 维护的项目知识层；唯一入口 `wiki/index.md`，规则见本文「知识库（wiki/）」 |
 

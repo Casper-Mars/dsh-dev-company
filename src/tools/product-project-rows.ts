@@ -21,23 +21,12 @@ import {
   type Project,
   type ProjectStatus,
 } from '../domain/product-project.js'
+import { asRecord, nullableTextOf, textOf } from './row-values.js'
 
 /** `project_list` 的过滤条件（都已校验过；两项都可省）。 */
 export interface ProjectListFilters {
   product_id?: string
   status?: ProjectStatus
-}
-
-function asRecord(row: unknown): Record<string, unknown> {
-  return row as Record<string, unknown>
-}
-
-function textOf(value: unknown): string {
-  return value === null || value === undefined ? '' : String(value)
-}
-
-function nullableTextOf(value: unknown): string | null {
-  return value === null || value === undefined ? null : String(value)
 }
 
 function rowToProduct(raw: unknown): Product {

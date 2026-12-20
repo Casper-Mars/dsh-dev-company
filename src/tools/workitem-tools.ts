@@ -50,10 +50,10 @@ import {
   validateTo,
 } from '../domain/validation.js'
 import { withImmediateTransaction } from '../store/connection.js'
+import { readProject } from './product-project-rows.js'
 import {
   listWorkitems,
   persistWorkitem,
-  projectExists,
   readDependencyEdges,
   readWorkitem,
   workitemProjectId,
@@ -256,10 +256,20 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
       if (current !== null) {
         throw new WorkitemError('conflict', '工单 ' + id + ' 已存在：id 生成器给出了重复的 id', 'id')
       }
-      if (!projectExists(db, projectId)) {
+      // 项目要存在、且没关闭（Leader 追认 2026-12-20，非人工拍板：已关闭的项目不能再新建工单，
+      // 与平台原实现一致）。只拦 create——已有的工单照常 update / submit / cancel，列表照常读。
+      const project = readProject(db, projectId)
+      if (project === null) {
         throw new WorkitemError(
           'invalid_argument',
           'project_id: 项目 ' + projectId + ' 不存在',
+          'project_id',
+        )
+      }
+      if (project.status === 'closed') {
+        throw new WorkitemError(
+          'project_closed',
+          'project_id: 项目 ' + projectId + ' 已关闭，不能再新建工单',
           'project_id',
         )
       }
