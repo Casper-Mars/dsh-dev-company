@@ -12,7 +12,10 @@
  *
  * 这一层不碰数据库：只做状态机、实体校验（`validation.ts`）与 blocked_by 无环判定；
  * 落库与事务在 `src/tools/workitem-tools.ts` 的单一写入入口里。
+ *
+ * 迁移失败的措辞从 `error-text.ts` 取（与项目状态机共用一份，见 `transitionFailure`）。
  */
+import { transitionFailure } from './error-text.js'
 
 /** 六个状态（顺序同方案第一节与看板六列）。 */
 export const WORKITEM_STATES = [
@@ -87,13 +90,16 @@ export interface WorkItem {
  * - `not_found`：工单不存在；
  * - `conflict`：写冲突（例如 id 生成器给出重复 id）；
  * - `blocked_by_cycle`：`blocked_by` 成环；
- * - `corrupt`：库里的行读不出来 / 不合法（坏 JSON、非法 state——有人绕过写入入口改了库）。
+ * - `corrupt`：库里的行读不出来 / 不合法（坏 JSON、非法 state——有人绕过写入入口改了库）；
+ * - `project_closed`：所属项目已关闭，不能再新建工单（Leader 追认 2026-12-20，非人工拍板；只拦
+ *   `workitem_create`，已有的工单照常 update / submit / cancel，列表照常读）。
  */
 export type WorkitemErrorCode =
   | 'invalid_argument'
   | 'invalid_transition'
   | 'not_found'
   | 'conflict'
+  | 'project_closed'
   | 'blocked_by_cycle'
   | 'corrupt'
 
@@ -131,21 +137,16 @@ export function canTransition(from: WorkitemState, to: WorkitemState): boolean {
  */
 export function assertTransition(from: WorkitemState, to: WorkitemState, id?: string): void {
   if (canTransition(from, to)) return
-  const subject = id === undefined ? '' : '工单 ' + id + ' '
-  if (from === to) {
-    throw new WorkitemError(
-      'invalid_transition',
-      subject + '已经在 ' + from + ' 状态，不能再次迁移到 ' + to,
-      'state',
-    )
-  }
-  const allowed = WORKITEM_TRANSITIONS[from]
-  const hint = allowed.length === 0 ? '终态没有可用的迁移' : '允许的迁移：' + allowed.join(' / ')
-  throw new WorkitemError(
-    'invalid_transition',
-    subject + '不能从 ' + from + ' 迁移到 ' + to + '（' + hint + '）',
-    'state',
-  )
+  // 措辞与项目状态机共用（`error-text.ts`）：实体名词 + 字段名传进去，文案只有一份
+  const failure = transitionFailure({
+    noun: '工单',
+    id,
+    field: 'state',
+    from,
+    to,
+    allowed: WORKITEM_TRANSITIONS[from],
+  })
+  throw new WorkitemError('invalid_transition', failure.message, failure.field)
 }
 
 /** 提交后的状态：要人审落 `in_review`，免审直接 `done`（方案第三节：同 skipReview 口径）。 */

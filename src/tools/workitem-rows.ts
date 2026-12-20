@@ -20,6 +20,7 @@ import {
   type WorkitemFile,
   type WorkitemState,
 } from '../domain/workitem.js'
+import { asRecord, nullableTextOf, textOf } from './row-values.js'
 
 /** `workitem_list` 的过滤条件（都已校验过）。 */
 export interface WorkitemListFilters {
@@ -27,18 +28,6 @@ export interface WorkitemListFilters {
   state?: WorkitemState
   to?: string
   limit?: number
-}
-
-function asRecord(row: unknown): Record<string, unknown> {
-  return row as Record<string, unknown>
-}
-
-function textOf(value: unknown): string {
-  return value === null || value === undefined ? '' : String(value)
-}
-
-function nullableTextOf(value: unknown): string | null {
-  return value === null || value === undefined ? null : String(value)
 }
 
 function parseFiles(value: unknown, field: string, id: string): WorkitemFile[] {
@@ -239,12 +228,6 @@ export function readDependencyEdges(db: DatabaseSync): Map<string, string[]> {
     else list.push(dep)
   }
   return edges
-}
-
-/** 项目在不在（`projects` 有这一行）；外键会拦，但错误信息不如自己查的清楚。 */
-export function projectExists(db: DatabaseSync, projectId: string): boolean {
-  const row = db.prepare('SELECT 1 AS found FROM projects WHERE project_id = ?').get(projectId)
-  return row !== undefined
 }
 
 /** 某张工单属于哪个项目；不存在返回 `undefined`（`blocked_by` 校验用）。 */
