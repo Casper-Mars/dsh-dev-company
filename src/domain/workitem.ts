@@ -30,7 +30,14 @@ export type WorkitemState = (typeof WORKITEM_STATES)[number]
 /** `max_attempts` 的默认值（方案第一节：默认 3；与 store 的列默认值一致）。 */
 export const DEFAULT_MAX_ATTEMPTS = 3
 
-/** 合法状态迁移（方案第一节状态图逐条 + 裁定补的 queued → in_review / done）。终态没有出边。 */
+/**
+ * 合法状态迁移（方案第一节状态图逐条 + 裁定补的 queued → in_review / done）。终态没有出边。
+ *
+ * 注意 `queued → in_review` / `queued → done` 这两条边只属于人承接的提交路径：提交前必须先过
+ * `resolveSubmitTarget`（它按 `to` 拦 agent 从 `queued` 提交），**别直接 `assertTransition` 走这两条边**。
+ * 其余边（claim 的 queued → working、审核的 in_review → done / queued、取消、加 blocked_by）可直接用
+ * `assertTransition` 校验。
+ */
 export const WORKITEM_TRANSITIONS: Readonly<Record<WorkitemState, readonly WorkitemState[]>> = {
   queued: ['working', 'in_review', 'done', 'cancelled'],
   working: ['in_review', 'done', 'queued', 'failed', 'cancelled'],
@@ -79,7 +86,8 @@ export interface WorkItem {
  * - `invalid_transition`：非法状态迁移、或当前状态下不允许这个动作；
  * - `not_found`：工单不存在；
  * - `conflict`：写冲突（例如 id 生成器给出重复 id）；
- * - `blocked_by_cycle`：`blocked_by` 成环。
+ * - `blocked_by_cycle`：`blocked_by` 成环；
+ * - `corrupt`：库里的行读不出来 / 不合法（坏 JSON、非法 state——有人绕过写入入口改了库）。
  */
 export type WorkitemErrorCode =
   | 'invalid_argument'
@@ -87,6 +95,7 @@ export type WorkitemErrorCode =
   | 'not_found'
   | 'conflict'
   | 'blocked_by_cycle'
+  | 'corrupt'
 
 /**
  * 领域层统一错误。
@@ -183,9 +192,9 @@ export function resolveSubmitTarget(current: {
 }
 
 /**
- * `to` 是不是人（`human` 或 `human:<actor>`，例如 Web 人身份 `human:web`）。
- * 人承接的工单不派发、提交可不带 lease_id（方案 §2.2 / §6）。
+ * `to` 是不是人：`human` 或 `human:<actor>`（actor 非空，例如 Web 人身份 `human:web`）。
+ * `human:`（空 actor）不算人。人承接的工单不派发、提交可不带 lease_id（方案 §2.2 / §6）。
  */
 export function isHumanTarget(to: string): boolean {
-  return to === 'human' || to.startsWith('human:')
+  return to === 'human' || /^human:.+$/.test(to)
 }

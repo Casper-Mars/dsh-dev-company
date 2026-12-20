@@ -5,9 +5,10 @@
  * - `from`：`workitem_create` 的 `from` 自动取调用方（方案第六节的「`from` 自动取调用方」）；
  * - `now` / `nextId`：时钟与工单 id 生成器，注入后单测可钉死时间与 id。
  *
- * **写路径收敛到单一写入入口 writeWorkitem**：四个写工具（create / update / submit / cancel）
+ * **写路径收敛到单一写入入口 `writeWorkitem`（已导出）**：四个写工具（create / update / submit / cancel）
  * 都只经过它——一个 `BEGIN IMMEDIATE` 事务里「读现状 → 领域校验 → 落库 → 读回」。
- * 后续 runtime 的单写者队列直接包这一处；本卡不做队列与 lease 回收。
+ * 后续 runtime 的 claim / lease sweep 等写路径也复用同一个导出入口（同一事务口径，别在工具外另开写事务）；
+ * 本卡不做队列与 lease 回收。
  *
  * 本卡的状态口径（方案 §2.5 / §3 / §6 + 人承接提交的裁定）：
  * - `workitem_create` 落 `queued`；`requires_review` 缺省 `true`（同 store 列默认值），`max_attempts` 缺省 3；
@@ -133,9 +134,40 @@ export interface WorkitemTools {
 }
 
 /** 写入入口里「校验 → 下一版记录」的结果：`blockedBy` 给了就整份替换依赖边，不给就不动。 */
-interface WorkitemWritePlan {
+export interface WorkitemWritePlan {
   record: WorkItem
   blockedBy?: readonly string[]
+}
+
+/**
+ * 唯一写入入口（已导出，后续卡复用）：所有 WorkItem 写路径——本卡的 create / update / submit / cancel，
+ * 以及 runtime 卡的 claim / lease sweep / 审核决定等——都只经过它。
+ *
+ * 一个 `BEGIN IMMEDIATE` 事务里：读现状（`current`，新工单是 `null`）→ `plan` 做领域校验并给出
+ * 下一版记录 → 落库（整行 + 依赖边）→ 读回；`plan` 抛错就整段回滚，不留半写的行或边。
+ *
+ * `id` 传字符串就按它读现状（update / submit / cancel）；传生成函数就在事务里取一个 id（create）。
+ * 时钟与 id 生成都在事务内（由 `plan` 取），事务外不产生会影响落库的值。
+ *
+ * `plan` 里可以放心调 `assertTransition` / `resolveSubmitTarget` 等领域校验，并返回改好的整行；
+ * 不要在别的模块另开写事务或直接 UPDATE workitems（那样绕开这里的事务与校验）。
+ */
+export function writeWorkitem(
+  db: DatabaseSync,
+  id: string | (() => string),
+  plan: (current: WorkItem | null, workitemId: string) => WorkitemWritePlan,
+): WorkItem {
+  return withImmediateTransaction(db, () => {
+    const workitemId = typeof id === 'function' ? id() : id
+    const current = readWorkitem(db, workitemId)
+    const outcome = plan(current, workitemId)
+    persistWorkitem(db, outcome.record, current !== null, outcome.blockedBy)
+    const saved = readWorkitem(db, workitemId)
+    if (saved === null) {
+      throw new WorkitemError('not_found', '工单 ' + workitemId + ' 写入后读不到', 'id')
+    }
+    return saved
+  })
 }
 
 function notFound(id: string): WorkitemError {
@@ -198,7 +230,7 @@ function assertUpdateAllowed(current: WorkItem, leaseId: string | undefined): vo
 }
 
 /**
- * 创建六个工具。同一份 deps 建出来的工具实例都走同一个 `db` 与同一个写入入口。
+ * 创建六个工具。同一份 deps 建出来的工具实例都走同一个 `db` 与同一个写入入口 `writeWorkitem`。
  */
 export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
   const { db } = deps
@@ -210,28 +242,6 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
     return requireText(raw, 'from')
   }
 
-  /**
-   * 所有写工具的唯一写入入口。
-   *
-   * 一个 `BEGIN IMMEDIATE` 事务里：读现状（`current`，新工单是 `null`）→ `plan` 做领域校验并给出
-   * 下一版记录 → 落库（整行 + 依赖边）→ 读回。校验抛错就整段回滚，不留半写的行或边。
-   */
-  const writeWorkitem = (
-    id: string,
-    plan: (current: WorkItem | null) => WorkitemWritePlan,
-  ): WorkItem => {
-    return withImmediateTransaction(db, () => {
-      const current = readWorkitem(db, id)
-      const outcome = plan(current)
-      persistWorkitem(db, outcome.record, current !== null, outcome.blockedBy)
-      const saved = readWorkitem(db, id)
-      if (saved === null) {
-        throw new WorkitemError('not_found', '工单 ' + id + ' 写入后读不到', 'id')
-      }
-      return saved
-    })
-  }
-
   const workitem_create = (input: WorkitemCreateArgs): WorkItem => {
     const projectId = requireText(input.project_id, 'project_id', { trim: true })
     const title = validateTitle(input.title)
@@ -241,9 +251,8 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
     const inputs = input.inputs === undefined ? [] : validateFiles(input.inputs, 'inputs')
     const blockedBy = input.blocked_by === undefined ? [] : validateBlockedBy(input.blocked_by)
     const from = resolveFrom()
-    const id = nextId()
-    const createdAt = now().toISOString()
-    return writeWorkitem(id, (current) => {
+    // id 与时间都在事务里取：nextId 走 writeWorkitem 的生成函数形态，createdAt 在 plan 里取
+    return writeWorkitem(db, nextId, (current, id) => {
       if (current !== null) {
         throw new WorkitemError('conflict', '工单 ' + id + ' 已存在：id 生成器给出了重复的 id', 'id')
       }
@@ -256,6 +265,7 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
       }
       assertBlockedByTargets(db, projectId, blockedBy)
       assertBlockedByAcyclic(readDependencyEdges(db), id, blockedBy)
+      const createdAt = now().toISOString()
       const record: WorkItem = {
         id,
         project_id: projectId,
@@ -322,13 +332,13 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
       throw new WorkitemError(
         'invalid_argument',
         'workitem_update 至少要改一项：title / input_content / inputs / requires_review / blocked_by',
-        'body',
+        'fields',
       )
     }
-    const updatedAt = now().toISOString()
-    return writeWorkitem(id, (current) => {
+    return writeWorkitem(db, id, (current) => {
       if (current === null) throw notFound(id)
       assertUpdateAllowed(current, leaseId)
+      const updatedAt = now().toISOString()
       const next: WorkItem = { ...current }
       if (title !== undefined) next.title = title
       if (inputContent !== undefined) next.input_content = inputContent
@@ -357,8 +367,7 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
     const outputContent = validateOutputContent(input.output_content)
     const outputs =
       input.outputs === undefined ? undefined : validateFiles(input.outputs, 'outputs')
-    const submittedAt = now().toISOString()
-    return writeWorkitem(id, (current) => {
+    return writeWorkitem(db, id, (current) => {
       if (current === null) throw notFound(id)
       // 状态门：人承接可从 queued / working 提交；agent 承接只允许 working（裁定见 domain 的 resolveSubmitTarget）
       const target = resolveSubmitTarget(current)
@@ -370,6 +379,7 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
           'lease_id',
         )
       }
+      const submittedAt = now().toISOString()
       const next: WorkItem = {
         ...current,
         state: target,
@@ -387,10 +397,10 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
   const workitem_cancel = (input: WorkitemCancelArgs): WorkItem => {
     const id = requireText(input.id, 'id', { trim: true })
     const reason = input.reason === undefined ? undefined : validateReason(input.reason)
-    const cancelledAt = now().toISOString()
-    return writeWorkitem(id, (current) => {
+    return writeWorkitem(db, id, (current) => {
       if (current === null) throw notFound(id)
       assertTransition(current.state, 'cancelled', id)
+      const cancelledAt = now().toISOString()
       const next: WorkItem = {
         ...current,
         state: 'cancelled',

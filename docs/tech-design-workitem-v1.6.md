@@ -39,7 +39,7 @@ stateDiagram-v2
     working --> done: 提交且免审
     in_review --> done: 通过
     in_review --> queued: 驳回（reason 必填）
-    working --> queued: 被阻塞（加 blocked_by）
+    working --> queued: 改 blocked_by
     working --> failed: 失败
     queued --> cancelled: 取消
     working --> cancelled: 取消
@@ -94,7 +94,7 @@ stateDiagram-v2
   - `attempt >= max_attempts` → `failed`（reason=`lease_expired`）。
   - Host 启动时，上一进程留下的 `working` 直接按过期回收。
 - **提交校验**：agent 调 `workitem_submit` 必须带 `lease_id`，且 `state='working' AND lease_id=?` 才落库；不匹配返回 409 `lease_lost`（同 kit）。
-- **字段更新**：`workitem_update` 只允许 `queued`，或 `working` 且带匹配的 `lease_id`（改 `blocked_by` 时 `working → queued`）；事务内校验状态与无环。
+- **字段更新**：`workitem_update` 只允许 `queued`，或 `working` 且带匹配的 `lease_id`（改 `blocked_by` 时 `working → queued`）；事务内校验状态与无环。人承接（`to` 是 `human` / `human:*`）的 `working` 工单不要求 `lease_id`（实现选择：人承接不认领、没有租约可带，见 `wiki/modules/workitem-model.md`）。
 - **SQLite**：`BEGIN IMMEDIATE` + WAL；串行队列已保证单写，CAS / 唯一索引作为第二道保险。
 
 ## 三、审核（与 echuan 一致）

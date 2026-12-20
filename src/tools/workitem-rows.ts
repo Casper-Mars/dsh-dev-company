@@ -1,17 +1,25 @@
 /**
  * WorkItem 的落库映射：`workitems` 行 ↔ 领域实体，以及 `workitem_deps` 边的读写。
  *
- * 只给 `workitem-tools.ts` 用：这里不校验业务规则、不开事务——事务在唯一的写入入口
- * （`workitem-tools.ts` 的 `writeWorkitem`）里开，领域校验在那边做。
+ * 这里不校验业务规则、不开事务——事务在唯一的写入入口（`workitem-tools.ts` 导出的 `writeWorkitem`）里开，
+ * 领域校验在那边做；claim / lease sweep 等后续写路径也走那个入口，别在本文件开事务。
  *
  * 口径（同 `src/store/schema.ts` 与 `wiki/modules/store.md`）：
  * - `"from"` / `"to"` 是 SQL 保留字，落 SQL 一律加双引号；
  * - `inputs` / `outputs` 是 JSON 数组字符串，元素 `{ id, title, kind, path }`；
  * - `requires_review` 是 0 / 1；
- * - `blocked_by` 不在 workitems 列里，走 `workitem_deps`，读回来按 `blocked_workitem_id` 排序。
+ * - `blocked_by` 不在 workitems 列里，走 `workitem_deps`；读回来按 JS 默认比较器再排一次，与
+ *   `validateBlockedBy` 同口径（SQLite 的 ORDER BY 与 JS 的 sort 不保证同序，别拿它判「集合变没变」）；
+ * - 行读不出来（坏 JSON / 非法 state）抛 `WorkitemError('corrupt')`，不当静默兜底。
  */
 import type { DatabaseSync } from 'node:sqlite'
-import type { WorkItem, WorkitemFile, WorkitemState } from '../domain/workitem.js'
+import {
+  WorkitemError,
+  isWorkitemState,
+  type WorkItem,
+  type WorkitemFile,
+  type WorkitemState,
+} from '../domain/workitem.js'
 
 /** `workitem_list` 的过滤条件（都已校验过）。 */
 export interface WorkitemListFilters {
@@ -34,9 +42,23 @@ function nullableTextOf(value: unknown): string | null {
 }
 
 function parseFiles(value: unknown, field: string, id: string): WorkitemFile[] {
-  const parsed: unknown = JSON.parse(textOf(value) === '' ? '[]' : textOf(value))
+  const text = textOf(value) === '' ? '[]' : textOf(value)
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new WorkitemError(
+      'corrupt',
+      'workitems.' + field + '（工单 ' + id + '）不是合法 JSON：库里数据被写坏了',
+      field,
+    )
+  }
   if (!Array.isArray(parsed)) {
-    throw new Error('workitems.' + field + '（工单 ' + id + '）不是 JSON 数组：库里数据被写坏了')
+    throw new WorkitemError(
+      'corrupt',
+      'workitems.' + field + '（工单 ' + id + '）不是 JSON 数组：库里数据被写坏了',
+      field,
+    )
   }
   return parsed as WorkitemFile[]
 }
@@ -47,12 +69,21 @@ function blockedByOf(db: DatabaseSync, id: string): string[] {
       'SELECT blocked_workitem_id FROM workitem_deps WHERE workitem_id = ? ORDER BY blocked_workitem_id',
     )
     .all(id)
-  return rows.map((row) => textOf(asRecord(row).blocked_workitem_id))
+  // SQL 的 ORDER BY 只保证取到；与 validateBlockedBy 的 JS sort 同口径，读回后再排一次
+  return rows.map((row) => textOf(asRecord(row).blocked_workitem_id)).sort()
 }
 
 function rowToWorkitem(db: DatabaseSync, raw: unknown): WorkItem {
   const row = asRecord(raw)
   const id = textOf(row.id)
+  const state = textOf(row.state)
+  if (!isWorkitemState(state)) {
+    throw new WorkitemError(
+      'corrupt',
+      'workitems.state（工单 ' + id + '）不是合法状态：' + JSON.stringify(state),
+      'state',
+    )
+  }
   return {
     id,
     project_id: textOf(row.project_id),
@@ -61,7 +92,7 @@ function rowToWorkitem(db: DatabaseSync, raw: unknown): WorkItem {
     inputs: parseFiles(row.inputs, 'inputs', id),
     from: textOf(row.from),
     to: textOf(row.to),
-    state: textOf(row.state) as WorkitemState,
+    state,
     requires_review: Number(row.requires_review) === 1,
     blocked_by: blockedByOf(db, id),
     lease_id: nullableTextOf(row.lease_id),
@@ -108,8 +139,7 @@ export function listWorkitems(db: DatabaseSync, filters: WorkitemListFilters): W
     sql += ' LIMIT ?'
     params.push(filters.limit)
   }
-  // 有 limit 时用 all 的展开参数；prepare 的两种调用形态都支持
-  const rows = filters.limit === undefined ? db.prepare(sql).all(...params) : db.prepare(sql).all(...params)
+  const rows = db.prepare(sql).all(...params)
   return rows.map((row) => rowToWorkitem(db, row))
 }
 

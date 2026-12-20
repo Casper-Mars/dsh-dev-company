@@ -139,6 +139,8 @@ describe('状态机（方案第一节状态图）', () => {
     expect(isHumanTarget('human:web')).toBe(true)
     expect(isHumanTarget('humanoid')).toBe(false)
     expect(isHumanTarget('dev')).toBe(false)
+    // 空 actor 不算人（'human:' 是坏值）——收紧后按 agent 口径走
+    expect(isHumanTarget('human:')).toBe(false)
   })
 })
 

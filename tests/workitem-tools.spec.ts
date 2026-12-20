@@ -27,6 +27,7 @@ import {
 import { openStoreAndMigrate } from '../src/store/migrate.js'
 import {
   createWorkitemTools,
+  writeWorkitem,
   type WorkitemCreateArgs,
   type WorkitemTools,
 } from '../src/tools/workitem-tools.js'
@@ -593,7 +594,7 @@ describe('workitem_update 口径（方案 §2.5）', () => {
     create()
     const empty = workitemError(() => tools.workitem_update({ id: 'w1' }))
     expect(empty.code).toBe('invalid_argument')
-    expect(empty.field).toBe('body')
+    expect(empty.field).toBe('fields')
     expect(empty.message).toContain('至少要改一项')
 
     const blankTitle = workitemError(() => tools.workitem_update({ id: 'w1', title: '  ' }))
@@ -787,5 +788,202 @@ describe('AC④ 入参校验与错误路径（报错含字段名）', () => {
     create({ title: 'A' })
     create({ title: 'B' })
     expect(tools.workitem_list().length).toBe(2)
+  })
+})
+
+
+describe('导出写入入口 writeWorkitem（dev03 复用）与持久化边界', () => {
+  it('直接调 writeWorkitem 做 claim 这类状态迁移：queued → working 写 lease / attempt / started_at', () => {
+    create()
+    advance(1000)
+    const claimed = writeWorkitem(db, 'w1', (current, workitemId) => {
+      expect(current).not.toBeNull()
+      expect(workitemId).toBe('w1')
+      const item = current as WorkItem
+      // 与 tools 同一套领域校验：claim 还是走状态图的 queued → working 边
+      assertTransition(item.state, 'working', item.id)
+      const claimedAt = isoNow()
+      return {
+        record: {
+          ...item,
+          state: 'working',
+          lease_id: 'lease-claimed',
+          lease_until: LEASE_UNTIL,
+          attempt: item.attempt + 1,
+          started_at: claimedAt,
+          updated_at: claimedAt,
+        },
+      }
+    })
+    expect(claimed.state).toBe('working')
+    expect(claimed.lease_id).toBe('lease-claimed')
+    expect(claimed.lease_until).toBe(LEASE_UNTIL)
+    expect(claimed.attempt).toBe(1)
+    expect(claimed.started_at).toBe(isoNow())
+    expect(tools.workitem_get({ id: 'w1' })).toEqual(claimed)
+    // 六个工具在同一个入口写的库上接着往下走：claim 后 submit 能通
+    const submitted = tools.workitem_submit({
+      id: 'w1',
+      lease_id: 'lease-claimed',
+      output_content: '完成',
+    })
+    expect(submitted.state).toBe('in_review')
+  })
+
+  it('直接调 writeWorkitem 也能新建（传入生成函数），id 在事务里取', () => {
+    const created = writeWorkitem(db, () => 'w-exported', (current, id) => {
+      expect(current).toBeNull()
+      const at = isoNow()
+      return {
+        record: {
+          id,
+          project_id: 'proj-1',
+          title: '导出入口新建',
+          input_content: '内容',
+          inputs: [],
+          from: 'human:web',
+          to: 'dev',
+          state: 'queued',
+          requires_review: true,
+          blocked_by: [],
+          lease_id: null,
+          lease_until: null,
+          attempt: 0,
+          max_attempts: 3,
+          reason: null,
+          output_content: '',
+          outputs: [],
+          created_at: at,
+          updated_at: at,
+          started_at: null,
+          finished_at: null,
+        },
+      }
+    })
+    expect(created.id).toBe('w-exported')
+    expect(tools.workitem_get({ id: 'w-exported' }).title).toBe('导出入口新建')
+  })
+
+  it('plan 抛错 / 落库到一半失败都整笔回滚：写入口不留半截行', () => {
+    const created = create({ title: '原样' })
+
+    // plan 里的领域校验抛错：行与边都不动
+    const planFailure = workitemError(() =>
+      writeWorkitem(db, 'w1', () => {
+        throw new WorkitemError('invalid_transition', '模拟领域校验不过', 'state')
+      }),
+    )
+    expect(planFailure.code).toBe('invalid_transition')
+    expect(tools.workitem_get({ id: 'w1' })).toEqual(created)
+
+    // 行已经 UPDATE、插依赖边时撞外键：整笔回滚，标题也回到原样
+    const persistFailure = thrown(() =>
+      writeWorkitem(db, 'w1', (current) => {
+        const item = current as WorkItem
+        return {
+          record: { ...item, title: '改了一半', updated_at: isoNow() },
+          blockedBy: ['missing-dep'],
+        }
+      }),
+    )
+    expect(persistFailure.message).toContain('FOREIGN KEY constraint failed')
+    expect(tools.workitem_get({ id: 'w1' })).toEqual(created)
+  })
+
+  it('id 生成器给出重复 id 时报 conflict，不覆盖已有工单', () => {
+    const fixedIdTools = createWorkitemTools({
+      db,
+      from: 'human:web',
+      now: () => new Date(clockMs),
+      nextId: () => 'w-dup',
+    })
+    const first = fixedIdTools.workitem_create({
+      project_id: 'proj-1',
+      title: '第一张',
+      input_content: '内容',
+      to: 'dev',
+    })
+    expect(first.id).toBe('w-dup')
+
+    const conflict = workitemError(() =>
+      fixedIdTools.workitem_create({
+        project_id: 'proj-1',
+        title: '第二张',
+        input_content: '内容',
+        to: 'dev',
+      }),
+    )
+    expect(conflict.code).toBe('conflict')
+    expect(conflict.field).toBe('id')
+    expect(conflict.message).toContain('w-dup')
+    expect(tools.workitem_get({ id: 'w-dup' }).title).toBe('第一张')
+    expect(tools.workitem_list().map((item) => item.id)).toEqual(['w-dup'])
+  })
+
+  it('库里被写坏（坏 JSON / 非法 state）统一抛 WorkitemError(corrupt)', () => {
+    create()
+    db.prepare("UPDATE workitems SET inputs = 'not-json' WHERE id = 'w1'").run()
+    const badJson = workitemError(() => tools.workitem_get({ id: 'w1' }))
+    expect(badJson).toBeInstanceOf(WorkitemError)
+    expect(badJson.code).toBe('corrupt')
+    expect(badJson.field).toBe('inputs')
+    expect(badJson.message).toContain('w1')
+    expect(badJson.message).toContain('inputs')
+
+    db.prepare("UPDATE workitems SET inputs = '[]', outputs = '{\"a\":1}' WHERE id = 'w1'").run()
+    const notArray = workitemError(() => tools.workitem_get({ id: 'w1' }))
+    expect(notArray.code).toBe('corrupt')
+    expect(notArray.field).toBe('outputs')
+
+    // state 有 CHECK 挡着；关掉 CHECK 造一个非法 state，证明读路径自己也校验枚举
+    db.prepare("UPDATE workitems SET outputs = '[]' WHERE id = 'w1'").run()
+    db.exec('PRAGMA ignore_check_constraints = ON')
+    db.prepare("UPDATE workitems SET state = 'running' WHERE id = 'w1'").run()
+    db.exec('PRAGMA ignore_check_constraints = OFF')
+    const badState = workitemError(() => tools.workitem_get({ id: 'w1' }))
+    expect(badState.code).toBe('corrupt')
+    expect(badState.field).toBe('state')
+    expect(badState.message).toContain('running')
+  })
+
+  it('blocked_by 读回按 JS 比较器再排一次，与 validateBlockedBy 同口径（集合没变不误判成变了）', () => {
+    // 这两个 id 的 JS 排序（UTF-16）与 SQLite ORDER BY（UTF-8 字节序）相反：
+    // JS: '😀'（0xD83D…）< '\uFF21'；SQLite BINARY: '\uFF21'（EF BC A1）< '😀'（F0 9F 98 80）
+    const weirdIds: string[] = ['\uFF21', '😀']
+    const weirdTools = createWorkitemTools({
+      db,
+      from: 'human:web',
+      now: () => new Date(clockMs),
+      nextId: () => weirdIds.shift() as string,
+    })
+    const first = weirdTools.workitem_create({
+      project_id: 'proj-1',
+      title: '甲',
+      input_content: '内容',
+      to: 'dev',
+    })
+    const second = weirdTools.workitem_create({
+      project_id: 'proj-1',
+      title: '乙',
+      input_content: '内容',
+      to: 'dev',
+    })
+    const expectedOrder = [second.id, first.id]
+    expect(expectedOrder).toEqual([first.id, second.id].sort())
+
+    const blocked = create({ blocked_by: [first.id, second.id] })
+    expect(blocked.blocked_by).toEqual(expectedOrder)
+
+    claim(blocked.id, 'lease-' + blocked.id)
+    const updated = tools.workitem_update({
+      id: blocked.id,
+      lease_id: 'lease-' + blocked.id,
+      blocked_by: [second.id, first.id],
+      title: '改标题',
+    })
+    // 集合没变（只是入参顺序不同）：仍是 working，不会被误判成「改了 blocked_by」踢回 queued
+    expect(updated.state).toBe('working')
+    expect(updated.title).toBe('改标题')
+    expect(updated.blocked_by).toEqual(expectedOrder)
   })
 })
