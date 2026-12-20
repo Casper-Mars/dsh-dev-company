@@ -16,9 +16,14 @@ import { randomUUID } from 'node:crypto'
 import type { Dirent, Stats } from 'node:fs'
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { describeValue } from '../domain/error-text.js'
 
-/** 文件服务错误码：`invalid_argument` 入参不合法；`invalid_path` 路径越界 / 非法；`not_found` 文件不存在；`io_error` 磁盘操作失败。 */
-export type FileErrorCode = 'invalid_argument' | 'invalid_path' | 'not_found' | 'io_error'
+/**
+ * 文件服务错误码：`invalid_argument` 入参不合法（含路径某段是已存在文件，ENOTDIR / EEXIST）；
+ * `invalid_path` 路径越界 / 非法；`not_found` 文件不存在；`conflict` 文件 id 在工单内重复；
+ * `io_error` 真正的磁盘操作失败。
+ */
+export type FileErrorCode = 'invalid_argument' | 'invalid_path' | 'not_found' | 'conflict' | 'io_error'
 
 /**
  * 文件服务统一错误。`code` 给程序分支，`field` 指出是哪个入参（含 `inputs[0].path` 这种下标路径），
@@ -34,18 +39,6 @@ export class FileError extends Error {
     this.code = code
     this.field = field
   }
-}
-
-/** 值的可读描述：错误里回显收到的值（长字符串截断），方便调用方自纠。 */
-function describeValue(value: unknown): string {
-  if (value === undefined) return 'undefined'
-  if (value === null) return 'null'
-  if (typeof value === 'string') {
-    return JSON.stringify(value.length > 40 ? value.slice(0, 40) + '…' : value)
-  }
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (Array.isArray(value)) return 'array'
-  return typeof value
 }
 
 /**
@@ -117,8 +110,21 @@ export function normalizeWorkitemId(value: unknown, field = 'workitem_id'): stri
   return id
 }
 
-/** 路径分隔符（`/` 归一后的段）在所在系统上的分隔符；re-export 不引入额外语义。 */
+/** 系统路径分隔符：只用于 `path.relative` 结果的前缀判断（文件路径本身一律按 `/` 归一，见 `normalizeFilePath`）。 */
 const SEPARATOR = path.sep
+
+/**
+ * 磁盘枚举出的单段文件名是否已经是归一后的形式（NFC、不含反斜杠 / 控制字符等）：
+ * 归一结果与原名不一致（或归一抛错）返回 `null`——这类名字无法按文件规则表示，列目录时跳过该条。
+ */
+function canonicalSegment(name: string): string | null {
+  try {
+    const normalized = normalizeFilePath(name)
+    return normalized === name ? normalized : null
+  } catch {
+    return null
+  }
+}
 
 /** 候选路径是否严格位于 root 之内（不含 root 本身，不含 `..` 逃逸）。 */
 function isInside(root: string, candidate: string): boolean {
@@ -165,8 +171,28 @@ function isEnoent(error: unknown): boolean {
   return isErrnoException(error) && error.code === 'ENOENT'
 }
 
+/** 路径某段是已存在的文件 / 目录（或目标被目录占用）：算入参路径冲突，不是磁盘 IO 失败。 */
+function isPathConflict(error: unknown): boolean {
+  return (
+    isErrnoException(error) &&
+    (error.code === 'ENOTDIR' || error.code === 'EEXIST' || error.code === 'EISDIR')
+  )
+}
+
+/**
+ * 把 fs 错误转成 FileError：`ENOTDIR` / `EEXIST` / `EISDIR`（路径某段是已存在文件、目录占用路径）
+ * 归 `invalid_argument`，其余才是 `io_error`；原始错误放 `cause`。
+ */
 function ioError(context: string, error: unknown, field?: string): FileError {
   const detail = error instanceof Error ? error.message : String(error)
+  if (isPathConflict(error)) {
+    return new FileError(
+      'invalid_argument',
+      context + '：路径与已存在的文件 / 目录冲突（' + detail + '）',
+      field,
+      { cause: error },
+    )
+  }
   return new FileError('io_error', context + '：' + detail, field, { cause: error })
 }
 
@@ -394,34 +420,37 @@ export function createLocalFileService(options: FileServiceOptions = {}): LocalF
     const rootReal = await workitemDirReal(dir, workitemId, 'workitem_id')
     if (rootReal === null) return []
     const entries: FileListingEntry[] = []
-    const walk = async (absDir: string, relDir: string): Promise<void> => {
+    const walk = async (absDir: string, segments: readonly string[]): Promise<void> => {
       let children: Dirent[]
       try {
         children = await readdir(absDir, { withFileTypes: true })
       } catch (error) {
-        throw ioError('列目录失败：' + (relDir === '' ? workitemId : relDir), error, 'path')
+        throw ioError('列目录失败：' + (segments.length === 0 ? workitemId : segments.join('/')), error, 'path')
       }
       for (const child of children) {
-        const rel = relDir === '' ? child.name : relDir + '/' + child.name
         if (child.isSymbolicLink()) continue
+        // 按系统分隔符逐段累加相对路径；单段名无法归一时跳过这一条（目录连同其子树），不拖垮整份 list
+        const segment = canonicalSegment(child.name)
+        if (segment === null) continue
+        const nextSegments = [...segments, segment]
+        const relative = nextSegments.join('/')
         const abs = path.join(absDir, child.name)
         if (child.isDirectory()) {
-          await walk(abs, rel)
+          await walk(abs, nextSegments)
           continue
         }
         if (!child.isFile()) continue
-        const normalized = normalizeFilePath(rel)
         let info: Stats
         try {
           info = await stat(abs)
         } catch (error) {
           if (isEnoent(error)) continue
-          throw ioError('读取文件状态失败：' + normalized, error, 'path')
+          throw ioError('读取文件状态失败：' + relative, error, 'path')
         }
-        entries.push({ path: normalized, size: info.size })
+        entries.push({ path: relative, size: info.size })
       }
     }
-    await walk(rootReal, '')
+    await walk(rootReal, [])
     entries.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
     return entries
   }

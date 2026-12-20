@@ -292,3 +292,49 @@ describe('AC② 路径越界拒绝：../ 与绝对路径', () => {
     expect(readdirSync(outsideDir)).toEqual(['leak.md'])
   })
 })
+
+describe('错误分类：路径某段是已存在文件归 invalid_argument', () => {
+  it('工单目录被同名文件占用时 read / size / list / write 都报 invalid_argument 而不是 io_error', async () => {
+    mkdirSync(filesDir, { recursive: true })
+    writeFileSync(path.join(filesDir, 'w-file'), 'not a dir', 'utf8')
+    for (const run of [
+      () => service.read('w-file', 'a.md'),
+      () => service.size('w-file', 'a.md'),
+      () => service.list('w-file'),
+      () => service.write('w-file', 'a.md', Buffer.from('x')),
+    ]) {
+      const error = await fileErrorAsync(run)
+      expect(error.code).toBe('invalid_argument')
+      expect(error.message.length).toBeGreaterThan(0)
+    }
+    // 没把 w-file 覆盖成文件，也没在里面写东西
+    expect(readFileSync(path.join(filesDir, 'w-file'), 'utf8')).toBe('not a dir')
+  })
+
+  it('路径中间段是文件时：写 / 读 / size 都报 invalid_argument，不落盘', async () => {
+    await service.write('w1', 'a.md', Buffer.from('x'))
+    const writeError = await fileErrorAsync(() => service.write('w1', 'a.md/b.md', Buffer.from('y')))
+    expect(writeError.code).toBe('invalid_argument')
+    const readError = await fileErrorAsync(() => service.read('w1', 'a.md/b.md'))
+    expect(readError.code).toBe('invalid_argument')
+    const sizeError = await fileErrorAsync(() => service.size('w1', 'a.md/b.md'))
+    expect(sizeError.code).toBe('invalid_argument')
+    expect(readFileSync(path.join(filesDir, 'w1', 'a.md'), 'utf8')).toBe('x')
+    expect(existsSync(path.join(filesDir, 'w1', 'a.md', 'b.md'))).toBe(false)
+  })
+})
+
+describe('磁盘枚举跳过无法归一的文件名', () => {
+  it('控制字符 / 反斜杠 / NFD 名字被跳过，正常文件照列不拖垮整份 list', async () => {
+    await service.write('w1', 'ok.md', Buffer.from('ok'))
+    const dirW1 = path.join(filesDir, 'w1')
+    writeFileSync(path.join(dirW1, 'bad\\name.md'), 'x', 'utf8')
+    writeFileSync(path.join(dirW1, 'ctl\u0001.md'), 'x', 'utf8')
+    writeFileSync(path.join(dirW1, 'cafe\u0301.md'), 'x', 'utf8')
+    mkdirSync(path.join(dirW1, 'sub\\dir'), { recursive: true })
+    writeFileSync(path.join(dirW1, 'sub\\dir', 'inner.md'), 'x', 'utf8')
+
+    await expect(service.list('w1')).resolves.toEqual([{ path: 'ok.md', size: 2 }])
+  })
+})
+

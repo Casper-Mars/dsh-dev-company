@@ -25,7 +25,9 @@
 | `outputs` | 输出文件列表 |
 | `created_at` / `updated_at` / `started_at` / `finished_at` | 时间 |
 
-`inputs` / `outputs` 元素：`{ id, title, kind, path }`。文件本体存本地：`filesDir`（配置，默认工作区下 `.dev-company/files/<workitem_id>/`）；Web 读取走 Remote `files.read(id)`，上传走 `files.upload`。无对象存储、无版本链；需要返工时 agent 直接覆盖文件。
+`inputs` / `outputs` 元素：`{ id, title, kind, path }`。文件本体存本地：`filesDir`（配置，默认工作区下 `.dev-company/files/<workitem_id>/`）；Web 读取走 Remote `files.read({ workitem_id, id })`，上传走 `files.upload`。无对象存储、无版本链；需要返工时 agent 直接覆盖文件。
+
+> **Leader 追认（2026-12-20，非人工拍板）**：原稿写 `files.read(id)`。文件 id 只存在 WorkItem 的 `inputs` / `outputs` 元数据里，不定位工单就不知道去 `<filesDir>/<workitem_id>/` 哪个目录读；因此签名定为 `files.read({ workitem_id, id })`，`files.list` / `files.upload` 同样以 `workitem_id` 定位工单目录。
 
 从 A2A 只借 Task 的生命周期和「等人工输入」的中间态（本方案用 `in_review`）。不引入 A2A 的 AgentCard、Message / Part / Artifact、contextId、role、messageId、metadata、extensions、referenceTaskIds 等跨进程协议字段。
 
@@ -183,7 +185,7 @@ stateDiagram-v2
 ### 4.8 组件与数据（示意）
 
 - 组件：页头（标题 + 计数）、DataTable、状态徽标、看板列 / 卡片、详情页、Markdown 渲染、文件行、空态 / 骨架 / 错误条。
-- Remote 方法：`products.list / create`、`projects.list / create / close`、`workitems.list / get / create / update / submit / cancel`、`reviews.list / decide`、`files.list / read / upload`。
+- Remote 方法：`products.list / create`、`projects.list / create / close`、`workitems.list / get / create / update / submit / cancel`、`reviews.list / decide`、`files.list / read / upload`（`files.read` 入参 `{ workitem_id, id }`，见第一节的 Leader 追认，2026-12-20）。
 - 写操作以 `human:web` 记录；读按 project 过滤。
 
 ## 五、飞书通知（与 echuan 一致）

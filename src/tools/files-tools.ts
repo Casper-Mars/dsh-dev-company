@@ -8,6 +8,8 @@
  *   工单没有文件时返回 `[]` 不报错。
  * - `files.read({ workitem_id, id })`：按文件 id 从元数据里找到 `path`，读工单目录下对应文件；
  *   元数据里的 `path` 不可信（建工单时只校验非空），读之前同样归一 + 越界拒绝；返回元数据 + base64 内容。
+ *   签名见方案 §1 / §4.8 的 Leader 追认（2026-12-20，非人工拍板）：文件 id 只在 inputs / outputs 元数据里，
+ *   不带 `workitem_id` 就定位不到 `<filesDir>/<workitem_id>/` 目录。
  * - `files.upload({ workitem_id, path, content_base64, id?, title?, kind? })`：写到
  *   `<filesDir>/<workitem_id>/<归一后的 path>`，返回一条 `WorkitemFile`（附 `size`），
  *   调用方把它放进 inputs / outputs 提交给 workitem 工具。同名覆盖，不产生版本。
@@ -17,6 +19,12 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { describeValue } from '../domain/error-text.js'
+import {
+  optionalText,
+  requireText,
+  type TextValidationOptions,
+} from '../domain/validation.js'
 import type { WorkItem, WorkitemFile } from '../domain/workitem.js'
 import {
   FileError,
@@ -42,12 +50,17 @@ export interface FilesListArgs {
   workitem_id: string
 }
 
-/** `files.list` 的元素：元数据 + 磁盘上的实际字节数（文件不在盘上为 `null`）。 */
+/**
+ * `files.list` 的元素：元数据 + 磁盘上的实际字节数（文件不在盘上为 `null`）。
+ * 元数据里的 `path` 越界 / 非法，或盘上那条无法安全访问时，该条不拖垮整份 list：
+ * 原样回显元数据里的 `path`、`size` 为 `null`，并用 `error` 标出原因。
+ */
 export interface FilesListEntry extends WorkitemFile {
   size: number | null
+  error?: string
 }
 
-/** `files.read` 入参：按元数据里的文件 id 读（方案 §4.8 `files.read(id)`；再带工单号定位目录）。 */
+/** `files.read` 入参：按元数据里的文件 id 读（方案 §1 / §4.8 Leader 追认后的 `files.read({ workitem_id, id })`）。 */
 export interface FilesReadArgs {
   workitem_id: string
   id: string
@@ -81,20 +94,17 @@ export interface FilesTools {
   'files.upload'(input: FilesUploadArgs): Promise<FilesUploadResult>
 }
 
-function describeValue(value: unknown): string {
-  if (value === undefined) return 'undefined'
-  if (value === null) return 'null'
-  if (typeof value === 'string') {
-    return JSON.stringify(value.length > 40 ? value.slice(0, 40) + '…' : value)
-  }
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (Array.isArray(value)) return 'array'
-  return typeof value
-}
-
+/**
+ * 本模块的报错工厂：`invalid_argument` + `FileError`。
+ * 文案由共享 helper 生成（`validation.ts` 的 `requireText` / `optionalText`），这里只决定错误类型。
+ */
 function invalid(field: string, message: string): FileError {
   return new FileError('invalid_argument', message, field)
 }
+
+/** 共享 helper 的两个选项：文本一律去首尾空白，报错换成 `FileError`（照 `product-project.ts`）。 */
+const REQUIRED_TEXT: TextValidationOptions = { trim: true, invalid }
+const OPTIONAL_TEXT: TextValidationOptions = { invalid }
 
 /** 入参对象取字段；入参不是对象也给可读错误（不抛 TypeError）。 */
 function fieldOf(input: unknown, field: string): unknown {
@@ -102,26 +112,6 @@ function fieldOf(input: unknown, field: string): unknown {
     throw invalid('input', '入参必须是对象（收到 ' + describeValue(input) + '）')
   }
   return (input as Record<string, unknown>)[field]
-}
-
-/** 必填字符串（去首尾空白后非空）。 */
-function requireText(value: unknown, field: string): string {
-  if (typeof value !== 'string') {
-    throw invalid(field, field + ' 必填，且必须是字符串（收到 ' + describeValue(value) + '）')
-  }
-  const text = value.trim()
-  if (text === '') throw invalid(field, field + ' 不能为空')
-  return text
-}
-
-/** 可选字符串：`undefined` / `null` / 去空白后为空串都按「没带」；非字符串报错。 */
-function optionalText(value: unknown, field: string): string | undefined {
-  if (value === undefined || value === null) return undefined
-  if (typeof value !== 'string') {
-    throw invalid(field, field + ' 必须是字符串（收到 ' + describeValue(value) + '）')
-  }
-  const text = value.trim()
-  return text === '' ? undefined : text
 }
 
 /** 严格 base64 校验：只接受标准字母表与合法补位（空白、URL-safe 变体一律拒）；空串表示空文件。 */
@@ -202,9 +192,22 @@ export function createFilesTools(deps: FilesToolDeps): FilesTools {
         if (file === undefined) continue
         if (seen.has(file.id)) continue
         seen.add(file.id)
-        const normalized = normalizeFilePath(file.path, list.name + '[' + index + '].path')
-        const size = await service.size(workitemId, normalized)
-        entries.push({ id: file.id, title: file.title, kind: file.kind, path: normalized, size })
+        try {
+          const normalized = normalizeFilePath(file.path, list.name + '[' + index + '].path')
+          const size = await service.size(workitemId, normalized)
+          entries.push({ id: file.id, title: file.title, kind: file.kind, path: normalized, size })
+        } catch (error) {
+          // 一条坏元数据（越界 path / 符号链接越界等）不拖垮整份 list：原样回显并标错误原因；真正的磁盘 IO 失败照抛
+          if (!(error instanceof FileError) || error.code === 'io_error') throw error
+          entries.push({
+            id: file.id,
+            title: file.title,
+            kind: file.kind,
+            path: file.path,
+            size: null,
+            error: error.message,
+          })
+        }
       }
     }
     return entries
@@ -212,7 +215,7 @@ export function createFilesTools(deps: FilesToolDeps): FilesTools {
 
   const files_read = async (input: FilesReadArgs): Promise<FilesReadResult> => {
     const { workitemId, workitem } = loadWorkitem(fieldOf(input, 'workitem_id'))
-    const id = requireText(fieldOf(input, 'id'), 'id')
+    const id = requireText(fieldOf(input, 'id'), 'id', REQUIRED_TEXT)
     const found = findMetadataFile(workitem, id)
     if (found === undefined) {
       throw new FileError(
@@ -234,12 +237,23 @@ export function createFilesTools(deps: FilesToolDeps): FilesTools {
   }
 
   const files_upload = async (input: FilesUploadArgs): Promise<FilesUploadResult> => {
-    const { workitemId } = loadWorkitem(fieldOf(input, 'workitem_id'))
+    const { workitemId, workitem } = loadWorkitem(fieldOf(input, 'workitem_id'))
     const normalizedPath = normalizeFilePath(fieldOf(input, 'path'))
     const content = decodeBase64(fieldOf(input, 'content_base64'))
-    const id = optionalText(fieldOf(input, 'id'), 'id') ?? requireText(nextId(), 'id')
-    const title = optionalText(fieldOf(input, 'title'), 'title') ?? baseNameOf(normalizedPath)
-    const kind = optionalText(fieldOf(input, 'kind'), 'kind') ?? kindFromPath(normalizedPath)
+    const id =
+      optionalText(fieldOf(input, 'id'), 'id', OPTIONAL_TEXT) ??
+      requireText(nextId(), 'id', REQUIRED_TEXT)
+    if (findMetadataFile(workitem, id) !== undefined) {
+      throw new FileError(
+        'conflict',
+        '工单 ' + workitemId + ' 的 inputs / outputs 里已有文件 id ' + id + '（文件 id 在工单内必须唯一）',
+        'id',
+      )
+    }
+    const title =
+      optionalText(fieldOf(input, 'title'), 'title', OPTIONAL_TEXT) ?? baseNameOf(normalizedPath)
+    const kind =
+      optionalText(fieldOf(input, 'kind'), 'kind', OPTIONAL_TEXT) ?? kindFromPath(normalizedPath)
     const written = await service.write(workitemId, normalizedPath, content)
     return { id, title, kind, path: written.path, size: written.size }
   }

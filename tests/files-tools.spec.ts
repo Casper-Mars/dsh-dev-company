@@ -38,6 +38,8 @@ import {
 } from '../src/tools/workitem-tools.js'
 
 const NOW = '2026-01-01T00:00:00.000Z'
+const REPO_ROOT = path.resolve(import.meta.dirname, '..')
+const SRC_ROOT = path.join(REPO_ROOT, 'src')
 
 let dir: string
 let filesDir: string
@@ -391,5 +393,79 @@ describe('错误路径与入参校验', () => {
       files['files.read']({ workitem_id: missingFileWi.id, id: 'f-missing' }),
     )
     expect(missingFile).toMatchObject({ code: 'not_found', field: 'path' })
+  })
+})
+
+describe('共享 helper 单点定义（评审返工）', () => {
+  it('describeValue / requireText / optionalText 在整个 src 各只有一处定义，files 模块只 import', () => {
+    const files = readdirSync(SRC_ROOT, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.ts'))
+      .sort()
+      .map((file) => ({
+        rel: file.split(path.sep).join('/'),
+        text: readFileSync(path.join(SRC_ROOT, file), 'utf8'),
+      }))
+    const definedIn = (name: string): string[] =>
+      files
+        .filter((file) => new RegExp('function ' + name + '\\(').test(file.text))
+        .map((file) => file.rel)
+    expect(definedIn('describeValue')).toEqual(['domain/error-text.ts'])
+    expect(definedIn('requireText')).toEqual(['domain/validation.ts'])
+    expect(definedIn('optionalText')).toEqual(['domain/validation.ts'])
+
+    const toolsText = readFileSync(path.join(SRC_ROOT, 'tools', 'files-tools.ts'), 'utf8')
+    const serviceText = readFileSync(path.join(SRC_ROOT, 'files', 'file-service.ts'), 'utf8')
+    expect(toolsText).toContain("from '../domain/error-text.js'")
+    expect(toolsText).toContain("from '../domain/validation.js'")
+    expect(serviceText).toContain("from '../domain/error-text.js'")
+    for (const text of [toolsText, serviceText]) {
+      expect(text).not.toMatch(/function (describeValue|requireText|optionalText)\(/)
+    }
+  })
+})
+
+describe('评审返工：坏条目降级与文件 id 冲突', () => {
+  it('元数据里一条越界 path 不拖垮整份 files.list：该条带 error 与原 path，其余正常', async () => {
+    const wi = createWorkitem({
+      inputs: [{ id: 'bad', title: '坏', kind: 'md', path: '../secret.md' }],
+    })
+    await files['files.upload']({
+      workitem_id: wi.id,
+      path: 'ok.md',
+      content_base64: b64('ok'),
+      id: 'good',
+    })
+    workitems.workitem_submit({
+      id: wi.id,
+      output_content: '完成',
+      outputs: [{ id: 'good', title: 'ok.md', kind: 'md', path: 'ok.md' }],
+    })
+    const listed = await files['files.list']({ workitem_id: wi.id })
+    expect(listed).toHaveLength(2)
+    expect(listed[0]).toMatchObject({
+      id: 'bad',
+      title: '坏',
+      kind: 'md',
+      path: '../secret.md',
+      size: null,
+    })
+    expect(listed[0]?.error).toContain('..')
+    expect(listed[1]).toEqual({ id: 'good', title: 'ok.md', kind: 'md', path: 'ok.md', size: 2 })
+  })
+
+  it('上传 id 已在该工单元数据里 → conflict，不落盘', async () => {
+    const wi = createWorkitem({
+      inputs: [{ id: 'f-dup', title: '已登记', kind: 'md', path: 'in.md' }],
+    })
+    const error = await fileErrorAsync(() =>
+      files['files.upload']({
+        workitem_id: wi.id,
+        path: 'new.md',
+        content_base64: b64('x'),
+        id: 'f-dup',
+      }),
+    )
+    expect(error).toMatchObject({ code: 'conflict', field: 'id' })
+    expect(existsSync(path.join(filesDir, wi.id, 'new.md'))).toBe(false)
   })
 })
