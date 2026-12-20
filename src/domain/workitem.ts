@@ -1,0 +1,148 @@
+/**
+ * WorkItem 领域模型：类型、状态机与错误模型。
+ *
+ * 状态图照 `docs/tech-design-workitem-v1.6.md` 第一节逐条写死：
+ * queued → working / cancelled；working → in_review / done / queued / failed / cancelled；
+ * in_review → done / queued；done / failed / cancelled 是终态。
+ *
+ * 这一层不碰数据库：只做状态机、实体校验（`validation.ts`）与 blocked_by 无环判定；
+ * 落库与事务在 `src/tools/workitem-tools.ts` 的单一写入入口里。
+ */
+
+/** 六个状态（顺序同方案第一节与看板六列）。 */
+export const WORKITEM_STATES = [
+  'queued',
+  'working',
+  'in_review',
+  'done',
+  'failed',
+  'cancelled',
+] as const
+
+/** 一个状态取值。 */
+export type WorkitemState = (typeof WORKITEM_STATES)[number]
+
+/** `max_attempts` 的默认值（方案第一节：默认 3；与 store 的列默认值一致）。 */
+export const DEFAULT_MAX_ATTEMPTS = 3
+
+/** 合法状态迁移（方案第一节状态图逐条）。终态没有出边。 */
+export const WORKITEM_TRANSITIONS: Readonly<Record<WorkitemState, readonly WorkitemState[]>> = {
+  queued: ['working', 'cancelled'],
+  working: ['in_review', 'done', 'queued', 'failed', 'cancelled'],
+  in_review: ['done', 'queued'],
+  done: [],
+  failed: [],
+  cancelled: [],
+}
+
+/** `inputs` / `outputs` 的元素（方案第一节：`{ id, title, kind, path }`）。 */
+export interface WorkitemFile {
+  id: string
+  title: string
+  kind: string
+  path: string
+}
+
+/** 一张 WorkItem：方案第一节字段（`blocked_by` 来自 `workitem_deps` 表）。 */
+export interface WorkItem {
+  id: string
+  project_id: string
+  title: string
+  input_content: string
+  inputs: WorkitemFile[]
+  from: string
+  to: string
+  state: WorkitemState
+  requires_review: boolean
+  blocked_by: string[]
+  lease_id: string | null
+  lease_until: string | null
+  attempt: number
+  max_attempts: number
+  reason: string | null
+  output_content: string
+  outputs: WorkitemFile[]
+  created_at: string
+  updated_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+/**
+ * 错误码：
+ * - `invalid_argument`：入参 / 实体校验没过；
+ * - `invalid_transition`：非法状态迁移、或当前状态下不允许这个动作；
+ * - `not_found`：工单不存在；
+ * - `conflict`：写冲突（例如 id 生成器给出重复 id）；
+ * - `blocked_by_cycle`：`blocked_by` 成环。
+ */
+export type WorkitemErrorCode =
+  | 'invalid_argument'
+  | 'invalid_transition'
+  | 'not_found'
+  | 'conflict'
+  | 'blocked_by_cycle'
+
+/**
+ * 领域层统一错误。
+ *
+ * `code` 给程序分支；`field` 指出是哪个入参 / 字段（含 `inputs[0].title` 这种下标路径），
+ * 能定位到时才填；`message` 里也带字段名与收到的值，工具回包给模型时靠它自纠。
+ */
+export class WorkitemError extends Error {
+  readonly code: WorkitemErrorCode
+  readonly field: string | undefined
+
+  constructor(code: WorkitemErrorCode, message: string, field?: string) {
+    super(message)
+    this.name = 'WorkitemError'
+    this.code = code
+    this.field = field
+  }
+}
+
+/** 收到的值是不是六个状态之一。 */
+export function isWorkitemState(value: unknown): value is WorkitemState {
+  return typeof value === 'string' && (WORKITEM_STATES as readonly string[]).includes(value)
+}
+
+/** `from` → `to` 有没有合法的迁移边。 */
+export function canTransition(from: WorkitemState, to: WorkitemState): boolean {
+  return WORKITEM_TRANSITIONS[from].includes(to)
+}
+
+/**
+ * 校验一次状态迁移：非法时抛 `WorkitemError('invalid_transition')`，消息里带当前状态、目标状态
+ * 与允许的迁移；终态单独说「没有可用的迁移」。
+ */
+export function assertTransition(from: WorkitemState, to: WorkitemState, id?: string): void {
+  if (canTransition(from, to)) return
+  const subject = id === undefined ? '' : '工单 ' + id + ' '
+  if (from === to) {
+    throw new WorkitemError(
+      'invalid_transition',
+      subject + '已经在 ' + from + ' 状态，不能再次迁移到 ' + to,
+      'state',
+    )
+  }
+  const allowed = WORKITEM_TRANSITIONS[from]
+  const hint = allowed.length === 0 ? '终态没有可用的迁移' : '允许的迁移：' + allowed.join(' / ')
+  throw new WorkitemError(
+    'invalid_transition',
+    subject + '不能从 ' + from + ' 迁移到 ' + to + '（' + hint + '）',
+    'state',
+  )
+}
+
+/** 提交后的状态：要人审落 `in_review`，免审直接 `done`（方案第三节：同 skipReview 口径）。 */
+export function nextStateOnSubmit(requiresReview: boolean): 'in_review' | 'done' {
+  return requiresReview ? 'in_review' : 'done'
+}
+
+/**
+ * `to` 是不是人（`human` 或 `human:<actor>`，例如 Web 人身份 `human:web`）。
+ * 人承接的工单不派发、提交可不带 lease_id（方案 §2.2 / §6）。
+ */
+export function isHumanTarget(to: string): boolean {
+  return to === 'human' || to.startsWith('human:')
+}
