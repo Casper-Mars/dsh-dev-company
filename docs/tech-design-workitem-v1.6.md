@@ -233,7 +233,8 @@ stateDiagram-v2
 
 ## 六、实现
 
-- 存储：`ctx.storageDomain` + `storage-sqlite`；表字段照 echuan：
+- 存储：store 模块自管 SQLite 连接（`node:sqlite`，`PRAGMA journal_mode = WAL`，写事务走 `BEGIN IMMEDIATE`；schema 与迁移在 `src/store/`）；表字段照 echuan：
+  - 偏离（由本任务 Leader 确认，2026-12-20；不是人工拍板）：原写 `ctx.storageDomain` + `storage-sqlite`。这两个是 KV 领域与 KV 后端：记录按 key 读写、值是一份记录文档（`@deepseek-ai/dsh-storage-domain` 的表句柄是 `KvTable`，`get` / `put` / `update` 都以 key 为单位，见 `@deepseek-ai/dsh` 包内 `docs/subsystems/storage.zh.md`「打开的领域」段），sqlite 后端「在单个数据库中每行存储一份文档」（同文档「后端约定」段），且「领域兼容性不迁移 SQLite 物理 schema」（同文档「领域版本」段）——没有业务列、没有部分唯一索引、没有迁移执行器；§2.5 的 `ux_workitems_session_working` 与增量迁移在 KV 之上不成立，因此由 store 自管连接。
   - `products`（`product_id` / `name` / `git_url` / `description` / `license` / 时间）
   - `projects`（`project_id` / `product_id` / `seq_no` / `name` / `context_md` / `status` / 时间 / `closed_at`）
   - `workitems`（第一节字段 + `lease_id` / `lease_until` / `attempt` / `max_attempts` / `reason`）
