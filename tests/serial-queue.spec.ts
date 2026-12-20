@@ -78,4 +78,20 @@ describe('SerialQueue 串行队列', () => {
     expect(outer).toBe('outer-done')
     expect(inner).toBeInstanceOf(SerialQueueReentrancyError)
   })
+
+  it('任务结束后，任务里注册的延后回调再 run：正常排队，不误报嵌套', async () => {
+    const queue = new SerialQueue()
+    let schedule: () => void = () => {}
+    const delayed = new Promise<string>((resolve, reject) => {
+      schedule = (): void => {
+        void queue.run(() => 'late').then(resolve, reject)
+      }
+    })
+    await queue.run(() => {
+      // 延后回调继承了任务的异步上下文，但任务已经结束（令牌 done），不该再被当成嵌套
+      setTimeout(schedule, 0)
+      return 'task-done'
+    })
+    await expect(delayed).resolves.toBe('late')
+  })
 })

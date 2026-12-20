@@ -46,6 +46,9 @@ import { SerialQueue } from './serial-queue.js'
 /** `lease_ttl` 的缺省值（毫秒）：方案 §2.5 / §5.2 写 60s。 */
 export const DEFAULT_LEASE_TTL_MS = 60_000
 
+/** `lease_ttl` 的上界（24h）：再大 `new Date(now + ttl).toISOString()` 会越出 Date 范围抛裸 `RangeError`；超出按 `invalid_argument` 拒。 */
+export const MAX_LEASE_TTL_MS = 24 * 60 * 60 * 1000
+
 /** lease 过期到上限落 `failed` 时写进 `reason` 的固定文本（方案 §2.5：`lease_expired`）。 */
 export const LEASE_EXPIRED_REASON = 'lease_expired'
 
@@ -73,7 +76,7 @@ export interface WorkitemRuntimeDeps {
   nextId?: () => string
   /** lease id 生成器；缺省 `lease_<uuid>`。 */
   nextLeaseId?: () => string
-  /** lease 时长（毫秒）；缺省 60_000（方案 §5.2 的 `lease_ttl: 60s`）。 */
+  /** lease 时长（毫秒）；缺省 60_000（方案 §5.2 的 `lease_ttl: 60s`），上界 24h（`MAX_LEASE_TTL_MS`），超界报 `invalid_argument` / `field = 'lease_ttl'`。 */
   leaseTtlMs?: number
   /** 会话是否 live 的探针；缺省永远 false（不续租，过期后由回收处理）。 */
   isSessionLive?: SessionLiveProbe
@@ -121,10 +124,13 @@ export function createWorkitemRuntime(deps: WorkitemRuntimeDeps): WorkitemRuntim
   const { db } = deps
   const now = deps.now ?? ((): Date => new Date())
   const leaseTtlMs = deps.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS
-  if (!Number.isSafeInteger(leaseTtlMs) || leaseTtlMs <= 0) {
+  if (!Number.isSafeInteger(leaseTtlMs) || leaseTtlMs <= 0 || leaseTtlMs > MAX_LEASE_TTL_MS) {
     throw new WorkitemError(
       'invalid_argument',
-      'leaseTtlMs 必须是正整数（毫秒），收到 ' + JSON.stringify(leaseTtlMs),
+      'leaseTtlMs 必须是 1..' +
+        MAX_LEASE_TTL_MS +
+        ' 的正整数（毫秒），收到 ' +
+        JSON.stringify(leaseTtlMs),
       'lease_ttl',
     )
   }
@@ -150,7 +156,9 @@ export function createWorkitemRuntime(deps: WorkitemRuntimeDeps): WorkitemRuntim
           return { claimed: false, reason: 'not_queued', workitem: current }
         }
         // 一 session 同时只派一个（方案 §2.2）：同 (project_id, to) 已有 working 就不给认领；
-        // 预检把「撞唯一索引」变成可判定的冲突结果（唯一索引本身仍是第二道保险）
+        // 预检把「撞唯一索引」变成可判定的冲突结果（唯一索引本身仍是第二道保险）。
+        // **判据必须与 src/store/schema.ts 的 ux_workitems_session_working 同源**：列 (project_id, "to")
+        // + 部分索引条件 state = 'working'；改索引时这里同步改（tests/workitem-runtime.spec.ts 有交叉断言会红）。
         const busy = db
           .prepare(
             'SELECT 1 AS found FROM workitems WHERE project_id = ? AND "to" = ? AND state = ? LIMIT 1',

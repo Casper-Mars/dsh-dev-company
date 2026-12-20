@@ -21,12 +21,14 @@ import { SerialQueueReentrancyError } from '../src/runtime/serial-queue.js'
 import {
   DEFAULT_LEASE_TTL_MS,
   LEASE_EXPIRED_REASON,
+  MAX_LEASE_TTL_MS,
   createWorkitemRuntime,
   type ClaimOutcome,
   type WorkitemRuntime,
   type WorkitemSessionRef,
 } from '../src/runtime/workitem-runtime.js'
 import { openStoreAndMigrate } from '../src/store/migrate.js'
+import { INDEXES } from '../src/store/schema.js'
 import type { WorkitemCreateArgs } from '../src/tools/workitem-tools.js'
 
 const NOW = '2026-01-01T00:00:00.000Z'
@@ -244,6 +246,22 @@ describe('认领 CAS（方案 §2.2）', () => {
     for (const loser of losers) {
       if (!loser.claimed) expect(loser.reason).toBe('session_busy')
     }
+  })
+
+  it('同会话占用预检与 ux_workitems_session_working 唯一索引同源（列与部分条件）', () => {
+    const index = INDEXES.find((item) => item.name === 'ux_workitems_session_working')
+    expect(index, 'schema 里找不到 ux_workitems_session_working 索引').toBeDefined()
+    expect(index?.table).toBe('workitems')
+    const sql = index?.sql ?? ''
+    // runtime claim() 的预检 SQL：WHERE project_id = ? AND "to" = ? AND state = ? ('working')
+    // 索引的列与部分条件必须与它一一对应；改索引时不同步改预检（或反之）这条断言就红
+    const columnList = /ON "workitems" \(([^)]*)\)/.exec(sql)?.[1]
+    expect(columnList?.replaceAll('"', '').split(',').map((part) => part.trim())).toEqual([
+      'project_id',
+      'to',
+    ])
+    const where = /WHERE\s+(.+)$/.exec(sql)?.[1]?.trim()
+    expect(where).toBe(`"state" = 'working'`)
   })
 })
 
@@ -659,5 +677,37 @@ describe('构造参数', () => {
         expect(failure.field).toBe('lease_ttl')
       }
     }
+  })
+
+  it('leaseTtlMs 超过上界（24h）：报 invalid_argument（field = lease_ttl），不是裸 RangeError', () => {
+    try {
+      createWorkitemRuntime({ db, from: 'human:web', leaseTtlMs: MAX_LEASE_TTL_MS + 1 })
+      throw new Error('期望抛错，但没有抛')
+    } catch (error) {
+      expect(error).toBeInstanceOf(WorkitemError)
+      const failure = error as WorkitemError
+      expect(failure.code).toBe('invalid_argument')
+      expect(failure.field).toBe('lease_ttl')
+      expect(failure.message).toContain('leaseTtlMs')
+    }
+  })
+
+  it('leaseTtlMs 贴上界（24h）可用：认领后 lease_until = now + 24h', async () => {
+    const runtime24h = createWorkitemRuntime({
+      db,
+      from: 'human:web',
+      now: () => new Date(clockMs),
+      nextId: () => 'w-24h',
+      nextLeaseId: () => 'lease-24h',
+      leaseTtlMs: MAX_LEASE_TTL_MS,
+    })
+    const created = await runtime24h.workitem_create({
+      project_id: 'proj-1',
+      title: '长 lease',
+      input_content: '内容',
+      to: 'dev',
+    })
+    const claimed = claimedWorkitem(await runtime24h.claim(created.id))
+    expect(claimed.lease_until).toBe(new Date(Date.parse(NOW) + MAX_LEASE_TTL_MS).toISOString())
   })
 })
