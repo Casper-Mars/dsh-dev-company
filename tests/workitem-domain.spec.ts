@@ -18,6 +18,7 @@ import {
   isHumanTarget,
   isWorkitemState,
   nextStateOnSubmit,
+  resolveSubmitTarget,
   type WorkitemState,
 } from '../src/domain/workitem.js'
 import {
@@ -37,9 +38,12 @@ import {
   validateTo,
 } from '../src/domain/validation.js'
 
-/** 方案第一节状态图逐条：from → 可去的状态。 */
+/**
+ * 方案第一节状态图逐条：from → 可去的状态。
+ * queued → in_review / done 是「人承接的提交路径」（Leader 裁定 2026-12-20，非人工拍板；方案状态图原本漏了这两条边）。
+ */
 const DIAGRAM: Record<WorkitemState, WorkitemState[]> = {
-  queued: ['working', 'cancelled'],
+  queued: ['working', 'in_review', 'done', 'cancelled'],
   working: ['in_review', 'done', 'queued', 'failed', 'cancelled'],
   in_review: ['done', 'queued'],
   done: [],
@@ -103,15 +107,15 @@ describe('状态机（方案第一节状态图）', () => {
   })
 
   it('AC② 非法迁移被拒绝，错误带工单、状态与允许的迁移', () => {
-    const error = thrown(() => assertTransition('queued', 'done', 'w1'))
+    const error = thrown(() => assertTransition('queued', 'failed', 'w1'))
     expect(error).toBeInstanceOf(WorkitemError)
     const failure = error as WorkitemError
     expect(failure.code).toBe('invalid_transition')
     expect(failure.field).toBe('state')
     expect(failure.message).toContain('w1')
     expect(failure.message).toContain('queued')
-    expect(failure.message).toContain('done')
-    expect(failure.message).toContain('允许的迁移：working / cancelled')
+    expect(failure.message).toContain('failed')
+    expect(failure.message).toContain('允许的迁移：working / in_review / done / cancelled')
   })
 
   it('终态没有出边；同状态重复迁移单独说清楚', () => {
@@ -135,6 +139,49 @@ describe('状态机（方案第一节状态图）', () => {
     expect(isHumanTarget('human:web')).toBe(true)
     expect(isHumanTarget('humanoid')).toBe(false)
     expect(isHumanTarget('dev')).toBe(false)
+  })
+})
+
+describe('提交路径的状态门（Leader 裁定 2026-12-20：人承接可从 queued / working 提交）', () => {
+  it('人承接：queued 与 working 都能提交，需审落 in_review、免审落 done', () => {
+    for (const state of ['queued', 'working'] as const) {
+      expect(resolveSubmitTarget({ id: 'w1', state, to: 'human:web', requires_review: true }), state).toBe(
+        'in_review',
+      )
+      expect(resolveSubmitTarget({ id: 'w1', state, to: 'human', requires_review: false }), state).toBe(
+        'done',
+      )
+    }
+  })
+
+  it('agent 承接：只能从 working 提交，queued 被拒且错误可读', () => {
+    expect(resolveSubmitTarget({ id: 'w1', state: 'working', to: 'dev', requires_review: true })).toBe(
+      'in_review',
+    )
+    expect(resolveSubmitTarget({ id: 'w1', state: 'working', to: 'dev', requires_review: false })).toBe(
+      'done',
+    )
+
+    const error = thrown(() =>
+      resolveSubmitTarget({ id: 'w1', state: 'queued', to: 'dev', requires_review: true }),
+    )
+    expect(error).toBeInstanceOf(WorkitemError)
+    const failure = error as WorkitemError
+    expect(failure.code).toBe('invalid_transition')
+    expect(failure.field).toBe('state')
+    expect(failure.message).toContain('queued')
+    expect(failure.message).toContain('agent 承接的工单只能从 working 提交')
+    expect(failure.message).toContain('in_review')
+  })
+
+  it('人承接也不能从 in_review 或终态提交', () => {
+    for (const state of ['in_review', 'done', 'failed', 'cancelled'] as const) {
+      const error = thrown(() =>
+        resolveSubmitTarget({ id: 'w1', state, to: 'human:web', requires_review: true }),
+      )
+      expect(error).toBeInstanceOf(WorkitemError)
+      expect((error as WorkitemError).code, state).toBe('invalid_transition')
+    }
   })
 })
 

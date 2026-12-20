@@ -2,7 +2,8 @@
  * WorkItem 六个工具（方案第六节）：状态链路、blocked_by 无环、免审提交、入参回包与 lease_id 占位。
  *
  * 对应卡片行为清单：
- * ① queued → working → in_review → done 与 queued → cancelled 两条链路走通；
+ * ① queued → working → in_review → done 与 queued → cancelled 两条链路走通（人承接的 queued → in_review / done
+ *   按 Leader 裁定另行覆盖）；
  * ② blocked_by 成环被拒绝并给出可读错误，非法状态迁移被拒绝；
  * ③ requires_review=false 提交即 done；
  * ④ 六个工具的入参回包与方案第六节签名一致，报错含字段名；
@@ -349,16 +350,31 @@ describe('AC③ requires_review=false 提交即 done', () => {
 })
 
 describe('AC② 非法状态迁移被拒绝', () => {
-  it('submit 在 queued 上被拒，错误带当前状态与允许的迁移', () => {
+  it('agent 从 queued 提交被拒，错误可读（带当前状态与 working 限制）', () => {
     create()
     const failure = workitemError(() =>
       tools.workitem_submit({ id: 'w1', lease_id: 'lease-w1', output_content: '完成' }),
     )
     expect(failure.code).toBe('invalid_transition')
     expect(failure.field).toBe('state')
-    expect(failure.message).toContain('不能从 queued 迁移到 in_review')
-    expect(failure.message).toContain('允许的迁移：working / cancelled')
+    expect(failure.message).toContain('queued')
+    expect(failure.message).toContain('agent 承接的工单只能从 working 提交')
+    expect(failure.message).toContain('in_review')
     expect(tools.workitem_get({ id: 'w1' }).state).toBe('queued')
+  })
+
+  it('人承接的工单也不能从 in_review / 终态提交', () => {
+    create({ to: 'human:web', requires_review: true })
+    tools.workitem_submit({ id: 'w1', output_content: '人处理完了' })
+    const inReview = workitemError(() => tools.workitem_submit({ id: 'w1', output_content: '再交一次' }))
+    expect(inReview.code).toBe('invalid_transition')
+    expect(inReview.message).toContain('in_review')
+
+    create({ to: 'human', requires_review: false })
+    tools.workitem_submit({ id: 'w2', output_content: '人处理完了' })
+    const done = workitemError(() => tools.workitem_submit({ id: 'w2', output_content: '再交一次' }))
+    expect(done.code).toBe('invalid_transition')
+    expect(done.message).toContain('done')
   })
 
   it('update 在 in_review / done 上被拒，字段没被改', () => {
@@ -613,13 +629,38 @@ describe('workitem_submit 与 AC⑤ lease_id 校验位', () => {
     expect(submitted.lease_id).toBeNull()
   })
 
-  it('human 承接可不带 lease_id 提交（requires_review=false 直接 done）', () => {
+  it('human 承接从 queued 提交，不带 lease_id：免审 → done，写 finished_at', () => {
     create({ to: 'human:web', requires_review: false })
-    // 人承接的工单正常留在 queued（方案 §2.2 不派发）；夹具把它摆成 working 只为验「可不带 lease_id」
-    claim('w1', 'lease-w1')
+    // 人承接的工单正常留在 queued（方案 §2.2 不派发），不用夹具 claim 就能提交（Leader 裁定）
+    expect(tools.workitem_get({ id: 'w1' }).state).toBe('queued')
+    advance(1000)
     const submitted = tools.workitem_submit({ id: 'w1', output_content: '人处理完了' })
     expect(submitted.state).toBe('done')
     expect(submitted.output_content).toBe('人处理完了')
+    expect(submitted.finished_at).toBe(isoNow())
+    expect(submitted.lease_id).toBeNull()
+  })
+
+  it('human 承接从 queued 提交：需审 → in_review，不带 lease_id，outputs 照落', () => {
+    create({ to: 'human', requires_review: true })
+    advance(1000)
+    const submitted = tools.workitem_submit({
+      id: 'w1',
+      output_content: '人处理完了',
+      outputs: [{ id: 'o1', title: '交付', kind: 'md', path: 'out/a.md' }],
+    })
+    expect(submitted.state).toBe('in_review')
+    expect(submitted.finished_at).toBeNull()
+    expect(submitted.outputs).toEqual([{ id: 'o1', title: '交付', kind: 'md', path: 'out/a.md' }])
+  })
+
+  it('human 承接从 working 提交：需审 → in_review，清 lease', () => {
+    create({ to: 'human:web', requires_review: true })
+    claim('w1', 'lease-w1')
+    const submitted = tools.workitem_submit({ id: 'w1', output_content: '人处理完了' })
+    expect(submitted.state).toBe('in_review')
+    expect(submitted.lease_id).toBeNull()
+    expect(submitted.lease_until).toBeNull()
   })
 
   it('output_content 必填、outputs 项缺字段时报错带字段名（含下标路径）', () => {

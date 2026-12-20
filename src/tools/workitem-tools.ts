@@ -9,17 +9,18 @@
  * 都只经过它——一个 `BEGIN IMMEDIATE` 事务里「读现状 → 领域校验 → 落库 → 读回」。
  * 后续 runtime 的单写者队列直接包这一处；本卡不做队列与 lease 回收。
  *
- * 本卡的状态口径（方案 §2.5 / §3 / §6）：
+ * 本卡的状态口径（方案 §2.5 / §3 / §6 + 人承接提交的裁定）：
  * - `workitem_create` 落 `queued`；`requires_review` 缺省 `true`（同 store 列默认值），`max_attempts` 缺省 3；
  * - `workitem_update` 只允许 `queued`，或 `working` 且带 `lease_id`（非 human 承接）；改 `blocked_by`
  *   且 `working` 时回到 `queued` 并清 lease；
- * - `workitem_submit` 只允许 `working`：`requires_review=true` 落 `in_review`，`false` 直接 `done`；
- *   非 human 承接必须带 `lease_id`（agent 必带），human 承接可不带；
+ * - `workitem_submit`：人承接（`to` = `human` / `human:*`）可从 `queued` / `working` 提交，不带 `lease_id`
+ *   也行（Leader 裁定 2026-12-20，非人工拍板）；agent 承接只允许从 `working` 提交且必须带 `lease_id`；
+ *   `requires_review=true` 落 `in_review`，`false` 直接 `done`；
  * - `workitem_cancel` 只允许 `queued` / `working`（状态图的边），落 `cancelled` 并写 `finished_at`。
  *
  * **`lease_id` 本卡只占位**：带上了会被接受，但「`state='working' AND lease_id=?` 不匹配 → 409
  * `lease_lost`」的判定归 runtime 卡（认领 / 续租 / 回收都在那边），这里不判匹配、不判过期。
- * 判断是否有 `lease_id` 只看「非 human 承接的 working 工单必须带」，这是入参必填校验，不是 lease 冲突。
+ * 判断是否带 `lease_id` 只看「非 human 承接的工单提交 / 更新必须带」，这是入参必填校验，不是 lease 冲突。
  */
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
@@ -28,7 +29,7 @@ import {
   WorkitemError,
   assertTransition,
   isHumanTarget,
-  nextStateOnSubmit,
+  resolveSubmitTarget,
   type WorkItem,
   type WorkitemFile,
 } from '../domain/workitem.js'
@@ -359,9 +360,8 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
     const submittedAt = now().toISOString()
     return writeWorkitem(id, (current) => {
       if (current === null) throw notFound(id)
-      // 只有 working 能提交；非 working 时 assertTransition 抛出带当前状态与允许迁移的错误
-      const target = nextStateOnSubmit(current.requires_review)
-      assertTransition(current.state, target, id)
+      // 状态门：人承接可从 queued / working 提交；agent 承接只允许 working（裁定见 domain 的 resolveSubmitTarget）
+      const target = resolveSubmitTarget(current)
       if (!isHumanTarget(current.to) && leaseId === undefined) {
         // lease_id 的「位」：agent 承接必须带；值是否匹配当前 lease（409 lease_lost）由 runtime 卡判定
         throw new WorkitemError(

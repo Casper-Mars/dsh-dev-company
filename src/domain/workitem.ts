@@ -2,8 +2,13 @@
  * WorkItem 领域模型：类型、状态机与错误模型。
  *
  * 状态图照 `docs/tech-design-workitem-v1.6.md` 第一节逐条写死：
- * queued → working / cancelled；working → in_review / done / queued / failed / cancelled；
+ * queued → working / in_review / done / cancelled；working → in_review / done / queued / failed / cancelled；
  * in_review → done / queued；done / failed / cancelled 是终态。
+ *
+ * 其中 queued → in_review / done 是「人承接的提交路径」（Leader 裁定 2026-12-20，非人工拍板）：
+ * 方案第一节状态图原本漏了这两条边，而 §2.2（人承接留 queued）、§4.5 / §4.6（在收件箱提交）、
+ * §6（human 提交可不带 lease_id）都指向它。图上看不出承接方，所以状态表里两条边合法、按 `to`
+ * 的拦截在提交操作里（`resolveSubmitTarget`）：agent 承接仍只能从 working 提交。
  *
  * 这一层不碰数据库：只做状态机、实体校验（`validation.ts`）与 blocked_by 无环判定；
  * 落库与事务在 `src/tools/workitem-tools.ts` 的单一写入入口里。
@@ -25,9 +30,9 @@ export type WorkitemState = (typeof WORKITEM_STATES)[number]
 /** `max_attempts` 的默认值（方案第一节：默认 3；与 store 的列默认值一致）。 */
 export const DEFAULT_MAX_ATTEMPTS = 3
 
-/** 合法状态迁移（方案第一节状态图逐条）。终态没有出边。 */
+/** 合法状态迁移（方案第一节状态图逐条 + 裁定补的 queued → in_review / done）。终态没有出边。 */
 export const WORKITEM_TRANSITIONS: Readonly<Record<WorkitemState, readonly WorkitemState[]>> = {
-  queued: ['working', 'cancelled'],
+  queued: ['working', 'in_review', 'done', 'cancelled'],
   working: ['in_review', 'done', 'queued', 'failed', 'cancelled'],
   in_review: ['done', 'queued'],
   done: [],
@@ -137,6 +142,44 @@ export function assertTransition(from: WorkitemState, to: WorkitemState, id?: st
 /** 提交后的状态：要人审落 `in_review`，免审直接 `done`（方案第三节：同 skipReview 口径）。 */
 export function nextStateOnSubmit(requiresReview: boolean): 'in_review' | 'done' {
   return requiresReview ? 'in_review' : 'done'
+}
+
+/**
+ * 提交路径的状态门：返回提交后的目标状态（Leader 裁定 2026-12-20，非人工拍板）。
+ *
+ * - 人承接（`to` = `human` / `human:*`）：从 `queued` 或 `working` 都能提交——方案 §2.2 让人承接的
+ *   工单留在 `queued`、§4.5 / §4.6 让人在收件箱提交；`requires_review=true` 落 `in_review`、
+ *   `false` 落 `done`。其余状态（终态、`in_review`）按状态图拒，错误来自 `assertTransition`。
+ * - agent 承接：只能从 `working` 提交（状态图原有的 working → in_review / done 边）；
+ *   从 `queued` 等其它状态提交一律 `invalid_transition`——图上的 queued → in_review / done
+ *   只属于人承接的路径。
+ */
+export function resolveSubmitTarget(current: {
+  id: string
+  state: WorkitemState
+  to: string
+  requires_review: boolean
+}): 'in_review' | 'done' {
+  const target = nextStateOnSubmit(current.requires_review)
+  if (!isHumanTarget(current.to)) {
+    if (current.state !== 'working') {
+      throw new WorkitemError(
+        'invalid_transition',
+        '工单 ' +
+          current.id +
+          ' 当前状态是 ' +
+          current.state +
+          '：agent 承接的工单只能从 working 提交（提交 → ' +
+          target +
+          '）',
+        'state',
+      )
+    }
+    assertTransition(current.state, target, current.id)
+    return target
+  }
+  assertTransition(current.state, target, current.id)
+  return target
 }
 
 /**
