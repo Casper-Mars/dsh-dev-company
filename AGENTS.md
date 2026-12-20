@@ -13,7 +13,8 @@
 | Skill 正文 | `skills/<role>/<skill>/SKILL.md` | 唯一来源，只读 |
 | 存储 | `src/store/` | WorkItem 六张表的 schema、幂等迁移与 SQLite 连接（WAL + `BEGIN IMMEDIATE`）；为什么自管连接、迁移与事务口径见 `wiki/modules/store.md` |
 | WorkItem 领域 | `src/domain/` | WorkItem 类型、状态机、实体校验与 `blocked_by` 无环；状态机与提交路径的裁定、错误模型见 `wiki/modules/workitem-model.md` |
-| WorkItem 工具 | `src/tools/` | 方案第六节六个工具（create / list / get / update / submit / cancel）与落库，四个写工具收敛到唯一写入入口；口径见 `wiki/modules/workitem-model.md` |
+| WorkItem 工具 | `src/tools/` | 方案第六节六个工具（create / list / get / update / submit / cancel）与落库，四个写工具收敛到唯一写入入口；同目录 `files-tools.ts` 是 files.list / read / upload 三个文件处理器；口径见 `wiki/modules/workitem-model.md` |
+| 本地文件 | `src/files/` | 文件本体落盘（`<filesDir>/<workitem_id>/`，默认工作区下 `.dev-company/files`，无版本链）、名单点归一与越界拒绝；口径见 `wiki/modules/files.md` |
 | 装配 | `cordis.patch.yml` | 单 insert：dev-domain + registry + 7 preset；顶层 tool-subagent 覆盖 |
 | 知识库 | `wiki/` | agent 维护的项目知识层；唯一入口 `wiki/index.md`，规则见本文「知识库（wiki/）」 |
 
