@@ -4,6 +4,7 @@
 ## 回答什么
 
 - 写操作为什么排一条串行队列，队列与事务各管什么
+- **整个 Host 为什么只能建一个 runtime 实例**、按请求 / 会话各建一个会怎样
 - 认领 CAS 怎么判成功 / 失败，「一会话一条 working」在哪一层拦
 - 租约怎么续、过期怎么回收、重启回收为什么不看 `lease_until`
 - `lease_lost` 由哪一层判、什么算不匹配、为什么排在状态门后面
@@ -13,6 +14,7 @@
 ## 结论
 
 - **单写者门面是 runtime，不是 tools**：`src/runtime/workitem-runtime.ts` 的 `createWorkitemRuntime` 建出六个工具的异步写方法 + 认领 / 续租 / 回收，全部排同一个 `SerialQueue`（`src/runtime/serial-queue.ts`）。队列管**操作顺序**（FIFO；前一个任务连同它 await 的异步段跑完，下一个才开始），`withImmediateTransaction` 管**事务原子性**（`BEGIN IMMEDIATE`、同步闭合）——「一次只执行一个事务」是两者叠加。`createWorkitemTools` 仍是同步原语，直接调它**不经队列**；接线（dev09）与调度（dev04）要走 runtime 的异步方法或 `runWrite`。
+- **整个 Host 只构造一个 `createWorkitemRuntime` 实例**（接线不变量，归 dev09 落）：由 dev09 在插件激活 / patch 配置接线处建**一次**（`createWorkitemRuntime({ db, ... })`），作为服务挂到插件 / ctx；dev04 的调度循环（`claim` / `renewLeases` / `sweepExpiredLeases` / `recoverOnStartup`）、Web Remote、工具调用全部复用这**同一个**实例。按请求 / 按会话 / 按文件各自建实例 = 两个写者：每条队列各跑各的，单写者不变量（方案 §2.5）与 FIFO 操作顺序都会失效（事务因同步与 `BEGIN IMMEDIATE` 仍不重叠，但操作会交叉）。同步 `createWorkitemTools` 不经队列，所以接线不能绕开 runtime 直接注册它；单测里按用例自建 runtime 可以，**生产路径只能有一个实例**；建议接线时加一次性构造守卫（同一 `db` 只允许建一个 runtime，重复构造直接报错），把这条不变量钉在构造处。
 - **队列不允许嵌套**：在 `runWrite` 回调里再调 runtime 的写方法会 reject `SerialQueueReentrancyError`（用 `AsyncLocalStorage` 识别同一异步上下文，避免等自己死锁）。要组合多个写动作，加一个 runtime 方法或在回调里直接调同步 tools / `writeWorkitem`，别在 `runWrite` 里套 runtime 方法。
 - **认领 CAS**：`claim(id)` 在一个 `BEGIN IMMEDIATE` 里：读现状 → 预检（必须 `queued`；同 `(project_id, to)` 已有 working 就 `session_busy`）→ `UPDATE ... WHERE id = ? AND state = 'queued'` 看 `changes === 1` → 读回。失败返回 `{ claimed: false, reason }`（`not_found` / `not_queued` / `session_busy` / `conflict`），**不抛错**；只有 id 入参非法抛 `invalid_argument`。预检把撞 `ux_workitems_session_working` 变成可判定的 `session_busy`，唯一索引仍是第二道保险。**候选筛选（human 承接不派发、`blocked_by` 是否满足）归调度器（dev04），不归 claim**——claim 只管 `queued → working` 这一条边与同会话占用。
 - **认领写什么**：`state='working'`、`lease_id`（`nextLeaseId` 注入，缺省 `lease_<uuid>`）、`lease_until = now + lease_ttl`（缺省 60s，`leaseTtlMs` 必须正整数，否则构造时 `invalid_argument` / `field = 'lease_ttl'`）、`attempt = attempt + 1`、`started_at = now`（每次认领刷新）、`updated_at = now`；时钟与 lease_id 都在事务里取。
@@ -25,7 +27,7 @@
 
 ## 锚点
 
-- `src/runtime/workitem-runtime.ts#createWorkitemRuntime` — runtime 的构造入口：六个异步写方法 + 认领 / 续租 / 回收共用一条串行队列
+- `src/runtime/workitem-runtime.ts#createWorkitemRuntime` — runtime 的构造入口：六个异步写方法 + 认领 / 续租 / 回收共用一条串行队列；整个 Host 只建一次（生产路径一个实例）
 - `src/runtime/workitem-runtime.ts#WorkitemRuntime` — runtime 门面（写排队、读透传、runWrite 扩展口）
 - `src/runtime/workitem-runtime.ts#ClaimOutcome` — 认领结果：成功带整行，失败带 not_found / not_queued / session_busy / conflict
 - `src/runtime/workitem-runtime.ts#LeaseSweepResult` — 一次回收的 requeued / failed id 列表
