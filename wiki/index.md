@@ -27,6 +27,7 @@
 | [patch-file](modules/patch-file.md) | 装配只有一处：单 insert、compaction 组、插件 id 唯一 | `cordis.patch.yml#insert` |
 | [verify-scripts](modules/verify-scripts.md) | 五个既有脚本各校验什么、各拦哪类错 | `scripts/verify-install.mjs#verifyInstall` |
 | [store](modules/store.md) | WorkItem 六张表、幂等迁移与 SQLite 连接为什么这么定 | `src/store/migrate.ts#migrate` |
+| [workitem-model](modules/workitem-model.md) | WorkItem 状态机（含人承接提交的裁定）、实体校验、六个工具与唯一写入入口 | `src/domain/workitem.ts#WORKITEM_TRANSITIONS` |
 
 ## 运维
 
