@@ -1,0 +1,272 @@
+# 技术方案：dev-company 嵌入 echuan 业务（WorkItem 模型）v1.6
+
+> 来源：飞书文档 https://www.feishu.cn/docx/DUlDd1ZqCotltdx9PcMciMqynGc
+
+> **echuan 仓库不动**。把 Product / Project 与审核能力嵌入 `dsh-dev-company`。**WorkItem = 一次交接**（谁交给谁、交接什么、当前状态），参照 echuan 任务卡：输入说明 + 输入文件列表，输出说明 + 输出文件列表。
+
+## 一、WorkItem
+
+| 字段 | 说明 |
+|---|---|
+| `id` | 工单 ID |
+| `project_id` | 所属项目 |
+| `title` | 标题 |
+| `input_content` | 交接内容（Markdown）：背景、要做什么、约束、验收标准 |
+| `inputs` | 输入文件列表 |
+| `from` | 交办方 |
+| `to` | 承接方：role / agent / human |
+| `state` | `queued / working / in_review / done / failed / cancelled` |
+| `requires_review` | 是否人审 |
+| `blocked_by[]` | 前置依赖（`workitem_deps` 表） |
+| `lease_id` / `lease_until` | 派发租约（同 kit） |
+| `attempt` / `max_attempts` | 派发次数 / 上限（默认 3） |
+| `reason` | 最近一次驳回 / 失败原因 |
+| `output_content` | 交付内容（Markdown）：处理结果说明 |
+| `outputs` | 输出文件列表 |
+| `created_at` / `updated_at` / `started_at` / `finished_at` | 时间 |
+
+`inputs` / `outputs` 元素：`{ id, title, kind, path }`。文件本体存本地：`filesDir`（配置，默认工作区下 `.dev-company/files/<workitem_id>/`）；Web 读取走 Remote `files.read(id)`，上传走 `files.upload`。无对象存储、无版本链；需要返工时 agent 直接覆盖文件。
+
+从 A2A 只借 Task 的生命周期和「等人工输入」的中间态（本方案用 `in_review`）。不引入 A2A 的 AgentCard、Message / Part / Artifact、contextId、role、messageId、metadata、extensions、referenceTaskIds 等跨进程协议字段。
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued
+    queued --> working: 派发（blocked_by 满足）
+    working --> in_review: 提交且 requires_review
+    working --> done: 提交且免审
+    in_review --> done: 通过
+    in_review --> queued: 驳回（reason 必填）
+    working --> queued: 被阻塞（加 blocked_by）
+    working --> failed: 失败
+    queued --> cancelled: 取消
+    working --> cancelled: 取消
+```
+
+## 二、调度模块
+
+### 2.1 路由与会话
+
+- 路由键：`to`（承接方）+ `project_id`；`from` 只记录交办方，不参与路由。
+- `to` 是角色时，按配置里的 `rolePreset`（角色 → preset）映射解析；`to = human` 不建会话，WorkItem 进收件箱。
+- **sessionId = `<project_id>--<preset_id>`**（与 kit 一致；分隔符 `--`，不能用 `:`）。
+- `ensureSession` 与 kit 一致，三步：
+  1. `agents.get(id)` 命中 → 复用；
+  2. `sessionPersistence.stat(id)` 命中 → `resume`（preset 以 header 的 `agentPreset` 为准；缺失或解析失败只 warn，不挂 preset 继续 resume）；
+  3. 都不存在 → `create`：`sessionId=id`、`meta={cwd: 工作区根, agentPreset: preset}`、`setup` 里 mount preset。
+- `create` / `resume` 都带 `agentOptions`（agentDefaultModel）；缺了模型会话会空转。
+- 新建会话的 `cwd` 是工作区根目录本身，不按项目建子目录（同 kit）。
+- session 粒度同 kit：一 project × 一角色一个会话。
+
+### 2.2 候选与派发
+
+- 候选：`state=queued` 且 `blocked_by` 全部 `done / cancelled`。
+- **一个会话同时只派一个**：该会话已有 `working` 工单时不派下一条；空出后取该会话最早的候选（同角色串行，按 `created_at` FIFO）。
+- 认领（事务内 CAS）：`queued → working`，写 `lease_id`、`lease_until`、`attempt = attempt + 1`；`rowsAffected = 1` 才算成功 → ensureSession → `followup(workitem id + lease_id + title + input_content + inputs)`。
+- ensure 或 followup 失败：清租约、退回 `queued`（由租约回收重试）。
+- `to = human`：不派发、不建会话；WorkItem 留在 `queued`，出现在收件箱。
+
+### 2.3 触发时机
+
+- 新工单创建；
+- 依赖工单变 `done` / `cancelled`（解锁 `blocked_by`）；
+- 审核驳回（`in_review → queued`）；
+- Host 启动（扫全部 `queued`，回收遗留 `working`）；
+- 租约回收 / 失败重试（定时扫）。
+
+### 2.4 顺序与阻塞
+
+- 顺序 = `blocked_by` 链；无依赖默认 FIFO（`created_at`）。
+- 插队：改依赖关系；并行：不加 `blocked_by`。无 `order_key`、无阶段闸门。
+- 依赖图必须无环；`blocked_by` 只能由 agent 通过 `workitem_update` 修改（校验无环）。
+
+### 2.5 并发与租约
+
+- **单写者**：runtime 内所有 WorkItem 写操作（create / update / claim / submit / cancel / lease sweep）走同一个串行队列，一次只执行一个事务。
+- **认领 CAS**：见 2.2；另建唯一索引 `ux_workitems_session_working ON workitems(project_id, to) WHERE state='working'`，一个会话同时只能有一条 `working`。
+- **租约（同 kit）**：认领写 `lease_id` + `lease_until`（`lease_ttl` 配置，默认 60s）。调度 tick 给「`working` 且会话 live」的工单续租；会话不在 / 进程退出则不再续租。
+- **回收**：每 tick + Host 启动扫 `state='working' AND lease_until < now`：
+  - `attempt < max_attempts` → 清租约，回 `queued`；
+  - `attempt >= max_attempts` → `failed`（reason=`lease_expired`）。
+  - Host 启动时，上一进程留下的 `working` 直接按过期回收。
+- **提交校验**：agent 调 `workitem_submit` 必须带 `lease_id`，且 `state='working' AND lease_id=?` 才落库；不匹配返回 409 `lease_lost`（同 kit）。
+- **字段更新**：`workitem_update` 只允许 `queued`，或 `working` 且带匹配的 `lease_id`（改 `blocked_by` 时 `working → queued`）；事务内校验状态与无环。
+- **SQLite**：`BEGIN IMMEDIATE` + WAL；串行队列已保证单写，CAS / 唯一索引作为第二道保险。
+
+## 三、审核（与 echuan 一致）
+
+- 提交后进 `in_review`；`requires_review=false` 提交即 `done`（同 echuan skipReview）。
+- 通过 → `done`；驳回 → `queued`，**reason 必填**。
+- 记录 `decided_by`、`decision`、`reason`、`decided_at` → 写 `gate_decisions`（同 echuan）。
+- 不涉及产物版本：agent 直接改并覆盖文件（`outputs`），审核只对当前 `outputs` 生效。
+- 飞书卡片与 Web 收件箱使用同一套审核逻辑。
+
+## 四、Web 页面（产品 / 项目 / 工单管理）
+
+### 4.1 挂载、布局与路由
+
+- 挂载：`dsh.client` 插件；`sidebar.panellist` 加「研发公司」入口；`main` keyed slot 渲染管理面板。
+- 布局：顶部标题栏 + 页签（产品 / 项目 / 收件箱）+ 内容区；面板内 hash 路由。
+
+| 路由 | 页面 |
+|---|---|
+| `#/products` | 产品列表 |
+| `#/products/:productId/projects` | 产品下的项目列表 |
+| `#/projects/:projectId/board` | 项目看板 |
+| `#/projects/:projectId/workitems/:workitemId` | WorkItem 详情 |
+| `#/inbox` | 收件箱（待审核 / 待我处理） |
+
+- 页面只做展示与提交；状态机、调度、审核决定在 runtime（Host）。
+- 读取全部走 Typert Remote；写操作成功后立即刷新（列表失败保留上次数据 + 错误条）。
+- 人身份固定为 `human:web`（硬编码）；不登录。
+
+### 4.2 产品列表 `#/products`
+
+- 列：产品名（`name`）+ `product_id` 副标题；`git_url`（mono）；项目数；更新时间。
+- 操作：新建产品（弹窗：`product_id` / `name` / `git_url` / `description` / `license`）；点行进入 `#/products/:productId/projects`。
+- 校验：`product_id` 必填，格式同 echuan（字母开头，`[A-Za-z][A-Za-z0-9_-]{0,31}`）。
+- 状态：default / empty（引导新建）/ loading（骨架）/ error（错误条 + 重试）。
+
+### 4.3 项目列表 `#/products/:productId/projects`
+
+- 列：序号（`seq_no`）、名称（`name`）+ `project_id`、状态徽标（open / closed）、更新时间、操作（打开看板）。
+- 操作：新建项目（弹窗：`name`、`context_md`）；关闭项目（open → closed）。
+- 筛选：状态（open / closed）；空态 / loading / error 同上。
+
+### 4.4 项目看板 `#/projects/:projectId/board`
+
+- 固定 6 列：`queued / working / in_review / done / failed / cancelled`。
+- 列内排序：`created_at` 升序（FIFO）；`done` / `cancelled` 默认折叠（列头可展开）。
+- 卡片：`title`、`to`（角色）、`requires_review` 徽标、`blocked_by` 未满足时显示「被 W-n 阻塞」、更新时间。
+- 筛选：`to` / `state`，写入 URL query（可分享）。
+- 操作：新建 WorkItem（弹窗）；点卡片进详情。
+- 刷新：写操作后立即刷新；15s 自动轮询（刷新不动滚动与输入焦点）。
+- 空态：「还没有 WorkItem」+ 新建按钮。
+
+### 4.5 WorkItem 详情 `#/projects/:projectId/workitems/:workitemId`
+
+- 顶部：`title`、state 徽标、`from → to`、`requires_review`、创建 / 开始 / 完成时间；有 `reason` 时显示（上次驳回 / 失败原因）。
+- 输入区：`input_content`（Markdown 渲染）+ `inputs` 文件行（标题、类型、打开 / 下载）。
+- 输出区：`output_content`（Markdown 渲染）+ `outputs` 文件行。
+- 依赖区：`blocked_by` 列表（WorkItem id / title / state，点击跳转）。
+- 操作：
+  - 取消（queued / working）；
+  - `in_review` 且 `requires_review`：通过 / 驳回（驳回弹 reason 输入，必填）；
+  - `to = human` 且未完成：提交输出（`output_content` + 添加 `outputs` 文件）；
+  - `blocked_by` 编辑（只允许 queued 或自己的 working）。
+- 错误：操作失败提示，停留当前页不丢输入。
+
+### 4.6 收件箱 `#/inbox`
+
+派生视图，同 echuan inbox（不建消息表）：WorkItem 进对应区即"投递到人的收件箱"。
+
+| 区块 | 范围 |
+|---|---|
+| 待审核 | `requires_review` 且 `in_review` 的 WorkItem |
+| 待我处理 | `to = human:web` 且 `state in (queued, working)` 的 WorkItem |
+
+- 待审核：行内通过 / 驳回（reason 必填）；点行进详情。
+- 待我处理：点进详情并提交输出。
+- 空态：对应区块显示空行文案；无数据时整块空态。
+
+### 4.7 新建 WorkItem（弹窗）
+
+- 字段：`project`（当前项目固定）、`title`、`input_content`（Markdown 编辑框）、`inputs`（添加文件）、`to`（role / human）、`requires_review`（开关）、`blocked_by`（多选本项目 WorkItem）。
+- `from = human:web`。
+- 校验：`title` / `input_content` / `to` 必填；`blocked_by` 无环（服务端校验）。
+
+### 4.8 组件与数据（示意）
+
+- 组件：页头（标题 + 计数）、DataTable、状态徽标、看板列 / 卡片、详情页、Markdown 渲染、文件行、空态 / 骨架 / 错误条。
+- Remote 方法：`products.list / create`、`projects.list / create / close`、`workitems.list / get / create / update / submit / cancel`、`reviews.list / decide`、`files.list / read / upload`。
+- 写操作以 `human:web` 记录；读按 project 过滤。
+
+## 五、飞书通知（与 echuan 一致）
+
+复用 echuan 的 `im` 模块与配置，行为不变。
+
+### 5.1 卡片逻辑
+
+| 项 | 与 echuan 一致 |
+|---|---|
+| 触发 | 轮询 `in_review` 且 `requires_review` 的 WorkItem；每轮最多 `max_cards` 条 |
+| 粒度 | 一 WorkItem 一张卡片；记录 `message_id`；内容变化（fingerprint）→ patch 原卡 |
+| 头部 | WorkItem 标题（不显示 id）；副标题 `<项目名> · 交付验收` |
+| 正文 | 已等待 X · 提交；有上次打回则「上次打回：…」 |
+| 附件 | 当前版本产物链接（导入成功给链接，失败/关闭给文件名）；顺序同 Web |
+| 表单 | `reason` 输入框（placeholder「打回理由（通过可留空）」）+「验收通过」（primary）/「打回」（danger）；打回必填 reason |
+| 底部 | 工单 ID（灰色小字） |
+| 关单 | WorkItem 离开 `in_review` → patch 成终态（灰头、去表单、正文「处理结果：已处理」+ 链接） |
+| 回调 | 按 `message_id` 找 WorkItem → 审核结果（通过 `done` / 打回 `queued` + reason）→ 唤醒会话；`decided_by` 记飞书操作人 open_id |
+
+### 5.2 配置（dsh patch 文件，同 kit 配置方式）
+
+放在 `agents/dsh-agent.patch.yml` 的 `dev-company`（`dev-domain`）配置里：
+
+```yaml
+- id: dev-domain
+  config:
+    rolePreset:          # to（角色）→ preset
+      cto: cto
+      pm: pm
+      uiux: uiux
+      dev: dev-leader
+    lease_ttl: 60s
+    max_attempts: 3
+    im:
+      enabled: true
+      app_id: ...
+      app_secret: ...
+      allowed_chat_ids: [...]
+      poll_interval: 30s
+      max_cards: 10
+      doc_folder_token: ...
+```
+
+- 沿用 echuan 的边界：卡片 30KB 上限；每材料最多 2 次文档导入；指纹驱动更新（不变不重发）；离开 `in_review` 才关单。
+- 只对审核发卡片；`to = human` 的待办在 Web 收件箱，不额外发飞书卡片。
+
+### 5.3 人身份
+
+- Web 人身份固定为 `human:web`（硬编码）；`to = human` 即投给这个用户；`decided_by` / `from` 用该 actor。
+- 飞书回调仍可取 open_id 记 `decided_by`（可选）。
+
+## 六、实现
+
+- 存储：`ctx.storageDomain` + `storage-sqlite`；表字段照 echuan：
+  - `products`（`product_id` / `name` / `git_url` / `description` / `license` / 时间）
+  - `projects`（`project_id` / `product_id` / `seq_no` / `name` / `context_md` / `status` / 时间 / `closed_at`）
+  - `workitems`（第一节字段 + `lease_id` / `lease_until` / `attempt` / `max_attempts` / `reason`）
+  - `workitem_deps`（`workitem_id` / `blocked_workitem_id`，同 echuan `task_deps`）
+  - `gate_decisions`（`workitem_id` / `decision` / `decided_by` / `reason` / `create_time`，同 echuan）
+  - `im_card`（`message_id` ↔ workitem 映射，同 echuan）
+  - 无 `workitem_history`
+- 模块：`domain` / `store` / `runtime`（调度 + 租约）/ `tools` / `client`。
+- 工具：
+  - `workitem_create({ project_id, title, input_content, inputs?, to, requires_review?, blocked_by? })` → WorkItem；`from` 自动取调用方
+  - `workitem_list({ project_id?, state?, to?, limit? })` → WorkItem[]
+  - `workitem_get({ id })` → WorkItem
+  - `workitem_update({ id, lease_id?, title?, input_content?, inputs?, requires_review?, blocked_by? })` → WorkItem
+  - `workitem_submit({ id, lease_id?, output_content, outputs? })` → WorkItem（agent 必带 `lease_id`；人处理可不带）
+  - `workitem_cancel({ id, reason? })` → WorkItem
+- Web：`dsh.client` + Slots（`sidebar.panellist` / `main`），Typert Remote；页面见第四节。
+- 约束：单写者 + CAS；一 session 一个 working；租约过期回收；`blocked_by` 无环；`done / cancelled` 才满足依赖（`failed` 不自动解锁）；派发内容自包含。
+
+## 七、实施顺序
+
+1. **M0**：`workitems` / `workitem_deps` + `workitem_create / list / get / update / submit` + 调度 + 租约 + 会话唤醒。
+2. **M1**：`in_review` + `gate_decisions` + 飞书审核卡片（通过 / 驳回）+ 唤醒。
+3. **M2**：Product / Project 字段、工具与页面接上；Web 页面（产品 / 项目 / 看板 / WorkItem 详情 / 收件箱）。
+4. **M3**：配置（`rolePreset` / `lease_ttl` / `im`）与文件本地存储接线。
+
+## 已确认
+
+- 旧 echuan 数据不同步（不迁移）
+- Session 粒度按 kit 包（project × preset 会话）
+- 飞书复用 echuan 现有 `im` 配置，配置写在 dsh 的 patch 文件
+- Web 人身份固定 `human:web`（不登录）
+- 文件本地存储（无版本）
+- 无 playbook：映射走 dsh patch 配置
+- 无 workitem_history
+- 审核不涉及产物版本
+- WorkItem 不设深度、不限流
