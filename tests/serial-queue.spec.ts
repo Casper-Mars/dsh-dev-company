@@ -1,5 +1,5 @@
 /**
- * SerialQueue（`src/runtime/serial-queue.ts`）：FIFO、单并发、失败不卡队列、禁止嵌套调用。
+ * SerialQueue（`src/runtime/serial-queue.ts`）：FIFO、单并发、失败不卡队列、禁止嵌套调用、任务结束后的延后回调不误报。
  *
  * 队列是 runtime 单写者门面的底座（方案 §2.5）：所有 WorkItem 写操作排同一条队列，
  * 异步操作的顺序不交叉；事务原子性由 `withImmediateTransaction` 负责（见 workitem-runtime.spec.ts）。

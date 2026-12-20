@@ -254,7 +254,8 @@ describe('认领 CAS（方案 §2.2）', () => {
     expect(index?.table).toBe('workitems')
     const sql = index?.sql ?? ''
     // runtime claim() 的预检 SQL：WHERE project_id = ? AND "to" = ? AND state = ? ('working')
-    // 索引的列与部分条件必须与它一一对应；改索引时不同步改预检（或反之）这条断言就红
+    // 这里只从 INDEXES 读索引与字面量比对：索引的列 / 部分条件被改而预检没同步时这条断言红；
+    // 只改预检 SQL 的反向漂移不覆盖，靠 session_busy 行为用例兜底
     const columnList = /ON "workitems" \(([^)]*)\)/.exec(sql)?.[1]
     expect(columnList?.replaceAll('"', '').split(',').map((part) => part.trim())).toEqual([
       'project_id',
