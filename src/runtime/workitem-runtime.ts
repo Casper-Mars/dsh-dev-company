@@ -13,7 +13,10 @@
  *   （方案 §2.2；串行队列是第一道保险，CAS 与 `ux_workitems_session_working` 是第二道）；
  * - 续租：`UPDATE ... WHERE id = ? AND state = 'working' AND lease_id = ?`，只续读快照时那条 lease；
  * - 回收：按 `attempt` / `max_attempts` 分支，`attempt < max_attempts` 清 lease 回 `queued`，
- *   `attempt >= max_attempts` 落 `failed`（`reason = 'lease_expired'`）。
+ *   `attempt >= max_attempts` 落 `failed`（`reason = 'lease_expired'`）；
+ * - 派发失败释放：`releaseLease(id, leaseId)`——调度器（dev04）在 ensureSession / followup 失败后调它，
+ *   `UPDATE ... WHERE id = ? AND state = 'working' AND lease_id = ?` 清 lease 回 `queued`
+ *   （方案 §2.2 的 ensure / followup 失败分支，attempt / started_at 保留）。
  *
  * 会话 live 的判定不归这一层：由注入的 `isSessionLive` 探针回答（dev04 调度器提供；本卡单测自己模拟）。
  * 探针缺省「永远不 live」——没有接线时 lease 不会被续，过期后被回收，不会把 lease 挂死在 working 上。
@@ -90,6 +93,14 @@ export type ClaimOutcome =
   | { claimed: true; workitem: WorkItem }
   | { claimed: false; reason: ClaimConflictReason; workitem: WorkItem | null }
 
+/** 释放失败的原因：`not_found` 工单不存在；`not_working` 当前不是 working；`lease_mismatch` 不是认领时那条 lease；`conflict` CAS 没命中（第二道保险）。 */
+export type ReleaseConflictReason = 'not_found' | 'not_working' | 'lease_mismatch' | 'conflict'
+
+/** 释放一次认领的结果：`released: true` 带回 queued 的整行；失败带原因与当时读到的工单。 */
+export type ReleaseOutcome =
+  | { released: true; workitem: WorkItem }
+  | { released: false; reason: ReleaseConflictReason; workitem: WorkItem | null }
+
 /** 一次 lease 回收的结果：回了 queued 的与落 failed 的工单 id。 */
 export interface LeaseSweepResult {
   requeued: string[]
@@ -108,6 +119,12 @@ export interface WorkitemRuntime {
   claim(id: string): Promise<ClaimOutcome>
   /** 给「working 且会话 live」的工单续租；返回续上的工单 id。 */
   renewLeases(): Promise<string[]>
+  /**
+   * 释放一次认领（派发失败用，方案 §2.2）：`working` 且 `lease_id` 匹配 → 清 lease 回 `queued`。
+   * 与认领 / 回收一样走同一条串行队列的 `BEGIN IMMEDIATE`。attempt 与 started_at 保留
+   * （和过期回收的未到上限分支同口径），下一次认领再 `attempt + 1`。
+   */
+  releaseLease(id: string, leaseId: string): Promise<ReleaseOutcome>
   /** 定时 tick 的回收：`lease_until < now` 的 working 按 attempt / max_attempts 回收。 */
   sweepExpiredLeases(): Promise<LeaseSweepResult>
   /** Host 启动的回收：上一进程留下的 working 全部按过期回收（不看 lease_until）。 */
@@ -185,6 +202,48 @@ export function createWorkitemRuntime(deps: WorkitemRuntimeDeps): WorkitemRuntim
           throw new WorkitemError('not_found', '工单 ' + workitemId + ' 认领后读不到', 'id')
         }
         return { claimed: true, workitem: claimed }
+      })
+    })
+
+  /**
+   * 释放一次认领：`working` 且 `lease_id` 匹配 → 清 lease 回 `queued`（派发失败时调度器调它）。
+   *
+   * 与认领对称：`BEGIN IMMEDIATE` 里读现状 → 预检（状态 / lease 匹配）→ 条件 UPDATE 看 `changes === 1`
+   * → 读回。预检把「lease 已被回收 / 换了新 lease」变成可判定的 `lease_mismatch`，条件 UPDATE 仍是第二道保险。
+   * `attempt` / `started_at` 保留：与过期回收的未到上限分支同口径，下一次认领再 `attempt + 1`
+   * （「失败后重试怎么计次」方案没写死，见 wiki/modules/dispatch.md 的待裁定段）。
+   */
+  const releaseLease = (id: string, leaseId: string): Promise<ReleaseOutcome> =>
+    queue.run(() => {
+      const workitemId = requireText(id, 'id', { trim: true })
+      const lease = requireText(leaseId, 'lease_id', { trim: true })
+      return withImmediateTransaction(db, (): ReleaseOutcome => {
+        const current = readWorkitem(db, workitemId)
+        if (current === null) return { released: false, reason: 'not_found', workitem: null }
+        if (current.state !== 'working') {
+          return { released: false, reason: 'not_working', workitem: current }
+        }
+        if (current.lease_id !== lease) {
+          return { released: false, reason: 'lease_mismatch', workitem: current }
+        }
+        // 领域状态机的 working → queued 边（方案第一节状态图：改 blocked_by / 派发失败都走这条边）
+        assertTransition(current.state, 'queued', workitemId)
+        const nowIso = now().toISOString()
+        const result = db
+          .prepare(
+            "UPDATE workitems SET state = 'queued', lease_id = NULL, lease_until = NULL, updated_at = ?" +
+              " WHERE id = ? AND state = 'working' AND lease_id = ?",
+          )
+          .run(nowIso, workitemId, lease)
+        if (Number(result.changes) !== 1) {
+          // CAS 没命中（正常走不到：预检与 UPDATE 在同一个写事务里）
+          return { released: false, reason: 'conflict', workitem: readWorkitem(db, workitemId) }
+        }
+        const released = readWorkitem(db, workitemId)
+        if (released === null) {
+          throw new WorkitemError('not_found', '工单 ' + workitemId + ' 释放后读不到', 'id')
+        }
+        return { released: true, workitem: released }
       })
     })
 
@@ -288,6 +347,7 @@ export function createWorkitemRuntime(deps: WorkitemRuntimeDeps): WorkitemRuntim
     workitem_cancel: (input: WorkitemCancelArgs): Promise<WorkItem> =>
       queue.run(() => tools.workitem_cancel(input)),
     claim,
+    releaseLease,
     renewLeases,
     sweepExpiredLeases: (): Promise<LeaseSweepResult> => sweep(false),
     recoverOnStartup: (): Promise<LeaseSweepResult> => sweep(true),

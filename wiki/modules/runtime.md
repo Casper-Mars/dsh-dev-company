@@ -6,7 +6,7 @@
 - 写操作为什么排一条串行队列，队列与事务各管什么
 - **整个 Host 为什么只能建一个 runtime 实例**、按请求 / 会话各建一个会怎样
 - 认领 CAS 怎么判成功 / 失败，「一会话一条 working」在哪一层拦
-- 租约怎么续、过期怎么回收、重启回收为什么不看 `lease_until`
+- 租约怎么续、过期怎么回收、重启回收为什么不看 `lease_until`、派发失败怎么释放认领
 - `lease_lost` 由哪一层判、什么算不匹配、为什么排在状态门后面
 - 哪些写走 `writeWorkitem`、哪些是 runtime 的条件 UPDATE
 - 会话 live 探针由谁提供、没接线时缺省什么
@@ -20,6 +20,7 @@
 - **认领写什么**：`state='working'`、`lease_id`（`nextLeaseId` 注入，缺省 `lease_<uuid>`）、`lease_until = now + lease_ttl`（`leaseTtlMs` 取值 1..24h（`MAX_LEASE_TTL_MS`），缺省 60s；超出或非正整数构造时报 `invalid_argument` / `field = 'lease_ttl'`）、`attempt = attempt + 1`、`started_at = now`（每次认领刷新）、`updated_at = now`；时钟与 lease_id 都在事务里取。
 - **续租**：`renewLeases()` 先读全部带 `lease_id` 的 working，在队列外按顺序问注入的 `isSessionLive({ project_id, to })` 探针（可同步可 async），再把 live 的那些放进队列做 `UPDATE ... WHERE id = ? AND state = 'working' AND lease_id = ?`——**只续快照时那条租约**，探针期间被回收 / 重新认领换了 lease_id 的不动。`lease_id` 不变，`lease_until = now + ttl`，`updated_at = now`。没接线时探针缺省永远 false：不续租，过期后回收，不会把租约挂死在 working。
 - **过期回收 / 重启回收**：`sweepExpiredLeases()`（tick）只扫 `state='working' AND lease_until IS NOT NULL AND lease_until < now`（**严格小于**，恰好等于不算过期）；`recoverOnStartup()`（Host 启动）扫**全部** working——上一进程的租约在本进程不可信，不看 `lease_until`。同一套分支：`attempt < max_attempts` → 清 `lease_id` / `lease_until` 回 `queued`（attempt、started_at 保留）；`attempt >= max_attempts` → `failed`、`reason = 'lease_expired'`、写 `finished_at`、清租约。整批一个事务，按 `created_at, id` 顺序，返回 `{ requeued, failed }` 的 id 列表（回 queued 的下次认领再 attempt+1）。
+- **派发失败释放认领**：`releaseLease(id, leaseId)` 给调度器（dev04）在 ensureSession / followup 失败后用（方案 §2.2）。同样排队 + `BEGIN IMMEDIATE`：读现状 → 预检（必须 working；`lease_id` 必须等于当前那条）→ 条件 UPDATE `WHERE id = ? AND state = 'working' AND lease_id = ?` 清 lease 回 `queued`（`attempt` / `started_at` 保留，同过期回收的未到上限分支）。失败返回 `{ released: false, reason }`（`not_found` / `not_working` / `lease_mismatch` / `conflict`），**不抛错**；状态门先于 lease 匹配（工单已回 queued 时报 `not_working`）。释放没命中时租约到期后仍由过期回收兜底，不会挂死在 working。调度策略（候选筛选、会话粒度、五种触发）不在这页，见 `wiki/modules/dispatch.md`。
 - **`lease_lost` 在工具层判，不在 runtime 判**：非 human 承接的工单在 `working` 上 `workitem_submit` / `workitem_update` 时，`lease_id` 必填（缺了 `invalid_argument`），且必须等于当前行的 `lease_id`；不等抛 `WorkitemError('lease_lost')`（`field = 'lease_id'`，平台 409 语义，HTTP / 平台码映射归接线），整笔回滚、不落库。**状态门先于 lease 匹配**：agent 从非 working 提交仍报 `invalid_transition`（状态图那一条）；human 承接（`human` / `human:*`）不要求租约。租约过期回收 / 重新认领会清掉或换掉 `lease_id`，旧租约再来就是不匹配。**空串 / 纯空白 `lease_id` 先被 `optionalText` 当「没带」**（trim 后为空）：agent 承接在 `working` 上 submit / update 随即按缺失报 `invalid_argument`，不是 `lease_lost`；只有带上非空值且与当前 lease 不匹配才是 `lease_lost`。
 - **写入口分工**：业务写（create / update / submit / cancel）在 runtime 队列里调同步工具，工具内部仍只经 `writeWorkitem`；认领 / 续租 / 回收是方案 §2.2 / §2.5 明写的**条件 UPDATE**（`rowsAffected` 判命中，方案：串行队列是第一道保险，CAS 与唯一索引是第二道），在 runtime 自己开 `BEGIN IMMEDIATE`（回收复用 `readWorkitem` / `persistWorkitem` 与领域 `assertTransition`）。两处都不另开连接、不绕开领域状态机。
 - **方案没写死、本卡先定的口径（交付说明里列为待 Leader 裁定）**：`lease_lost` 的错误形状（上一条）；回收入口拆成 `sweepExpiredLeases()` / `recoverOnStartup()` 两个方法（tick 与 Host 启动分开，调用时机归 dev04）；探针入参 `{ project_id, to }` 且允许 async；`runWrite` 作为后续写操作共用队列的扩展口。**产品 / 项目写（`writeProduct` / `writeProject`）不在本卡队列内**——方案 §2.5 只约束 WorkItem 写，要纳入等接线卡决定。
@@ -31,6 +32,8 @@
 - `src/runtime/workitem-runtime.ts#WorkitemRuntime` — runtime 门面（写排队、读透传、runWrite 扩展口）
 - `src/runtime/workitem-runtime.ts#ClaimOutcome` — 认领结果：成功带整行，失败带 not_found / not_queued / session_busy / conflict
 - `src/runtime/workitem-runtime.ts#LeaseSweepResult` — 一次回收的 requeued / failed id 列表
+- `src/runtime/workitem-runtime.ts#ReleaseOutcome` — 派发失败释放认领的结果：成功带整行，失败带 not_found / not_working / lease_mismatch / conflict
+- `wiki/modules/dispatch.md` — 上层调度器：候选筛选、会话粒度、五种触发时机与派发失败回退
 - `src/runtime/workitem-runtime.ts#SessionLiveProbe` — 会话 live 探针：dev04 提供，缺省永远 false
 - `src/runtime/workitem-runtime.ts#DEFAULT_LEASE_TTL_MS` — lease_ttl 缺省 60s
 - `src/runtime/workitem-runtime.ts#MAX_LEASE_TTL_MS` — lease_ttl 上界 24h（超出报 invalid_argument / field='lease_ttl'）

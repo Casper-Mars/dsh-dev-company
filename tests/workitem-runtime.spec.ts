@@ -266,6 +266,96 @@ describe('认领 CAS（方案 §2.2）', () => {
   })
 })
 
+describe('派发失败释放租约（releaseLease，方案 §2.2）', () => {
+  it('working + 匹配 lease → 清租约回 queued（attempt / started_at 保留），可再次认领', async () => {
+    const created = await create()
+    const claimed = await claimOrThrow(created.id)
+    advance(1000)
+
+    const released = await runtime.releaseLease(created.id, claimed.lease_id as string)
+    expect(released.released).toBe(true)
+    if (released.released) {
+      expect(released.workitem.state).toBe('queued')
+      expect(released.workitem.lease_id).toBeNull()
+      expect(released.workitem.lease_until).toBeNull()
+      // attempt 不回退（下一次认领再 +1），started_at 保留
+      expect(released.workitem.attempt).toBe(1)
+      expect(released.workitem.started_at).toBe(NOW)
+      expect(released.workitem.updated_at).toBe(isoNow())
+    }
+    expect(runtime.workitem_get({ id: created.id }).state).toBe('queued')
+
+    // 退回后能重新认领：attempt 2、新 lease
+    const again = claimedWorkitem(await runtime.claim(created.id))
+    expect(again.attempt).toBe(2)
+    expect(again.lease_id).toBe('lease-2')
+    expect(again.lease_until).toBe(new Date(clockMs + LEASE_TTL_MS).toISOString())
+  })
+
+  it('lease 不匹配 → lease_mismatch，库不变（旧租约不能释放别人新认领的）', async () => {
+    const created = await create()
+    const first = await claimOrThrow(created.id)
+    await runtime.releaseLease(created.id, first.lease_id as string)
+    const second = await claimOrThrow(created.id)
+
+    const stale = await runtime.releaseLease(created.id, first.lease_id as string)
+    expect(stale.released).toBe(false)
+    if (!stale.released) {
+      expect(stale.reason).toBe('lease_mismatch')
+      expect(stale.workitem?.state).toBe('working')
+      expect(stale.workitem?.lease_id).toBe(second.lease_id)
+    }
+    expect(runtime.workitem_get({ id: created.id }).state).toBe('working')
+  })
+
+  it('不是 working / 不存在：not_working 与 not_found，不抛错', async () => {
+    const missing = await runtime.releaseLease('w-missing', 'lease-x')
+    expect(missing).toEqual({ released: false, reason: 'not_found', workitem: null })
+
+    const created = await create()
+    const notWorking = await runtime.releaseLease(created.id, 'lease-x')
+    expect(notWorking.released).toBe(false)
+    if (!notWorking.released) {
+      expect(notWorking.reason).toBe('not_working')
+      expect(notWorking.workitem?.state).toBe('queued')
+    }
+    // 终态也不给释放
+    await runtime.workitem_cancel({ id: created.id, reason: '不做了' })
+    const cancelled = await runtime.releaseLease(created.id, 'lease-x')
+    expect(cancelled.released).toBe(false)
+    if (!cancelled.released) expect(cancelled.reason).toBe('not_working')
+  })
+
+  it('并发两路释放同一条租约：只有一路成功，另一路被状态门拦下（not_working）', async () => {
+    const created = await create()
+    const claimed = await claimOrThrow(created.id)
+    const trace = traceTransactions(db)
+    const outcomes = await Promise.all([
+      runtime.releaseLease(created.id, claimed.lease_id as string),
+      runtime.releaseLease(created.id, claimed.lease_id as string),
+    ])
+    expect(outcomes.filter((outcome) => outcome.released)).toHaveLength(1)
+    const loser = outcomes.find((outcome) => !outcome.released)
+    // 状态门先于 lease 匹配：第二路读到的已经是 queued（不是「lease 变了」）
+    expect(loser !== undefined && !loser.released && loser.reason).toBe('not_working')
+    expect(runtime.workitem_get({ id: created.id }).state).toBe('queued')
+    expect(trace.maxDepth).toBe(1)
+    expect(trace.overlaps).toBe(0)
+  })
+
+  it('id / lease_id 缺失报 invalid_argument，不落库', async () => {
+    const created = await create()
+    const claimed = await claimOrThrow(created.id)
+    const blankId = await rejectionOf(() => runtime.releaseLease('  ', claimed.lease_id as string))
+    expect(blankId.code).toBe('invalid_argument')
+    expect(blankId.field).toBe('id')
+    const blankLease = await rejectionOf(() => runtime.releaseLease(created.id, '   '))
+    expect(blankLease.code).toBe('invalid_argument')
+    expect(blankLease.field).toBe('lease_id')
+    expect(runtime.workitem_get({ id: created.id }).state).toBe('working')
+  })
+})
+
 describe('租约续租（方案 §2.5）', () => {
   it('只给探针说 live 的会话续租：lease_id 不变、lease_until 顺延 ttl、updated_at 变', async () => {
     const dev = await create({ title: 'dev 单', to: 'dev' })
