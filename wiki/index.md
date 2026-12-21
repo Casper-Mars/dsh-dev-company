@@ -34,7 +34,7 @@
 | [review](modules/review.md) | 审核决定：一份 decide、gate_decisions 同事务落库、reason 必填与决定后的会话唤醒 | `src/runtime/review.ts#createReviewDecider` |
 | [im-card](modules/im-card.md) | 飞书验收卡片：纯渲染、轮询 / 指纹 / 补丁 / 关单与回调转审核决定 | `src/im/poller.ts#createReviewCardPoller` |
 | [files](modules/files.md) | 文件本体落盘、名单点归一与越界拒绝，files.list / read / upload 与元数据配合 | `src/files/file-service.ts#normalizeFilePath` |
-| [web-client](modules/web-client.md) | Web 管理面板：slot 挂载、五页与 hash 路由、四态与 15s 轮询、宿主通用 Connection RPC 数据通道（Leader 裁定）与 lazy-CJS bundle（含 dev09 接线点） | `src/client/index.tsx#apply` |
+| [web-client](modules/web-client.md) | Web 管理面板：slot 挂载、五页与 hash 路由、四态与 15s 轮询、官方 Typert Remote 数据通道（Host @Remote 服务 + 生成产物 + Client $mount）与 lazy-CJS bundle（含 dev09 接线点） | `src/client/index.tsx#apply` |
 
 ## 运维
 

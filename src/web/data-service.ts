@@ -1,7 +1,8 @@
 /**
  * Web 面板的数据通道（方案 §4.8 的方法清单）：一份可注入依赖的纯服务，
- * 由「方法名 → 处理函数」组成，不碰 HTTP、不碰 Cordis —— `src/web/channel.ts` 把这份服务包成
- * 宿主 Connection 通用 RPC 通道的 handler 并注册（channel 与失败映射都在那边），单测直接建这一份。
+ * 由「方法名 → 处理函数」组成，不碰 HTTP、不碰 Cordis —— `src/web/typert-service.ts` 的
+ * `DevCompanyRemoteService` 把这份服务包成 **Typert Remote** 的十六个 `@Remote` 方法（失败映射也在那边），
+ * 单测直接建这一份。
  *
  * 方法清单（与方案 §4.8 同名）：
  * - `products.list / products.create`
@@ -39,6 +40,9 @@ import { createFilesTools, type FilesUploadArgs } from '../tools/files-tools.js'
 import { createProductProjectTools } from '../tools/product-project-tools.js'
 import { createWorkitemTools } from '../tools/workitem-tools.js'
 import { listWorkitems } from '../tools/workitem-rows.js'
+import type { InboxSections } from '../shared/web-types.js'
+
+export type { InboxSections, UploadFilePayload as WebFilePayload } from '../shared/web-types.js'
 
 /** Web 的人身份：写操作的 `from` 与 `decided_by` 固定用它（方案 §4.1 / §5.3，硬编码、不登录）。 */
 export const WEB_ACTOR = 'human:web'
@@ -69,24 +73,6 @@ export interface DevCompanyDataServiceDeps {
   nextWorkitemId?: () => string
   /** 文件 id 生成器；缺省 `f_<uuid>`。 */
   nextFileId?: () => string
-}
-
-/** 带字节的输入 / 输出文件（浏览器选的文件：路径 + base64 内容）。 */
-export interface WebFilePayload {
-  /** 工单目录下的相对路径（浏览器一般传文件名）。 */
-  path: string
-  /** base64 内容（标准字母表、合法补位）。 */
-  content_base64: string
-  title?: string
-  kind?: string
-}
-
-/** 收件箱的两个区块（方案 §4.6 的派生视图：不建消息表）。 */
-export interface InboxSections {
-  /** 待审核：`requires_review` 且 `in_review`。 */
-  await_review: WorkItem[]
-  /** 待我处理：`to = human:web` 且 `state in (queued, working)`。 */
-  to_me: WorkItem[]
 }
 
 /** 数据通道服务：一个 `call` 入口 + 方法名清单（通道层与单测都靠它）。 */

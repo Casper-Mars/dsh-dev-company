@@ -10,7 +10,7 @@
  *   列表 / 表单节点——滚动位置与输入焦点自然保住（轮询不碰任何表单状态）；
  * - 迟到结果按「代数」丢弃：依赖变了或卸载之后，旧的 Promise 结算不再写状态；
  * - **在途取消**：每次装载都拿一个新的 `AbortSignal` 交给 `load`（页面把它透传给 `DevCompanyApi` 的方法，
- *   最终到 `connection.rpc.call`）。依赖变化、卸载与被新请求顶掉时把旧的那个 abort 掉；
+ *   最终到 `ctx.remote.devCompany.<method>()`，由 Gateway 经 Connection 取消）。依赖变化、卸载与被新请求顶掉时把旧的那个 abort 掉；
  *   被取消的请求（`signal.aborted` 或 `code === 'aborted'` / `AbortError`）不算错误，不挂错误条、不写状态。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'

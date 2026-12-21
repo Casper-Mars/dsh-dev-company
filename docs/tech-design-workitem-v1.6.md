@@ -25,7 +25,7 @@
 | `outputs` | 输出文件列表 |
 | `created_at` / `updated_at` / `started_at` / `finished_at` | 时间 |
 
-`inputs` / `outputs` 元素：`{ id, title, kind, path }`。文件本体存本地：`filesDir`（配置，默认工作区下 `.dev-company/files/<workitem_id>/`）；Web 读取走数据通道方法 `files.read({ workitem_id, id })`，上传走 `files.upload`。无对象存储、无版本链；需要返工时 agent 直接覆盖文件。
+`inputs` / `outputs` 元素：`{ id, title, kind, path }`。文件本体存本地：`filesDir`（配置，默认工作区下 `.dev-company/files/<workitem_id>/`）；Web 读取走数据通道方法 `readFile`（`files.read` 处理器，`{ workitem_id, id }`），上传走 `uploadFile`（`files.upload` 处理器）。无对象存储、无版本链；需要返工时 agent 直接覆盖文件。
 
 > **Leader 追认（2026-12-20，非人工拍板）**：原稿写 `files.read(id)`。文件 id 只存在 WorkItem 的 `inputs` / `outputs` 元数据里，不定位工单就不知道去 `<filesDir>/<workitem_id>/` 哪个目录读；因此签名定为 `files.read({ workitem_id, id })`，`files.list` / `files.upload` 同样以 `workitem_id` 定位工单目录。
 
@@ -134,7 +134,7 @@ stateDiagram-v2
 | `#/inbox` | 收件箱（待审核 / 待我处理） |
 
 - 页面只做展示与提交；状态机、调度、审核决定在 runtime（Host）。
-- 数据通道（**Leader 裁定，2026-12-21，非人工拍板**）：读取与写入都走宿主的**通用逻辑 RPC 通道**，不用 Typert Remote、也不用自造的 Fetch 信封——宿主 `ctx.connection.rpc.handle('/dev-company', handler)`、客户端 `ctx.connection.rpc.call('/dev-company', <方法名>, <入参>, signal)`，`endpoint` 即 §4.8 清单里的方法名；物理路由 / 认证信任 / 请求与响应信封 / `signal` 取消 / `peer` 都由 Connection 提供。为什么不用 Typert：第三方包不在仓库内生成器的产出线上，产不出 Client 接受的严格描述符；为什么不自己定 Fetch 信封：宿主已有通用 RPC，信封、信任、取消都现成，再自造一层就多一份需要维护的正文与漂移面。写操作成功后立即刷新（列表失败保留上次数据 + 错误条）；客户端把 `AbortSignal` 透传到 `rpc.call`，切页 / 卸载即取消在途请求。
+- 数据通道（**Leader 裁定，2026-12-21，非人工拍板**）：按官方 DSH Web App 的口径走 **Typert Remote**——Host 侧服务继承 `TypertRemoteService`、十六个方法用 `@Remote` 标注（命名空间 `devCompany`）；构建期 `@deepseek-ai/dsh-typert-generator` 生成严格描述符与 codec（`lib/typert.host.*` 由 `./typert` 导出给 Host Loader，`lib/typert.remote-client.*` 由 `./remote` 导出给 Client）；Client 侧 `ctx.remote.$mount(<本包 /remote>)` 挂载后用 `ctx.remote.devCompany.<method>()` 调用，返回 `{ ok: true, value } | { ok: false, error }`。鉴权 / 信任 / 取消 / 信封 / 访问控制（Gateway 的 `ctx.remoteAccess` 非 owner 判定）都归宿主，本包不再自造 RPC channel 或 Fetch 信封（撤销同日早先「不用 Typert Remote」的裁定：理由是与官方 web app 一致，且本条原本就写 Typert Remote）。写操作成功后立即刷新（列表失败保留上次数据 + 错误条）；客户端把 `AbortSignal` 透传到 Remote 方法，切页 / 卸载即取消在途请求。
 - 人身份固定为 `human:web`（硬编码）；不登录。
 
 ### 4.2 产品列表 `#/products`
@@ -196,7 +196,7 @@ stateDiagram-v2
 ### 4.8 组件与数据（示意）
 
 - 组件：页头（标题 + 计数）、DataTable、状态徽标、看板列 / 卡片、详情页、Markdown 渲染、文件行、空态 / 骨架 / 错误条。
-- 数据通道方法（§4.8 清单；经宿主通用 Connection RPC 通道调用，见 §4.1 的 Leader 裁定）：`products.list / create`、`projects.list / create / close`、`workitems.list / get / create / update / submit / cancel`、`reviews.list / decide`、`files.list / read / upload`（`files.read` 入参 `{ workitem_id, id }`，见第一节的 Leader 追认，2026-12-20）。
+- 数据通道方法（§4.8 清单；经 Typert Remote 调用——Host `@Remote` 方法以 camelCase 暴露，如 `products.list` → `listProducts`，见 §4.1 的 Leader 裁定）：`products.list / create`、`projects.list / create / close`、`workitems.list / get / create / update / submit / cancel`、`reviews.list / decide`、`files.list / read / upload`（`files.read` 入参 `{ workitem_id, id }`，见第一节的 Leader 追认，2026-12-20）。
 - 写操作以 `human:web` 记录；读按 project 过滤。
 
 ## 五、飞书通知（与 echuan 一致）
@@ -282,7 +282,7 @@ stateDiagram-v2
     - `project_list({ product_id?, status? })` → Project[]（新建倒序；查不到给空数组）
     - `project_close({ project_id })` → Project（只有 `open → closed` 一条边，写 `closed_at` 与 `update_time`；`closed` 是终态；不级联该项目下的 WorkItem）
   - 写路径：产品 / 项目同 WorkItem 一样收敛到单一写入入口（`writeProduct` / `writeProject`，`BEGIN IMMEDIATE` 里「读现状 → 校验 → 落库 → 读回」），别在工具外另开写事务
-- Web：`dsh.client` + Slots（`sidebar.panellist` / `main`）+ 宿主通用 Connection RPC 通道（**Leader 裁定，2026-12-21，非人工拍板**，见 §4.1：`connection.rpc.handle` / `connection.rpc.call`，channel `/dev-company`）；页面见第四节。
+- Web：`dsh.client` + Slots（`sidebar.panellist` / `main`）+ Typert Remote（**Leader 裁定，2026-12-21，非人工拍板**，见 §4.1：Host `@Remote` 服务 + `./typert` / `./remote` 生成产物 + Client `ctx.remote.$mount`）；页面见第四节。
 - 约束：单写者 + CAS；一 session 一个 working；租约过期回收；`blocked_by` 无环；`done / cancelled` 才满足依赖（`failed` 不自动解锁）；派发内容自包含。
 
 ## 七、实施顺序

@@ -1,7 +1,7 @@
 /**
- * Web 数据通道的宿主半（`src/web/data-service.ts` / `channel.ts` / `src/shared/web-rpc.ts`）：
- * 十六个方法名（方案 §4.8）在真实 store / runtime / 审核决定器上的行为，以及它们包成宿主
- * **通用 Connection RPC 通道**的 handler 之后的结果映射（方案 §4.1 的 Leader 裁定，2026-12-21）。
+ * Web 数据通道的宿主半（`src/web/data-service.ts` / `src/web/typert-service.ts`）：
+ * 十六个方法名（方案 §4.8）在真实 store / runtime / 审核决定器上的行为，以及它们包成
+ * **Typert Remote 服务**（官方 `@Remote` / `TypertRemoteService`，方案 §4.1）之后的绑定、委派与错误映射。
  *
  * 对应卡片行为清单：
  * ① 读写走的是既有公开入口：WorkItem 写排 runtime 的串行队列、落 `writeWorkitem`；产品 / 项目走
@@ -11,8 +11,9 @@
  * ③ 带字节的两个写操作：`workitems.create` 的 `input_files`（字节落在 `<filesDir>/<workitem_id>/`、
  *   元数据随工单落库）与 `workitems.submit` 的 `output_files`（经 `files.upload` 处理器）；
  * ④ `reviews.list` 的两个派生区块：待审核（requires_review 且 in_review）、待我处理（to=human:web 且 queued/working）；
- * ⑤ 通道层：handler 的成功 / 领域失败（code + details.field）/ 未知方法 / 取消 / 非领域错误的内部文案；
- *    通道名 `/dev-company` 由 `rpc.handle` 注册（不再有自造 Fetch 信封层）。
+ * ⑤ 通道层：`DevCompanyRemoteService` 按 `ctx.plugin(Class, deps)` 挂上 Cordis（服务 key `devCompanyRemote`、
+ *    namespace `devCompany`）、十六个方法都有 `@Remote`；领域错误折成 `RemoteError`（`dev-company/<code>` +
+ *    `details.field`）、非领域错误折 `gateway/internal` 固定文案；私有 channel / 手写信封已删。
  *
  * 返工（评审 minor）另钉三条：`limit` 走领域层 `validateLimit`（正整数）、`files.*` 也过 `argsObject`、
  * `workitems.submit` 先预检再落盘（状态门 / 承接方式门没过时不写输出文件，不留半截）。
@@ -21,26 +22,29 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { RemoteError, remoteErrorOf, remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import type { WorkItem } from '../src/domain/workitem.js'
 import { FileError, createLocalFileService } from '../src/files/file-service.js'
 import { createReviewDecider, type ReviewDecider } from '../src/runtime/review.js'
 import { createWorkitemRuntime, type WorkitemRuntime } from '../src/runtime/workitem-runtime.js'
 import { listGateDecisions } from '../src/store/gate-decision-rows.js'
 import { openStoreAndMigrate } from '../src/store/migrate.js'
-import {
-  WEB_RPC_CHANNEL,
-  createDevCompanyRpcHandler,
-  registerDevCompanyWebChannel,
-  toRpcFailure,
-} from '../src/web/channel.js'
 import * as dataServiceModule from '../src/web/data-service.js'
 import {
   WEB_ACTOR,
   WEB_DATA_METHODS,
   createDevCompanyDataService,
   type DevCompanyDataService,
+  type DevCompanyDataServiceDeps,
 } from '../src/web/data-service.js'
+import {
+  DEV_COMPANY_REMOTE_NAMESPACE,
+  DEV_COMPANY_SERVICE_KEY,
+  DevCompanyRemoteService,
+} from '../src/web/typert-service.js'
 
 const NOW = '2026-01-01T00:00:00.000Z'
 
@@ -53,8 +57,11 @@ let fileIdSeq: number
 let runtime: WorkitemRuntime
 let decider: ReviewDecider
 let service: DevCompanyDataService
+/** 用例里挂过的 Cordis Context（Remote 服务挂载用），收尾统一 dispose。 */
+let mountedContexts: Context[]
 
 beforeEach(() => {
+  mountedContexts = []
   dir = mkdtempSync(path.join(tmpdir(), 'dev-company-web-data-'))
   filesDir = path.join(dir, 'files')
   db = openStoreAndMigrate(path.join(dir, 'store.db'))
@@ -79,7 +86,9 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
+afterEach(async () => {
+  for (const ctx of mountedContexts) await ctx.fiber.dispose()
+  mountedContexts = []
   db.close()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -440,226 +449,229 @@ describe('审核决定与收件箱', () => {
   })
 })
 
-/** 宿主给浏览器 / API 的 peer 都是 owner：`PeerScope.principal.kind === 'owner'`。 */
-const OWNER_PEER = { principal: { kind: 'owner' } }
+/** 挂一个标准 Cordis Context，把 Remote 服务按 dev09 的接法挂上去（`ctx.plugin(Class, deps)`）。 */
+async function mountRemoteService(
+  overrides: Partial<DevCompanyDataServiceDeps> = {},
+): Promise<{ ctx: Context; service: DevCompanyRemoteService }> {
+  const ctx = new Context()
+  mountedContexts.push(ctx)
+  ctx.plugin(DevCompanyRemoteService, {
+    db,
+    runtime,
+    reviewDecider: decider,
+    files: createLocalFileService({ filesDir }),
+    now: () => new Date(clockMs),
+    nextWorkitemId: () => 'w' + ++workitemIdSeq,
+    nextFileId: () => 'f' + ++fileIdSeq,
+    ...overrides,
+  } as never)
+  await ctx.start?.()
+  return { ctx, service: ctx.devCompanyRemote }
+}
 
-describe('通道结果映射（channel.ts）', () => {
-  function channelHandler(target: DevCompanyDataService) {
-    return createDevCompanyRpcHandler(target)
-  }
-  function liveSignal(): AbortSignal {
-    return new AbortController().signal
-  }
+describe('Typert Remote 服务（typert-service.ts）', () => {
+  it('构造绑定：服务 key devCompanyRemote、namespace devCompany；十六个 @Remote 方法标注齐全', async () => {
+    const { service } = await mountRemoteService()
+    expect(service.typertRemote.serviceKey).toBe(DEV_COMPANY_SERVICE_KEY)
+    expect(service.typertRemote.serviceKey).toBe('devCompanyRemote')
+    expect(service.typertRemote.namespace).toBe(DEV_COMPANY_REMOTE_NAMESPACE)
+    expect(service.typertRemote.namespace).toBe('devCompany')
+    const markers = remoteMethods(service)
+      .map((marker) => marker.method)
+      .sort()
+    expect(markers).toEqual([
+      'cancelWorkitem',
+      'closeProject',
+      'createProduct',
+      'createProject',
+      'createWorkitem',
+      'decideReview',
+      'getWorkitem',
+      'listFiles',
+      'listInbox',
+      'listProducts',
+      'listProjects',
+      'listWorkitems',
+      'readFile',
+      'submitWorkitem',
+      'updateWorkitem',
+      'uploadFile',
+    ])
+    expect(markers).toHaveLength(16)
+    // 源码里就是十六个 @Remote 标注（生成器按它们生成描述符）
+    const source = readFileSync(fileURLToPath(new URL('../src/web/typert-service.ts', import.meta.url)), 'utf8')
+    expect(source.match(/^\s*@Remote$/gm) ?? []).toHaveLength(16)
+  })
 
-  it('成功回 { ok: true, value }；领域失败回 { ok: false, error: { code, message, details.field } }', async () => {
+  it('产品 / 项目：createProduct / listProducts / createProject / listProjects(过滤) / closeProject', async () => {
+    const { service } = await mountRemoteService()
+    const product = await service.createProduct({
+      product_id: 'prod-9',
+      name: '产品九',
+      git_url: 'https://example.com/p9.git',
+    })
+    expect(product.product_id).toBe('prod-9')
+    expect((await service.listProducts()).map((item) => item.product_id)).toEqual(['prod-9'])
+    const project = await service.createProject({ product_id: 'prod-9', name: '项目一' })
+    expect(project.project_id).toBe('prod-9-1')
+    expect((await service.listProjects({ product_id: 'prod-9' })).map((item) => item.project_id)).toEqual([
+      'prod-9-1',
+    ])
+    expect(await service.listProjects({ product_id: 'prod-9', status: 'closed' })).toEqual([])
+    const closed = await service.closeProject('prod-9-1')
+    expect(closed.status).toBe('closed')
+    expect((await service.listProjects({ product_id: 'prod-9', status: 'closed' })).length).toBe(1)
+  })
+
+  it('WorkItem：create / list / get / update / submit / cancel 各自委到数据服务（from 仍固定 human:web）', async () => {
     seedProduct()
     seedProject()
-    const handler = channelHandler(service)
-    const ok = await handler('products.list', {}, liveSignal(), OWNER_PEER)
-    expect(ok.ok).toBe(true)
-    if (!ok.ok) throw new Error('应当成功')
-    expect((ok.value as Array<{ product_id: string }>).map((item) => item.product_id)).toEqual(['prod-1'])
-
-    const failed = await handler('workitems.get', { id: 'w-nope' }, liveSignal(), OWNER_PEER)
-    expect(failed.ok).toBe(false)
-    if (failed.ok) throw new Error('应当失败')
-    expect(failed.error.code).toBe('not_found')
-    expect(failed.error.message).toContain('w-nope')
-    expect(failed.error.details).toEqual({ field: 'id' })
-  })
-
-  it('args 可省略；未知方法回 invalid_argument（details.field = method）', async () => {
-    const handler = channelHandler(service)
-    const result = await handler('nope', undefined, liveSignal(), OWNER_PEER)
-    expect(result.ok).toBe(false)
-    if (result.ok) throw new Error('应当失败')
-    expect(result.error.code).toBe('invalid_argument')
-    expect(result.error.details).toEqual({ field: 'method' })
-    expect(result.error.message).toContain('未知方法')
-  })
-
-  it('peer 不是 owner（含缺 peer / peer 形状不对）：回 forbidden、不调用数据服务', async () => {
-    const callSpy = vi.fn(async () => [])
-    const stub = { methods: ['products.list'], call: callSpy } as unknown as DevCompanyDataService
-    const handler = createDevCompanyRpcHandler(stub)
-    for (const peer of [
-      { principal: { kind: 'api-client' } },
-      { principal: { kind: 'guest' } },
-      { principal: 'owner' },
-      {},
-      null,
-      undefined,
-    ]) {
-      const result = await handler('products.list', {}, liveSignal(), peer)
-      expect(result.ok).toBe(false)
-      if (result.ok) throw new Error('应当拒绝')
-      expect(result.error.code).toBe('forbidden')
-      expect(result.error.message).toContain('owner')
-      expect(result.error.details).toEqual({})
-    }
-    expect(callSpy).not.toHaveBeenCalled()
-    // 对照：owner peer 才放行
-    const allowed = await handler('products.list', {}, liveSignal(), OWNER_PEER)
-    expect(allowed).toEqual({ ok: true, value: [] })
-    expect(callSpy).toHaveBeenCalledTimes(1)
-  })
-
-  it('signal 已中止：回 aborted，不调用数据服务', async () => {
-    const callSpy = vi.fn(async () => [])
-    const stub = { methods: ['products.list'], call: callSpy } as unknown as DevCompanyDataService
-    const controller = new AbortController()
-    controller.abort()
-    const result = await createDevCompanyRpcHandler(stub)('products.list', {}, controller.signal, OWNER_PEER)
-    expect(result.ok).toBe(false)
-    expect(result).toEqual({
-      ok: false,
-      error: { code: 'aborted', message: '请求已取消（products.list）', details: {} },
+    const { service } = await mountRemoteService()
+    const created = await service.createWorkitem({
+      project_id: 'prod-1-1',
+      title: '写文档',
+      input_content: '## 背景\n做完就行',
+      to: WEB_ACTOR,
+      requires_review: false,
     })
-    expect(callSpy).not.toHaveBeenCalled()
+    expect(created.from).toBe(WEB_ACTOR)
+    expect(created.state).toBe('queued')
+    expect((await service.listWorkitems({ project_id: 'prod-1-1' })).map((item) => item.id)).toEqual([
+      created.id,
+    ])
+    expect((await service.getWorkitem(created.id)).title).toBe('写文档')
+    expect((await service.updateWorkitem({ id: created.id, title: '改标题' })).title).toBe('改标题')
+    const done = await service.submitWorkitem({ id: created.id, output_content: '已交付' })
+    expect(done.state).toBe('done')
+    expect(done.output_content).toBe('已交付')
+    const second = await service.createWorkitem({
+      project_id: 'prod-1-1',
+      title: '要取消的',
+      input_content: '不做了',
+      to: 'dev',
+    })
+    const cancelled = await service.cancelWorkitem({ id: second.id, reason: '不做了' })
+    expect(cancelled.state).toBe('cancelled')
+    expect(cancelled.reason).toBe('不做了')
   })
 
-  it('非领域错误折 internal + 固定文案（细节只落 warn，不把绝对路径 / 内部消息回给浏览器）', async () => {
+  it('收件箱与审核：listInbox 两个区块、decideReview 走同一个 decide（decided_by 固定 human:web）', async () => {
+    seedProduct()
+    seedProject()
+    const { service } = await mountRemoteService()
+    const awaiting = await service.createWorkitem({
+      project_id: 'prod-1-1',
+      title: '等我审的',
+      input_content: '内容',
+      to: WEB_ACTOR,
+      requires_review: true,
+    })
+    await service.submitWorkitem({ id: awaiting.id, output_content: '交付了' })
+    const mine = await service.createWorkitem({
+      project_id: 'prod-1-1',
+      title: '等我来做的',
+      input_content: '内容',
+      to: WEB_ACTOR,
+    })
+    const inbox = await service.listInbox()
+    expect(inbox.await_review.map((item) => item.id)).toEqual([awaiting.id])
+    expect(inbox.to_me.map((item) => item.id)).toEqual([mine.id])
+    const approved = await service.decideReview({ workitem_id: awaiting.id, decision: 'approve' })
+    expect(approved.state).toBe('done')
+    const decisions = listGateDecisions(db, awaiting.id)
+    expect(decisions.at(-1)?.decided_by).toBe(WEB_ACTOR)
+    // 驳回 reason 必填（领域校验，折成 dev-company/invalid_argument）
+    await expect(
+      service.decideReview({ workitem_id: awaiting.id, decision: 'reject' }),
+    ).rejects.toMatchObject({ code: 'dev-company/invalid_argument' })
+  })
+
+  it('文件三方法：uploadFile / listFiles / readFile', async () => {
+    seedProduct()
+    seedProject()
+    const { service } = await mountRemoteService()
+    const workitem = await service.createWorkitem({
+      project_id: 'prod-1-1',
+      title: '带文件的',
+      input_content: '内容',
+      to: 'dev',
+      input_files: [{ path: 'notes/a.txt', content_base64: 'aGk=' }],
+    })
+    // listFiles 读的是工单元数据（input/outputs），created 时随 input_files 落库
+    const listed = await service.listFiles({ workitem_id: workitem.id })
+    expect(listed.map((file) => file.title)).toEqual(['a.txt'])
+    const read = await service.readFile({ workitem_id: workitem.id, id: listed[0]!.id })
+    expect(read.content_base64).toBe('aGk=')
+    expect(read.size).toBe(2)
+    // uploadFile 写字节 + 元数据（返回 id / title / kind / size），随后可按 id 读回
+    const uploaded = await service.uploadFile({
+      workitem_id: workitem.id,
+      path: 'notes/b.txt',
+      content_base64: 'aGk=',
+    })
+    expect(uploaded.title).toBe('b.txt')
+    expect(uploaded.kind).toBe('txt')
+    expect(uploaded.size).toBe(2)
+    expect(uploaded.path).toBe('notes/b.txt')
+  })
+
+  it('领域错误折成 RemoteError：dev-company/<code> + details.field（message 原样）', async () => {
+    seedProduct()
+    seedProject()
+    const { service } = await mountRemoteService()
+    const missing = await service.getWorkitem('w-nope').then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    expect(missing).toBeInstanceOf(RemoteError)
+    expect(missing).toMatchObject({
+      code: 'dev-company/not_found',
+      details: { field: 'id' },
+    })
+    expect((missing as Error).message).toContain('w-nope')
+    expect(remoteErrorOf(missing)).toBeDefined()
+
+    await expect(
+      service.createProduct({ product_id: '1bad', name: '坏产品', git_url: 'https://e.com/x.git' }),
+    ).rejects.toMatchObject({ code: 'dev-company/invalid_argument', details: { field: 'product_id' } })
+    await expect(service.closeProject('prod-1-404')).rejects.toMatchObject({
+      code: 'dev-company/not_found',
+    })
+  })
+
+  it('非领域错误折 gateway/internal + 固定文案，细节只落 console.warn（不把绝对路径 / 内部消息回给浏览器）', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
-      const broken = {
-        methods: ['products.list'],
-        call: async () => {
-          throw new Error('ENOENT: no such file /home/secret/store.db')
-        },
-      } as unknown as DevCompanyDataService
-      const result = await createDevCompanyRpcHandler(broken)('products.list', {}, liveSignal(), OWNER_PEER)
-      expect(result).toEqual({
-        ok: false,
-        error: { code: 'internal', message: '内部错误：请求未完成', details: {} },
+      const broken = await mountRemoteService({
+        runtime: {
+          runWrite: async () => {
+            throw new Error('ENOENT: no such file /home/secret/store.db')
+          },
+        } as never,
       })
-      expect(JSON.stringify(result)).not.toContain('/home/secret')
-      expect(warn).toHaveBeenCalledTimes(1)
-      // toRpcFailure 本身：null / 字符串这类非对象也折 internal，不透传原值
-      expect(toRpcFailure(null)).toEqual({
-        ok: false,
-        error: { code: 'internal', message: '内部错误：请求未完成', details: {} },
+      const failed = await broken.service
+        .createWorkitem({ project_id: 'prod-1-1', title: 't', input_content: 'c', to: 'dev' })
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        )
+      expect(failed).toBeInstanceOf(RemoteError)
+      expect(failed).toMatchObject({
+        code: 'gateway/internal',
+        message: '内部错误：请求未完成',
+        details: {},
       })
+      expect(JSON.stringify(failed)).not.toContain('/home/secret')
+      expect(warn).toHaveBeenCalled()
     } finally {
       warn.mockRestore()
     }
   })
-})
 
-describe('通道注册（channel.ts）', () => {
-  interface HandledChannel {
-    channel: string
-    handler: (endpoint: string, payload: unknown, signal: AbortSignal, peer: unknown) => Promise<unknown>
-  }
-
-  function fakeHost(withInject: boolean): {
-    ctx: {
-      connection: { rpc: { handle: (channel: string, handler: HandledChannel['handler']) => () => void } }
-      inject?: unknown
-    }
-    handled: HandledChannel[]
-  } {
-    const handled: HandledChannel[] = []
-    const connection = {
-      rpc: {
-        handle: (channel: string, handler: HandledChannel['handler']): (() => void) => {
-          handled.push({ channel, handler })
-          return () => undefined
-        },
-      },
-    }
-    const ctx: {
-      connection: { rpc: { handle: (channel: string, handler: HandledChannel['handler']) => () => void } }
-      inject?: unknown
-    } = { connection }
-    if (withInject) {
-      ctx.inject = (
-        names: readonly string[],
-        callback: (scope: {
-          effect: (fn: () => unknown, label?: string) => unknown
-          connection: typeof connection
-        }) => void,
-      ): void => {
-        expect(names).toEqual(['connection'])
-        callback({ effect: (fn: () => unknown) => fn(), connection })
-      }
-    }
-    return { ctx, handled }
-  }
-
-  it('走 ctx.inject([connection])：注册 /dev-company 一个 channel，handler 能查到数据', async () => {
-    seedProduct()
-    seedProject()
-    const { ctx, handled } = fakeHost(true)
-    const channel = registerDevCompanyWebChannel(ctx as never, {
-      db,
-      runtime,
-      reviewDecider: decider,
-      files: createLocalFileService({ filesDir }),
-      now: () => new Date(clockMs),
-    })
-    expect(channel.channel).toBe(WEB_RPC_CHANNEL)
-    expect(WEB_RPC_CHANNEL).toBe('/dev-company')
-    expect(handled).toHaveLength(1)
-    expect(handled[0]?.channel).toBe('/dev-company')
-    const result = (await handled[0]?.handler('products.list', {}, new AbortController().signal, OWNER_PEER)) as {
-      ok: boolean
-      value: Array<{ product_id: string }>
-    }
-    expect(result.ok).toBe(true)
-    expect(result.value.map((item) => item.product_id)).toEqual(['prod-1'])
-  })
-
-  it('没有 inject 的宿主（已就绪的 connection）也注册；两者都没有时静默跳过', () => {
-    const withConnection = fakeHost(false)
-    registerDevCompanyWebChannel(withConnection.ctx as never, {
-      db,
-      runtime,
-      reviewDecider: decider,
-      files: createLocalFileService({ filesDir }),
-    })
-    expect(withConnection.handled).toHaveLength(1)
-
-    const bare: { inject?: unknown } = {}
-    expect(() =>
-      registerDevCompanyWebChannel(bare as never, {
-        db,
-        runtime,
-        reviewDecider: decider,
-        files: createLocalFileService({ filesDir }),
-      }),
-    ).not.toThrow()
-  })
-
-  it('spy：注册只发生一次（同一次 apply 不重复注册 channel）', () => {
-    const spy = vi.fn()
-    const handled: HandledChannel[] = []
-    const connection = {
-      rpc: {
-        handle: (channel: string, handler: HandledChannel['handler']): (() => void) => {
-          spy(channel)
-          handled.push({ channel, handler })
-          return () => undefined
-        },
-      },
-    }
-    const ctx2 = {
-      inject: (
-        names: readonly string[],
-        callback: (scope: { effect: (fn: () => unknown) => unknown; connection: typeof connection }) => void,
-      ): void => {
-        expect(names).toEqual(['connection'])
-        callback({ effect: (fn: () => unknown) => fn(), connection })
-      },
-    }
-    registerDevCompanyWebChannel(ctx2 as never, {
-      db,
-      runtime,
-      reviewDecider: decider,
-      files: createLocalFileService({ filesDir }),
-    })
-    expect(spy).toHaveBeenCalledTimes(1)
-    expect(spy).toHaveBeenCalledWith('/dev-company')
-    expect(handled).toHaveLength(1)
+  it('私有 channel 与手写信封已不存在（channel.ts / shared/web-rpc.ts 删除）', () => {
+    expect(existsSync(fileURLToPath(new URL('../src/web/channel.ts', import.meta.url)))).toBe(false)
+    expect(existsSync(fileURLToPath(new URL('../src/shared/web-rpc.ts', import.meta.url)))).toBe(false)
+    expect(existsSync(fileURLToPath(new URL('../src/web/rpc.ts', import.meta.url)))).toBe(false)
   })
 })
 

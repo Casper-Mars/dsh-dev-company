@@ -12,6 +12,7 @@ import {
   type DecideReviewInput,
   type DevCompanyApi,
   type InboxSections,
+  type ListFilesInput,
   type Product,
   type Project,
   type ProjectListFilter,
@@ -366,6 +367,16 @@ export class FakeApi implements DevCompanyApi {
       }
       item.updated_at = time
       return clone(item)
+    })
+  }
+
+  async listFiles(input: ListFilesInput, signal?: AbortSignal): Promise<WorkitemFile[]> {
+    return this.invoke('files.list', input, signal, () => {
+      const item = this.workitems.find((candidate) => candidate.id === input.workitem_id)
+      if (item === undefined) {
+        throw new DevCompanyError('not_found', '工单 ' + input.workitem_id + ' 不存在', 'workitem_id')
+      }
+      return clone([...item.inputs, ...item.outputs])
     })
   }
 

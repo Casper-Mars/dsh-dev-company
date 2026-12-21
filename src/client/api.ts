@@ -1,112 +1,107 @@
 /**
- * 客户端的 Remote 数据层（方案 §4.1 / §4.8 的方法清单）。
+ * 客户端的 Remote 数据层（方案 §4.1 / §4.8 的方法清单）：走官方 **Typert Remote**。
  *
  * 三件事分开，且都可注入：
- * - `ConnectionRpcLike`：宿主**通用逻辑 RPC 通道**的客户端面（`ctx.connection.rpc.call(channel, endpoint, payload, signal)`，
- *   方案 §4.1 的 Leader 裁定，2026-12-21，非人工拍板）。本文件只声明用到的结构子集，不引
- *   `@deepseek-ai/dsh-client-*` 的类型；信封、相关 id、认证、取消都在 Connection 里，这里**不再自己解析信封**；
- * - `DevCompanyApi`：按方案 §4.8 的方法名收成一组强类型函数（`createDevCompanyApi` 把 transport 包成它）。
- *   **组件只认这一层**，测试注入 fake（见 `tests/client/fake-api.ts`），不碰 Connection；
- * - `DevCompanyError`：把失败结果里的 `{ code, message, details.field }` 带成可读错误（界面错误条直接显示 message）。
+ * - `DevCompanyRemoteLike`：宿主 `ctx.remote.devCompany` 命名空间的结构子集（生成物 `lib/typert.remote-client.d.ts`
+ *   把 `devCompany` 合并进 `TypertRemoteNamespaceMap`，`entry.tsx` 里 `$mount` 之后就可按类型调用）；
+ *   每个方法返回 `{ ok: true, value } | { ok: false, error }`（**不是抛错**，见 `RemoteResult`）；
+ * - `DevCompanyApi`：按方案 §4.8 的方法名收成一组「成功给值、失败抛 `DevCompanyError`」的强类型函数
+ *   （`createRemoteApi` 把命名空间包成它）。**组件只认这一层**，测试注入 fake（见 `tests/client/fake-api.ts`）；
+ * - `DevCompanyError`：把 Remote 失败折成可读错误（界面错误条直接显示 message）。宿主失败码带
+ *   `dev-company/` 前缀（如 `dev-company/not_found`），这里去掉前缀还原成领域码（`not_found`），
+ *   `details.field` 还原成 `field`；`gateway/cancelled` 折成 `aborted`（`useResource` 静默丢弃），
+ *   其它 `gateway/*` 原样保留。
  *
- * 取消：每个方法最后一个可选参数是 `AbortSignal`，transport 原样交给 `rpc.call`；`useResource` 切页 / 卸载时
- * 中止在途请求。被中止的调用折成 `DevCompanyError('aborted', …)`（`useResource` 静默丢弃，不挂错误条）。
+ * 取消：每个方法最后一个可选参数是 `AbortSignal`，原样交给生成的 Remote 方法（Gateway 经 Connection 取消）；
+ * `useResource` 切页 / 卸载时 abort 在途请求。被取消的调用折成 `aborted`，不挂错误条。
  *
  * 写操作的 actor 不由客户端决定：宿主把 `from` 与 `decided_by` 固定写成 `human:web`
  * （见 `src/web/data-service.ts`），这里不传、也不该传；`WEB_ACTOR` 只用于界面展示当前身份。
  */
-import type { Product, Project } from '../domain/product-project.js'
-import type { WorkItem, WorkitemFile, WorkitemState } from '../domain/workitem.js'
-import { WEB_RPC_CHANNEL, type DevCompanyFailureDetails } from '../shared/web-rpc.js'
+import type {
+  CancelWorkitemInput,
+  CreateProductInput,
+  CreateProjectInput,
+  CreateWorkitemInput,
+  DecideReviewInput,
+  InboxSections,
+  ListFilesInput,
+  Product,
+  Project,
+  ProjectListFilter,
+  ReadFileInput,
+  ReadFileResult,
+  SubmitWorkitemInput,
+  UpdateWorkitemInput,
+  UploadFileInput,
+  UploadFilePayload,
+  UploadFileResult,
+  WorkItem,
+  WorkitemFile,
+  WorkitemListFilter,
+  WorkitemState,
+} from '../shared/web-types.js'
 
-export type { Product, Project, WorkItem, WorkitemFile, WorkitemState }
-export { WEB_RPC_CHANNEL }
+export type {
+  CancelWorkitemInput,
+  CreateProductInput,
+  CreateProjectInput,
+  CreateWorkitemInput,
+  DecideReviewInput,
+  InboxSections,
+  ListFilesInput,
+  Product,
+  Project,
+  ProjectListFilter,
+  ReadFileInput,
+  ReadFileResult,
+  SubmitWorkitemInput,
+  UpdateWorkitemInput,
+  UploadFileInput,
+  UploadFilePayload,
+  UploadFileResult,
+  WorkItem,
+  WorkitemFile,
+  WorkitemListFilter,
+  WorkitemState,
+}
 
 /** Web 人身份（硬编码、不登录，方案 §4.1 / §5.3）——只用于展示；写操作的 actor 由宿主写死。 */
 export const WEB_ACTOR = 'human:web'
 
-/** 新建产品的入参（方案 §4.2 弹窗五个字段）。 */
-export interface CreateProductInput {
-  product_id: string
-  name: string
-  git_url: string
-  description?: string
-  license?: string
+/** Typert Remote 的失败对象（`RemoteError` 的结构子集）。 */
+export interface RemoteFailureLike {
+  readonly code: string
+  readonly message: string
+  readonly details?: unknown
 }
 
-/** 新建项目的入参（方案 §4.3 弹窗两个字段 + 所属产品）。 */
-export interface CreateProjectInput {
-  product_id: string
-  name: string
-  context_md?: string
-}
+/** Typert Remote 的调用结果（`RemoteResult` 的结构子集）：成功给 value、失败给 error，不抛错。 */
+export type RemoteResultLike<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: RemoteFailureLike }
 
-/** `projects.list` 的筛选。 */
-export interface ProjectListFilter {
-  product_id?: string
-  status?: 'open' | 'closed'
-}
-
-/** `workitems.list` 的筛选（方案 §4.4 的 `to` / `state` 在客户端筛，服务端过滤这里保留能力）。 */
-export interface WorkitemListFilter {
-  project_id?: string
-  state?: WorkitemState
-  to?: string
-  limit?: number
-}
-
-/** 带字节的文件（浏览器选的文件：工单目录下的相对路径 + base64 内容）。 */
-export interface UploadFilePayload {
-  path: string
-  content_base64: string
-  title?: string
-  kind?: string
-}
-
-/** `workitems.create` 的入参（方案 §4.7 弹窗字段；`from` 由宿主固定 `human:web`）。 */
-export interface CreateWorkitemInput {
-  project_id: string
-  title: string
-  input_content: string
-  to: string
-  requires_review?: boolean
-  blocked_by?: string[]
-  input_files?: UploadFilePayload[]
-}
-
-/** `workitems.update` 的入参（方案 §4.5 的 blocked_by 编辑）。 */
-export interface UpdateWorkitemInput {
-  id: string
-  title?: string
-  input_content?: string
-  requires_review?: boolean
-  blocked_by?: string[]
-}
-
-/** `workitems.submit` 的入参（方案 §4.5 的提交输出）。 */
-export interface SubmitWorkitemInput {
-  id: string
-  output_content: string
-  output_files?: UploadFilePayload[]
-}
-
-/** `reviews.decide` 的入参（`decided_by` 由宿主写死成 `human:web`，不在客户端入参里）。 */
-export interface DecideReviewInput {
-  workitem_id: string
-  decision: 'approve' | 'reject'
-  reason?: string
-}
-
-/** 收件箱两个区块（方案 §4.6）：待审核 / 待我处理。 */
-export interface InboxSections {
-  await_review: WorkItem[]
-  to_me: WorkItem[]
-}
-
-/** `files.read` 的回包：元数据 + 实际字节数 + base64 内容。 */
-export interface ReadFileResult extends WorkitemFile {
-  size: number
-  content_base64: string
+/**
+ * 宿主 `ctx.remote.devCompany` 命名空间的结构子集（`@Remote` 方法签名，末尾可选 `AbortSignal`）。
+ * 方法名与 `src/web/typert-service.ts` 的 `@Remote` 方法一一对应；测试用 fake 实现它。
+ */
+export interface DevCompanyRemoteLike {
+  listProducts(signal?: AbortSignal): Promise<RemoteResultLike<Product[]>>
+  createProduct(input: CreateProductInput, signal?: AbortSignal): Promise<RemoteResultLike<Product>>
+  listProjects(filter: ProjectListFilter, signal?: AbortSignal): Promise<RemoteResultLike<Project[]>>
+  createProject(input: CreateProjectInput, signal?: AbortSignal): Promise<RemoteResultLike<Project>>
+  closeProject(projectId: string, signal?: AbortSignal): Promise<RemoteResultLike<Project>>
+  listWorkitems(filter: WorkitemListFilter, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem[]>>
+  getWorkitem(id: string, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
+  createWorkitem(input: CreateWorkitemInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
+  updateWorkitem(input: UpdateWorkitemInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
+  submitWorkitem(input: SubmitWorkitemInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
+  cancelWorkitem(input: CancelWorkitemInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
+  listInbox(signal?: AbortSignal): Promise<RemoteResultLike<InboxSections>>
+  decideReview(input: DecideReviewInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
+  listFiles(input: ListFilesInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkitemFile[]>>
+  uploadFile(input: UploadFileInput, signal?: AbortSignal): Promise<RemoteResultLike<UploadFileResult>>
+  readFile(input: ReadFileInput, signal?: AbortSignal): Promise<RemoteResultLike<ReadFileResult>>
 }
 
 /**
@@ -129,46 +124,9 @@ export interface DevCompanyApi {
   cancelWorkitem(id: string, reason?: string, signal?: AbortSignal): Promise<WorkItem>
   listInbox(signal?: AbortSignal): Promise<InboxSections>
   decideReview(input: DecideReviewInput, signal?: AbortSignal): Promise<WorkItem>
-  uploadFile(
-    input: UploadFilePayload & { workitem_id: string },
-    signal?: AbortSignal,
-  ): Promise<WorkitemFile & { size: number }>
-  readFile(input: { workitem_id: string; id: string }, signal?: AbortSignal): Promise<ReadFileResult>
-}
-
-/** Connection 失败结果里的错误形状（`ConnectionRpcFailure` 的结构子集）。 */
-export interface ClientRpcFailureLike {
-  readonly code: string
-  readonly message: string
-  readonly details?: DevCompanyFailureDetails | object
-}
-
-/** Connection unary RPC 的结果（`ConnectionRpcResult` 的结构子集）。 */
-export type ClientRpcResultLike =
-  | { readonly ok: true; readonly value: unknown }
-  | { readonly ok: false; readonly error: ClientRpcFailureLike }
-
-/** 宿主客户端 `ctx.connection` 里本层用到的面（结构子集，字段名与宿主 contract 一致）。 */
-export interface ConnectionRpcLike {
-  /**
-   * 调一个已注册逻辑 channel 的 endpoint。
-   * @param channel 绝对逻辑 channel（本包是 `/dev-company`，见 `WEB_RPC_CHANNEL`）
-   * @param endpoint channel 相对的 endpoint（本包就是方法名，如 `products.list`）
-   * @param payload channel 自有的请求负载（本包就是那个方法的入参对象）
-   * @param signal 可选的调用方取消
-   * @returns endpoint 自有的成功 / 失败结果；相关 id 留在 Connection 里
-   */
-  call(
-    channel: string,
-    endpoint: string,
-    payload: unknown,
-    signal?: AbortSignal,
-  ): Promise<ClientRpcResultLike>
-}
-
-/** 低层通道：`method` 是数据服务认领的方法名，`args` 是那个方法自己的入参对象，`signal` 透传给 Connection。 */
-export interface DevCompanyTransport {
-  call(method: string, args: unknown, signal?: AbortSignal): Promise<unknown>
+  listFiles(input: ListFilesInput, signal?: AbortSignal): Promise<WorkitemFile[]>
+  uploadFile(input: UploadFileInput, signal?: AbortSignal): Promise<UploadFileResult>
+  readFile(input: ReadFileInput, signal?: AbortSignal): Promise<ReadFileResult>
 }
 
 /** 数据通道报错：`code` 是领域错误码（`not_found` / `invalid_argument` / `aborted` / `network` / …），`field` 指得出字段时才有。 */
@@ -190,111 +148,117 @@ export function errorMessage(error: unknown): string {
   return String(error)
 }
 
+/** 宿主 `RemoteError` 失败码的包前缀（`src/web/typert-service.ts` 的 `toRemoteError` 用同一前缀）。 */
+const REMOTE_ERROR_PREFIX = 'dev-company/'
+
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'
 }
 
 /**
- * 把 Connection 的客户端 RPC 面（`ctx.connection.rpc`）包成 `DevCompanyTransport`。
- *
- * 只做三件事：把 `(method, args, signal)` 交给 `rpc.call(WEB_RPC_CHANNEL, …)`；把 `ok: false` 折成
- * `DevCompanyError`（`field` 从 `error.details.field` 来）；把传输层抛错 / 取消折成 `network` / `aborted`。
- * 信封的构造与校验是 Connection 的事，这里不再有第二份。
+ * 把 Typert Remote 的失败对象折成 `DevCompanyError`：去掉 `dev-company/` 前缀还原领域码、
+ * `details.field` 还原成 `field`；`gateway/cancelled` 折成 `aborted`；其它 `gateway/*` 原样保留。
+ * @param failure Remote 结果里的 `error`。
+ * @returns 可显示、可分支的 `DevCompanyError`。
  */
-export function createRpcTransport(rpc: ConnectionRpcLike): DevCompanyTransport {
-  return {
-    async call(method, args, signal) {
-      let result: ClientRpcResultLike
-      try {
-        result = await rpc.call(WEB_RPC_CHANNEL, method, args ?? {}, signal)
-      } catch (error) {
-        if (signal?.aborted === true || isAbortError(error)) {
-          throw new DevCompanyError('aborted', '请求已取消：' + method)
-        }
-        throw new DevCompanyError('network', '数据通道不可达：' + errorMessage(error))
-      }
-      if (result === null || typeof result !== 'object' || typeof result.ok !== 'boolean') {
-        throw new DevCompanyError('bad_result', '数据通道回了无法识别的结果')
-      }
-      if (result.ok) return result.value
-      const failure: ClientRpcFailureLike =
-        result.error !== null && typeof result.error === 'object'
-          ? result.error
-          : { code: 'unknown', message: '' }
-      const code = typeof failure.code === 'string' && failure.code.length > 0 ? failure.code : 'unknown'
-      const message =
-        typeof failure.message === 'string' && failure.message.length > 0
-          ? failure.message
-          : '请求失败（' + code + '）'
-      const details = failure.details
-      const field =
-        details !== null && typeof details === 'object'
-          ? (details as { field?: unknown }).field
-          : undefined
-      throw new DevCompanyError(code, message, typeof field === 'string' ? field : undefined)
-    },
+export function devCompanyErrorOf(failure: RemoteFailureLike): DevCompanyError {
+  const rawCode = typeof failure.code === 'string' && failure.code.length > 0 ? failure.code : 'unknown'
+  const message =
+    typeof failure.message === 'string' && failure.message.length > 0
+      ? failure.message
+      : '请求失败（' + rawCode + '）'
+  if (rawCode === 'gateway/cancelled') return new DevCompanyError('aborted', message)
+  const code = rawCode.startsWith(REMOTE_ERROR_PREFIX) ? rawCode.slice(REMOTE_ERROR_PREFIX.length) : rawCode
+  const details = failure.details
+  const field =
+    details !== null && typeof details === 'object'
+      ? (details as { field?: unknown }).field
+      : undefined
+  return new DevCompanyError(code, message, typeof field === 'string' ? field : undefined)
+}
+
+/** 一次 Remote 调用 → 领域值 / 抛 `DevCompanyError`（取消 / 传输失败 / 结果形状不对都各自折码）。 */
+async function callRemote<T>(
+  method: string,
+  invoke: () => Promise<RemoteResultLike<T>>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  let result: RemoteResultLike<T>
+  try {
+    result = await invoke()
+  } catch (error) {
+    if (signal?.aborted === true || isAbortError(error)) {
+      throw new DevCompanyError('aborted', '请求已取消：' + method)
+    }
+    throw new DevCompanyError('network', '数据通道不可达：' + errorMessage(error))
   }
+  if (result === null || typeof result !== 'object' || typeof (result as { ok?: unknown }).ok !== 'boolean') {
+    throw new DevCompanyError('bad_result', '数据通道回了无法识别的结果')
+  }
+  if (result.ok) return result.value
+  if (signal?.aborted === true) {
+    throw new DevCompanyError('aborted', '请求已取消：' + method)
+  }
+  throw devCompanyErrorOf(result.error)
 }
 
 /**
- * 把 transport 包成强类型的 `DevCompanyApi`：一个方法名对一次 `call`，回包按领域类型断言
- * （回包形状由宿主 `src/web/data-service.ts` 保证——那就是本仓的领域类型）。
+ * 把 `ctx.remote.devCompany` 命名空间包成面板用的 `DevCompanyApi`（`apply` 里 `$mount` 之后用它）。
+ * 十六个方法一一对应 `@Remote` 方法：`listProjects` / `listWorkitems` 的筛选缺省补成 `{}`（wire 字段必填），
+ * `cancelWorkitem` 把 `(id, reason?)` 收成入参对象。
+ * @param remote `ctx.remote.devCompany`（或测试 fake）。
+ * @returns 成功给值、失败抛 `DevCompanyError` 的 `DevCompanyApi`。
  */
-export function createDevCompanyApi(transport: DevCompanyTransport): DevCompanyApi {
+export function createRemoteApi(remote: DevCompanyRemoteLike): DevCompanyApi {
   return {
-    async listProducts(signal) {
-      return (await transport.call('products.list', {}, signal)) as Product[]
+    listProducts(signal) {
+      return callRemote('listProducts', () => remote.listProducts(signal), signal)
     },
-    async createProduct(input, signal) {
-      return (await transport.call('products.create', input, signal)) as Product
+    createProduct(input, signal) {
+      return callRemote('createProduct', () => remote.createProduct(input, signal), signal)
     },
-    async listProjects(filter, signal) {
-      return (await transport.call('projects.list', filter ?? {}, signal)) as Project[]
+    listProjects(filter, signal) {
+      return callRemote('listProjects', () => remote.listProjects(filter ?? {}, signal), signal)
     },
-    async createProject(input, signal) {
-      return (await transport.call('projects.create', input, signal)) as Project
+    createProject(input, signal) {
+      return callRemote('createProject', () => remote.createProject(input, signal), signal)
     },
-    async closeProject(projectId, signal) {
-      return (await transport.call('projects.close', { project_id: projectId }, signal)) as Project
+    closeProject(projectId, signal) {
+      return callRemote('closeProject', () => remote.closeProject(projectId, signal), signal)
     },
-    async listWorkitems(filter, signal) {
-      return (await transport.call('workitems.list', filter ?? {}, signal)) as WorkItem[]
+    listWorkitems(filter, signal) {
+      return callRemote('listWorkitems', () => remote.listWorkitems(filter ?? {}, signal), signal)
     },
-    async getWorkitem(id, signal) {
-      return (await transport.call('workitems.get', { id }, signal)) as WorkItem
+    getWorkitem(id, signal) {
+      return callRemote('getWorkitem', () => remote.getWorkitem(id, signal), signal)
     },
-    async createWorkitem(input, signal) {
-      return (await transport.call('workitems.create', input, signal)) as WorkItem
+    createWorkitem(input, signal) {
+      return callRemote('createWorkitem', () => remote.createWorkitem(input, signal), signal)
     },
-    async updateWorkitem(input, signal) {
-      return (await transport.call('workitems.update', input, signal)) as WorkItem
+    updateWorkitem(input, signal) {
+      return callRemote('updateWorkitem', () => remote.updateWorkitem(input, signal), signal)
     },
-    async submitWorkitem(input, signal) {
-      return (await transport.call('workitems.submit', input, signal)) as WorkItem
+    submitWorkitem(input, signal) {
+      return callRemote('submitWorkitem', () => remote.submitWorkitem(input, signal), signal)
     },
-    async cancelWorkitem(id, reason, signal) {
-      return (await transport.call(
-        'workitems.cancel',
-        { id, ...(reason === undefined ? {} : { reason }) },
-        signal,
-      )) as WorkItem
+    cancelWorkitem(id, reason, signal) {
+      const input: CancelWorkitemInput = { id, ...(reason === undefined ? {} : { reason }) }
+      return callRemote('cancelWorkitem', () => remote.cancelWorkitem(input, signal), signal)
     },
-    async listInbox(signal) {
-      return (await transport.call('reviews.list', {}, signal)) as InboxSections
+    listInbox(signal) {
+      return callRemote('listInbox', () => remote.listInbox(signal), signal)
     },
-    async decideReview(input, signal) {
-      return (await transport.call('reviews.decide', input, signal)) as WorkItem
+    decideReview(input, signal) {
+      return callRemote('decideReview', () => remote.decideReview(input, signal), signal)
     },
-    async uploadFile(input, signal) {
-      return (await transport.call('files.upload', input, signal)) as WorkitemFile & { size: number }
+    listFiles(input, signal) {
+      return callRemote('listFiles', () => remote.listFiles(input, signal), signal)
     },
-    async readFile(input, signal) {
-      return (await transport.call('files.read', input, signal)) as ReadFileResult
+    uploadFile(input, signal) {
+      return callRemote('uploadFile', () => remote.uploadFile(input, signal), signal)
+    },
+    readFile(input, signal) {
+      return callRemote('readFile', () => remote.readFile(input, signal), signal)
     },
   }
-}
-
-/** 一步到位的工厂：把宿主 `ctx.connection.rpc` 包成面板用的 api（`apply` 里用它）。 */
-export function createConnectionApi(rpc: ConnectionRpcLike): DevCompanyApi {
-  return createDevCompanyApi(createRpcTransport(rpc))
 }

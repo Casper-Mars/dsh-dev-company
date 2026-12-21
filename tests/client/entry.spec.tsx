@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 /**
- * 客户端入口（`src/client/index.tsx`）：slot 注册契约——sidebar.panellist 的「研发公司」入口 +
- * main 的 keyed 面板（同一个 PANEL_ID），数据通道走宿主通用 Connection RPC（`ctx.connection.rpc`）
- * 并经注册项的 `inject` face 注入组件。
+ * 客户端入口（`src/client/index.tsx`）：官方 Typert Remote 的挂载与槽位注册——
+ * `apply(ctx)` 先 `ctx.remote.$mount` 本包的 `/remote` 贡献，再等 `remote.devCompany` 就绪，
+ * 然后注册 `sidebar.panellist` 的「研发公司」入口与 `main` 的 keyed 面板（同一个 PANEL_ID）；
+ * 数据通道经注册项的 `inject` face 注入组件。
  */
 import React from 'react'
 import { describe, expect, it } from 'vitest'
 import { screen } from '@testing-library/react'
 import { PANEL_ID, PANEL_LABEL, PanelIcon, apply, inject } from '../../src/client/index.js'
+import type { ClientContextLike, ClientScopeLike } from '../../src/client/index.js'
 import { DevCompanyPanel } from '../../src/client/panel.js'
 import type { DevCompanyApi } from '../../src/client/api.js'
+import remoteContribution from '../../lib/typert.remote-client.js'
 import { FakeApi, makeProduct } from './fake-api.js'
 import { flush, renderNode } from './harness.js'
 
@@ -18,89 +21,139 @@ interface Registration {
   component: unknown
 }
 
-interface RpcCall {
-  channel: string
-  endpoint: string
-  payload: unknown
-  signal?: AbortSignal
-}
-
-function fakeSlots(): {
-  ctx: {
-    slots: { inject(key: string, cb: () => unknown): unknown; register(options: Record<string, unknown>, component: unknown): unknown }
-    connection: {
-      rpc: {
-        call(
-          channel: string,
-          endpoint: string,
-          payload: unknown,
-          signal?: AbortSignal,
-        ): Promise<{ ok: true; value: unknown }>
-      }
-    }
-  }
+interface FakeClient {
+  ctx: ClientContextLike
   injected: string[]
   registrations: Registration[]
-  rpcCalls: RpcCall[]
-} {
+  mounted: unknown[]
+  unmounts: number
+  disposals: number
+  waited: string[][]
+  remoteCalls: Array<{ method: string; args: unknown[] }>
+}
+
+const REMOTE_METHODS = [
+  'listProducts',
+  'createProduct',
+  'listProjects',
+  'createProject',
+  'closeProject',
+  'listWorkitems',
+  'getWorkitem',
+  'createWorkitem',
+  'updateWorkitem',
+  'submitWorkitem',
+  'cancelWorkitem',
+  'listInbox',
+  'decideReview',
+  'listFiles',
+  'uploadFile',
+  'readFile',
+] as const
+
+function fakeClient(options: { failMount?: boolean; devCompanyReady?: boolean } = {}): FakeClient {
   const injected: string[] = []
   const registrations: Registration[] = []
-  const rpcCalls: RpcCall[] = []
-  return {
-    injected,
-    registrations,
-    rpcCalls,
-    ctx: {
-      slots: {
-        inject(key, callback) {
-          injected.push(key)
-          callback()
-          return () => {}
-        },
-        register(options, component) {
-          registrations.push({ options, component })
-          return () => {}
-        },
-      },
-      connection: {
-        rpc: {
-          async call(channel, endpoint, payload, signal) {
-            rpcCalls.push({ channel, endpoint, payload, ...(signal === undefined ? {} : { signal }) })
-            return { ok: true, value: [] }
-          },
-        },
-      },
+  const mounted: unknown[] = []
+  const remoteCalls: Array<{ method: string; args: unknown[] }> = []
+  const waited: string[][] = []
+  const state = { unmounts: 0, disposals: 0 }
+  const slots = {
+    inject(key: string, callback: () => unknown): unknown {
+      injected.push(key)
+      callback()
+      return () => {}
+    },
+    register(opts: Record<string, unknown>, component: unknown): unknown {
+      registrations.push({ options: opts, component })
+      return () => {}
     },
   }
+  const devCompany: Record<string, unknown> = {}
+  for (const method of REMOTE_METHODS) {
+    devCompany[method] = (...args: unknown[]) => {
+      remoteCalls.push({ method, args })
+      return Promise.resolve({ ok: true, value: method === 'listProducts' ? [] : {} })
+    }
+  }
+  const ctx = {
+    slots,
+    remote: {
+      async $mount(contribution: unknown): Promise<() => Promise<void>> {
+        if (options.failMount === true) throw new Error('mount failed')
+        mounted.push(contribution)
+        return async () => {
+          state.unmounts += 1
+        }
+      },
+    },
+    inject(names: readonly string[], callback: (scope: ClientScopeLike) => void) {
+      waited.push([...names])
+      const ready = options.devCompanyReady ?? true
+      return {
+        dispose: async () => {
+          state.disposals += 1
+        },
+        then(onFulfilled?: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
+          if (!ready) return Promise.reject(new Error('remote.devCompany 不就绪')).then(onFulfilled, onRejected)
+          callback({
+            slots,
+            remote: { devCompany: devCompany as unknown as ClientScopeLike['remote']['devCompany'] },
+          })
+          return Promise.resolve(undefined).then(onFulfilled, onRejected)
+        },
+      }
+    },
+  }
+  return {
+    ctx: ctx as unknown as ClientContextLike,
+    injected,
+    registrations,
+    mounted,
+    waited,
+    remoteCalls,
+    get unmounts() {
+      return state.unmounts
+    },
+    get disposals() {
+      return state.disposals
+    },
+  } as FakeClient
 }
 
 describe('客户端入口 apply', () => {
-  it('要 slots 与 connection 两个服务（面板注册 + 通用 RPC 数据通道）', () => {
-    expect(inject).toEqual(['slots', 'connection'])
+  it('要 slots 与 remote 两个服务（面板注册 + Typert Remote 装配）', () => {
+    expect(inject).toEqual(['slots', 'remote'])
   })
 
-  it('注册 sidebar.panellist 入口与 main 的 keyed 面板（同一个 id/key），api 走 Connection RPC', async () => {
-    const { ctx, injected, registrations, rpcCalls } = fakeSlots()
-    apply(ctx)
-    expect(injected).toEqual(['sidebar.panellist', 'main'])
-    const sidebar = registrations.find((item) => item.options.name === 'sidebar.panellist')
+  it('先 $mount 本包的 /remote 贡献，再等 remote.devCompany 就绪并注册 sidebar.panellist 与 main', async () => {
+    const client = fakeClient()
+    const dispose = await apply(client.ctx)
+    // 挂的是本包生成的 /remote 产物（package 名 + 严格描述符）
+    expect(client.mounted).toHaveLength(1)
+    expect(client.mounted[0]).toBe(remoteContribution)
+    expect((client.mounted[0] as { package: string }).package).toBe('@casper-mars/dsh-dev-company')
+    expect((client.mounted[0] as { descriptors: unknown[] }).descriptors.length).toBe(16)
+    expect(client.waited).toEqual([['remote.devCompany']])
+    expect(client.injected).toEqual(['sidebar.panellist', 'main'])
+
+    const sidebar = client.registrations.find((item) => item.options.name === 'sidebar.panellist')
     expect(sidebar?.options.id).toBe(PANEL_ID)
     expect(PANEL_ID).toBe('dev-company')
     expect((sidebar?.options.label as () => string)()).toBe(PANEL_LABEL)
     expect(PANEL_LABEL).toBe('研发公司')
     expect(typeof sidebar?.options.order).toBe('number')
     expect(sidebar?.component).toBe(PanelIcon)
-    const main = registrations.find((item) => item.options.name === 'main')
+
+    const main = client.registrations.find((item) => item.options.name === 'main')
     expect(main?.options.key).toBe(PANEL_ID)
     expect(main?.component).toBe(DevCompanyPanel)
     const api = (main?.options.inject as () => { api: DevCompanyApi })().api
     expect(typeof api.listProducts).toBe('function')
-    // 注入进来的 api 真的打到 ctx.connection.rpc.call(channel='/dev-company', endpoint=方法名)
+    // 注入进来的 api 真的打到 ctx.remote.devCompany.<method>()（不碰任何私有 channel）
     const controller = new AbortController()
     await expect(api.listProducts(controller.signal)).resolves.toEqual([])
-    expect(rpcCalls).toEqual([
-      { channel: '/dev-company', endpoint: 'products.list', payload: {}, signal: controller.signal },
-    ])
+    expect(client.remoteCalls).toEqual([{ method: 'listProducts', args: [controller.signal] }])
     expect(Object.keys(api).sort()).toEqual(
       [
         'cancelWorkitem',
@@ -110,6 +163,7 @@ describe('客户端入口 apply', () => {
         'createWorkitem',
         'decideReview',
         'getWorkitem',
+        'listFiles',
         'listInbox',
         'listProducts',
         'listProjects',
@@ -120,6 +174,27 @@ describe('客户端入口 apply', () => {
         'uploadFile',
       ].sort(),
     )
+
+    // 撤销：先撤面板注册（dispose fork），再撤 Remote 贡献
+    await dispose()
+    expect(client.disposals).toBe(1)
+    expect(client.unmounts).toBe(1)
+  })
+
+  it('$mount 失败：apply 抛错、不注册任何 slot、不撤回不存在的挂载', async () => {
+    const client = fakeClient({ failMount: true })
+    await expect(apply(client.ctx)).rejects.toThrow('mount failed')
+    expect(client.registrations).toEqual([])
+    expect(client.waited).toEqual([])
+    expect(client.unmounts).toBe(0)
+  })
+
+  it('remote.devCompany 没就绪：dispose fork 并把挂好的 Remote 贡献撤掉，再抛出', async () => {
+    const client = fakeClient({ devCompanyReady: false })
+    await expect(apply(client.ctx)).rejects.toThrow('remote.devCompany 不就绪')
+    expect(client.registrations).toEqual([])
+    expect(client.disposals).toBe(1)
+    expect(client.unmounts).toBe(1)
   })
 
   it('侧栏图标渲染成 svg（size 由侧栏传入）', () => {

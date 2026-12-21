@@ -152,3 +152,6 @@ vite.config.ts.timestamp-*
 dist/
 dist-server/
 dist-client/
+# Typert 生成产物（lib/）与生成脚手架（.typert-workspace/）：都由 pnpm generate:typert 产出
+/lib/
+.typert-workspace/

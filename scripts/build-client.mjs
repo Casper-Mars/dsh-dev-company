@@ -33,10 +33,12 @@ export const DEFAULT_OUTFILE = 'dist-client/client.js'
 export const CLIENT_ENTRY = 'src/client/index.tsx'
 
 /**
- * 共享平台模块表里本包用到的模块：只 require `react`（JSX 用 classic 变换 → `React.createElement`，
- * 不依赖 `react/jsx-runtime`）；`react-dom` 等留给需要它的包，这里不引。
+ * 共享平台模块表（`PLATFORM_MODULES`）里本包用到的模块：`react`（JSX 用 classic 变换 → `React.createElement`，
+ * 不依赖 `react/jsx-runtime`）与 `zod`（生成的 `/remote` 产物与它 bundle 进来的 `remote-info` 用 zod 做 codec；
+ * zod 在平台表里，不打进包，免得出现第二份 zod）。
+ * `@deepseek-ai/dsh-typert-protocol/remote-info` 不在平台表里，按官方 client 包的做法内联进 bundle。
  */
-export const CLIENT_EXTERNALS = ['react']
+export const CLIENT_EXTERNALS = ['react', 'zod']
 
 /** 读 package.json 的 `name`（模块系统按它归并这个 bundle）。 */
 export function readPackageName(root = repoRoot) {
