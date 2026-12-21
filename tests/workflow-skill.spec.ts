@@ -91,7 +91,7 @@ describe('dev-company-workflow Skill', () => {
     ] as const
     for (const [role, persona] of personas) {
       expect(persona, `${role} persona 缺少流程蓝图章节`).toContain('## 流程蓝图与交接对象')
-      for (const token of ['需求（`pm`）', '技术方案', 'UI/UX', '`dev`', '`human`', 'dev-company-workflow']) {
+      for (const token of ['需求（`pm`）', '技术方案', 'UI/UX', '需求 → UI/UX → 技术方案', '需求 → 技术方案 → UI/UX', '`dev`', '`human`', 'dev-company-workflow']) {
         expect(persona, `${role} persona 缺少流程/交接对象：${token}`).toContain(token)
       }
     }
