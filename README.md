@@ -88,4 +88,6 @@ pnpm verify      # generate:typert → typecheck → test → build → verify:i
 
 ## 发布
 
-推 main 后由 `.github/workflows/publish-npm.yml` 发布到 GitHub Packages。
+推 main 后由 `.github/workflows/publish-npm.yml` 发布到 GitHub Packages；版本已存在则跳过。
+
+预发布分支（`v2`）不并入 main：在 `v2` 上改 `package.json` 的 `version` 提交后，手工打 `v<version>` 标签并 `gh release create` 挂上 `npm pack` 的 tarball，再用 `gh workflow run publish-npm.yml --ref v2` 把同一版本发到 GitHub Packages。
