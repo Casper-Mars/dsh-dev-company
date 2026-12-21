@@ -27,35 +27,31 @@ describe('dev-company-workflow Skill', () => {
     expect(description).not.toMatch(/workitem_[a-z]+/)
     expect(description).toContain('工作交接与流转')
     expect(description).toContain('接到 issue')
+    expect(description).not.toContain('CTO')
+    expect(description).not.toContain('PM')
   })
 
-  it('步骤可执行：看单 → 判起点 → 做事 → 决定下一站 → 写交接 → 提交即停', () => {
+  it('步骤可执行：看单 → 做事 → 决定下一站 → 写交接 → 提交即停', () => {
     for (const token of [
       '### 1. 先看单，再动手',
-      '### 2. 判断入口与起点',
-      '### 3. 用自己的专业能力完成这一单',
-      '### 4. 决定下一步交给谁',
-      '### 5. 把交接写清楚再提交',
-      '### 6. 交完就停',
+      '### 2. 用自己的专业能力完成这一单',
+      '### 3. 决定下一步交给谁',
+      '### 4. 把交接写清楚再提交',
+      '### 5. 交完就停',
     ]) {
       expect(BODY, `缺少步骤：${token}`).toContain(token)
     }
   })
 
-  it('入口与流转规则：CTO/maintainer、修复/需求/设计/开发与阻塞', () => {
-    for (const token of [
-      'maintainer',
-      '修复工单',
-      '需求工单',
-      '方案工单',
-      '拆解工单',
-      '设计工单',
-      '开发工单',
-      'blocked_by',
-      'subagent',
-      'dev-dispatch-contract',
-    ]) {
-      expect(BODY, `缺少流转规则：${token}`).toContain(token)
+  it('通用流转操作：阻塞、下游工单、问人、人审', () => {
+    for (const token of ['blocked_by', 'workitem_create', 'to="human"', 'requires_review', 'in_review']) {
+      expect(BODY, `缺少流转操作：${token}`).toContain(token)
+    }
+  })
+
+  it('是通用 Skill：正文不耦合具体角色与入口分工（分工写在 persona）', () => {
+    for (const roleName of ['CTO', 'PM', 'UIUX', 'Dev Leader', 'maintainer', 'subagent', 'dev-dispatch-contract']) {
+      expect(BODY, `通用 Skill 不应耦合角色/入口：${roleName}`).not.toContain(roleName)
     }
   })
 

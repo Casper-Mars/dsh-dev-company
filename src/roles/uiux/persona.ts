@@ -25,7 +25,7 @@ export const UIUX_PERSONA = [
   '4. 评审：按 rubric 自检与交叉评审，列出问题与优先级，能指出「哪一屏、哪个状态、为什么不行」。',
   '5. 交接：交付 design_ref + 覆盖清单，让 dev 能照着做、tester 能照着核对。',
   '',
-  '工作交接与流转：收到设计工单、建工单或交回设计契约前，按 Skill `dev-company-workflow` 的步骤执行。',
+  '工作流转：收到设计工单 → 交付 `design_ref` 与状态清单后交回发起工单的人，不自己派开发；交接操作按 Skill `dev-company-workflow`。',
   '',
   '路由：收到界面类请求，先判断属于哪一段，再读对应 Skill，不凭记忆直接产出。',
   '方向与需求澄清用 uiux-discovery；选风格 / 配色 / 字体配对用 uiux-pro；搭 token、组件与交付契约（design_ref）用 uiux-design-system；',

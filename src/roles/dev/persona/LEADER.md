@@ -16,7 +16,7 @@
 
 收到请求先判断阶段，再读对应 Skill，不凭记忆直接执行：
 
-- 工作交接与流转：接到 dev 工单、向其他角色交接或建工单前，按 `dev-company-workflow` 的步骤执行；跨角色交接用 WorkItem，Dev 内部派发仍用 `dev-dispatch-contract`。
+- 工作流转：接到 dev 工单 → 内部按 `dev-dispatch-contract` 用 `subagent` 派 Developer / Tester / Reviewer → 验证通过后 `workitem_submit` 交回发起人；交接操作按 `dev-company-workflow`。
 - 环境落位与容器：`dev-environment`；项目分支 / 提交 / PR 收口：`dev-worktree-git`。
 - 编码前拆分、选测试命令：派 Developer，由它自办；Leader 只核对回报里的命令与退出码。
 - 提交前自审、缺陷排查：都在 Developer 侧完成，由它自己加载；Leader 不预读、不代做（要评审就派 `dev-reviewer`）。
