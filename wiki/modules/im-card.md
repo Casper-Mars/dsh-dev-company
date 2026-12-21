@@ -19,7 +19,8 @@
 - **卡片布局**（`renderReviewCard` / `renderClosedCard`，与原生审核卡片同口径）：未关单蓝色头；标题是工单标题（**不显示 id**，空标题退回项目名 / 卡类型）；副标题 `<项目名> · 交付验收`；正文 `已等待 X · 提交`，有上次打回带 `上次打回：…`（截 80 字；工单 `reason` 是系统失败原因 `lease_expired` / `dispatch_failed` 时标签换成「上次失败」），产物按传入顺序一行一个（`N. 标题` 降级为文件名，有链接写 `N. [标题](url)`，标题做 markdown 转义并折叠换行）；表单 `gate_form`：`reason` 输入框（placeholder「打回理由（通过可留空）」）+「验收通过」primary /「打回」danger 两个 submit 按钮（按钮 name 是 `approve` / `reject`）；底部灰色小字 `工单 <id>`。终态卡片：灰色头、去表单、正文 `处理结果：已处理` + 链接。渲染完自检组件 name 非空且唯一（防飞书 200530）与整卡 ≤ 30KB（`REVIEW_CARD_MAX_BYTES`），超了抛 `ImCardError`。
 - **回调**（`createCardActionHandler`）：校验群白名单 → 校验按钮 → 按 `message_id` 在 `im_card` 找工单 → 调**同一份** `decide`（`src/runtime/review.ts`，`decided_by = human:feishu:<open_id>`）→ 翻 toast。表单值是不可信输入（`ImCardAction.form` 值是 `unknown`），**原样**交给 `decide` 的 reason 校验，不在回调里吞成空串。回调**永不抛错**：未授权群「无权操作这张卡片」、未知按钮「未知的操作」、找不到卡 / 缺 open_id「该卡片已失效，请回 Web 查看」、打回缺 reason「打回必须填写理由」、通过路径 reason 非字符串按参数错误原文提示、工单已不在 `in_review`「该事项已处理，无需重复操作」、其余 error「平台暂时不可用，请稍后重试」。**幂等不靠动作日志表**（store 只有 `im_card` / `gate_decisions`）：重复点击撞审核决定的状态门，不会多写决定、不会重复唤醒；唤醒仍由 decide 里的注入钩子触发。
 - **失败分两层**：**读层失败**（`workitem_list` / `workitem_get` 非 not_found / `listImCards` / 项目名解析 / 数据库异常）整轮放弃、`tick` reject，由接线层告警与下一轮重试（读不准就别继续发 / 关卡）；**单张失败**（链接解析 / 渲染 / 发卡 / patch / 关单）只影响那一张：warn 并记 `skipped`，那张下一轮再试，旧卡保持原样，不打断同轮其它卡。产物链接由 `resolveLinks` 注入，缺省把 outputs 降级成文件名（url 为空）。
-- **Leader 追认已写回方案**（2026-12-20，非人工拍板）：指纹、候选窗口、单飞与失败分层、回调幂等与提示、投影 version 与终态文案（含「上次失败」标签）——完整条目在 `docs/tech-design-workitem-v1.6.md` §5.1 / §3 / §5.3，本页只留结论。**本卡没接的**：文档导入（`doc_folder_token` / 每材料 2 次）与定时器 / 真实飞书客户端 / `im` 配置接线（归接线卡；`tick` 由接线层打）。事实源在 `src/im/`、`src/store/im-card-rows.ts` 与 `tests/im-card.spec.ts`。
+- **Leader 追认已写回方案**（2026-12-20，非人工拍板）：指纹、候选窗口、单飞与失败分层、回调幂等与提示、投影 version 与终态文案（含「上次失败」标签）——完整条目在 `docs/tech-design-workitem-v1.6.md` §5.1 / §3 / §5.3，本页只留结论。事实源在 `src/im/`、`src/store/im-card-rows.ts` 与 `tests/im-card.spec.ts`。
+- **接线已由 dev09 落（见 `modules/wiring`）**：`im.enabled=true` 时接线层建 `createReviewCardPoller`（`config` = `allowedChatIds` + `maxCards`、`resolveProjectName` 注入读项目表）与 `createCardActionHandler`（`decide` 用同一份），出站走 `src/im/feishu.ts` 的 `createFeishuMessenger`：发卡 / patch 两个动作，**每次调用自带超时**（`AbortController` + 定时器，缺省 10s），token 按 `expire` 缓存，传输层 `fetchImpl` 可注入（单测不连真网络）；卡片轮询只挂**一个** `setInterval`（`im.poll_interval`），`tick` 不叠加。**Webhook 路由本卡没接（登记为遗留，归下一卡）**：宿主对插件**公开**了 `ctx.webServer.register({ kind: 'exact' | 'prefix', path, handler | resource })`（`@deepseek-ai/dsh-host-webserver`，官方 web 组合里已挂它）——不是「没有 seam」而是「路由 + 飞书事件解析归下一卡」；`cardActionHandler` 挂在 `ctx.devCompany` 上，由外部把飞书事件翻成 `ImCardAction` 后调它——集成用例就是这么 mock 的。**仍未做的**：文档导入（`doc_folder_token` / 每材料 2 次，只留配置位）。集成用例：`tests/integration/feishu-callback.spec.ts`（发卡 → 回调 → gate_decisions → 唤醒）。
 
 ## 锚点
 
@@ -38,6 +39,8 @@
 - `src/im/types.ts#ImCardMessenger` — 注入的出站卡片通道（发卡 / 改卡）
 - `src/im/types.ts#ImCardAction` — 一次卡片回调的最小形状（form 值为不可信输入）
 - `src/im/types.ts#ImCardConfig` — 注入的配置（allowedChatIds / maxCards）
+- `src/im/feishu.ts#createFeishuMessenger` — 出站客户端（发卡 / patch，自带超时、token 缓存、传输层可注入）
+- `wiki/modules/wiring.md` — 接线层：poller / 回调 / 出站客户端怎么建，定时器只挂一个
 - `src/store/im-card-rows.ts#upsertImCard` — im_card 整行 upsert（重新提交后换 message_id、清 closed_at）
 - `src/store/im-card-rows.ts#findImCardByMessageId` — 回调按 message_id 找工单
 - `src/store/im-card-rows.ts#closeImCard` — 关单写 closed_at

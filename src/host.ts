@@ -1,11 +1,17 @@
 /**
- * 宿主层插件 `dev-domain`：只做一件事 —— 把 dev 角色会话的权限预设切到
- * `danger-full-access`。persona 与 Skill 全部在 preset 层注册。
+ * 宿主层插件 `dev-domain` 做两件事：
  *
- * 权限是会话级状态、不是 preset 组合的一部分，所以必须留在宿主层。
+ * 1. **权限切换**：把 dev 角色会话的权限预设切到 `danger-full-access`（persona 与 Skill 全部在
+ *    preset 层注册；权限是会话级状态、不是 preset 组合的一部分，所以必须留在宿主层）；
+ * 2. **WorkItem 接线（dev09）**：读 `config`（方案 §5.2 的 `rolePreset` / `lease_ttl` /
+ *    `max_attempts` / `im` / 文件与 store 路径）、把 runtime / 调度器 / 审核决定器 / 卡片轮询器 /
+ *    Typert 服务各装**一个**实例（`src/wiring.ts` 的 `wireDevCompany`）。
+ *
+ * 配置有可读错误时**不静默跳过、也不让宿主启动失败**：warn 一行、WorkItem 接线不启用，权限切换照常。
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { createDomainLogger, peekService, readService, type DomainLogger } from './plugin.js'
+import { DEV_COMPANY_STACK_KEY, wireDevCompany, type DevCompanyStack } from './wiring.js'
 
 export const name = 'dev-domain'
 
@@ -152,7 +158,36 @@ class LeaderPermissionSwitcher {
   }
 }
 
-export function apply(ctx: Context): void {
+/**
+ * 把接线栈挂到 ctx 上：提供 `ctx.devCompany` 服务，并在插件卸载时拆卸（停定时器、反注册工具、关库、清守卫）。
+ *
+ * `ctx.provide` / `ctx.effect` 都是 Cordis `Context` 的正式成员（类型见 `@deepseek-ai/cordis`），
+ * 这里直接用，不做鸭子类型探测——替身只留在测试里。
+ */
+function installStack(ctx: Context, stack: DevCompanyStack, logger: DomainLogger): void {
+  ctx.provide(DEV_COMPANY_STACK_KEY, stack)
+  ctx.effect(
+    () => () => {
+      void stack.dispose().catch((error: unknown) => {
+        logger.warn('拆卸 WorkItem 接线栈失败', error)
+      })
+    },
+    'dev-domain:workitem-wiring',
+  )
+}
+
+/**
+ * 宿主插件入口。
+ *
+ * 权限切换那半段**同步**装好（不依赖任何异步服务）；WorkItem 接线那半段是 async 的——要等宿主
+ * `workspaceRegistry` 初始化为它才去解析工作区根（见 `src/wiring.ts#resolveWorkspaceRoot`）。
+ * 返回的 Promise **不 reject**：配置错 / 等不到工作区 / 装配失败都只 warn，宿主照常启动。
+ *
+ * @param ctx 宿主 Context。
+ * @param config `cordis.patch.yml` 里 `dev-domain` 那一行的 `config`（缺省按全默认；见 `src/config.ts`）。
+ * @returns 接线装好（或明确降级）后 resolve 的 Promise。
+ */
+export function apply(ctx: Context, config?: unknown): Promise<void> {
   const logger = createDomainLogger(readService(ctx, 'logger'), 'dev-domain')
   const switcher = new LeaderPermissionSwitcher(ctx, logger)
   const events = ctx as unknown as AgentEventContext
@@ -165,4 +200,25 @@ export function apply(ctx: Context): void {
   }, 'dev-domain:permission-preset')
 
   switcher.installExisting()
+
+  // WorkItem 接线（配置错误 / 装配失败都只 warn：宿主照常启动，权限切换不受影响）
+  return wireDevCompany(ctx, config, logger).then(
+    async (stack) => {
+      if (stack === undefined) return
+      try {
+        installStack(ctx, stack, logger)
+      } catch (error) {
+        // 插件 fiber 在这段等待（最多等 workspaceRegistry 2s）里被卸载时，ctx.provide / ctx.effect 会抛
+        // INACTIVE_EFFECT：这时栈还没挂上 ctx，**没有人**会来 dispose 它（库连接、六个工具注册、定时器、
+        // 一次性构造守卫都会留着）。这里自己拆干净再 warn——dispose 是幂等的，重复调用无害。
+        logger.warn('接线栈挂到 ctx 上失败（插件已卸载？），已自行拆卸', error)
+        await stack.dispose().catch((disposeError: unknown) => {
+          logger.warn('拆卸 WorkItem 接线栈失败', disposeError)
+        })
+      }
+    },
+    (error: unknown) => {
+      logger.warn('WorkItem 接线失败，本次未启用', error)
+    },
+  )
 }

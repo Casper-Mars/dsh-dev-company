@@ -67,6 +67,11 @@ export interface DevCompanyDataServiceDeps {
   reviewDecider: ReviewDecider
   /** 文件服务；缺省按默认 `filesDir` 建一个（接线卡注入工作区根下的实例）。 */
   files?: LocalFileService
+  /**
+   * 新建工单的 `max_attempts`（方案 §5.2 的 `max_attempts` 配置，接线层注入）；缺省 3。
+   * 只透传给本服务内部那份 `createWorkitemTools`，不改工单的其它字段与既有口径。
+   */
+  maxAttempts?: number
   /** 时钟；缺省 `() => new Date()`。 */
   now?: () => Date
   /** 工单 id 生成器；缺省 `w_<uuid>`。 */
@@ -277,6 +282,7 @@ export function createDevCompanyDataService(deps: DevCompanyDataServiceDeps): De
     from: WEB_ACTOR,
     now,
     nextId: () => pendingWorkitemId ?? nextWorkitemId(),
+    ...(deps.maxAttempts === undefined ? {} : { maxAttempts: deps.maxAttempts }),
   })
   const products = createProductProjectTools({ db, now })
   const fileTools = createFilesTools({ db, files, nextId: nextFileId })

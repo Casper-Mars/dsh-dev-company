@@ -115,6 +115,7 @@
     "typecheck": "node scripts/generate-typert.mjs && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.client-tests.json --noEmit",
     "test": "node scripts/generate-typert.mjs && vitest run",
     "verify:install": "node scripts/verify-install.mjs",
+    "verify": "node scripts/verify.mjs",
     "lint:wiki": "node scripts/lint-wiki.mjs",
     "clean": "rm -rf dist dist-server dist-client lib .typert-workspace",
     "prepublishOnly": "pnpm build",

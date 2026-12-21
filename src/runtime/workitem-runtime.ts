@@ -90,6 +90,11 @@ export interface WorkitemRuntimeDeps {
   nextLeaseId?: () => string
   /** lease 时长（毫秒）；缺省 60_000（方案 §5.2 的 `lease_ttl: 60s`），上界 24h（`MAX_LEASE_TTL_MS`），超界报 `invalid_argument` / `field = 'lease_ttl'`。 */
   leaseTtlMs?: number
+  /**
+   * 新建工单的 `max_attempts`（方案 §5.2 的 `max_attempts: 3` 配置，由接线层注入）；缺省 3。
+   * 透传给 `createWorkitemTools`——回收 / 释放分支读的是工单行上的 `max_attempts`，只有**新落库**的工单吃这份配置。
+   */
+  maxAttempts?: number
   /** 会话是否 live 的探针；缺省永远 false（不续租，过期后由回收处理）。 */
   isSessionLive?: SessionLiveProbe
 }
@@ -173,6 +178,8 @@ export function createWorkitemRuntime(deps: WorkitemRuntimeDeps): WorkitemRuntim
     from: deps.from,
     now: deps.now,
     nextId: deps.nextId,
+    // max_attempts 的校验与缺省在工具层一份（这里只透传，不复制一份判定）
+    ...(deps.maxAttempts === undefined ? {} : { maxAttempts: deps.maxAttempts }),
   })
   const queue = new SerialQueue()
 
