@@ -38,6 +38,8 @@ export {
 export {
   AGENT_ACTOR_PREFIX,
   WORKITEM_TOOL_NAMES,
+  PRODUCT_PROJECT_TOOL_NAMES,
+  createProductProjectToolDefinitions,
   createWorkitemToolDefinitions,
   currentToolActor,
 } from './tools/agent-tools.js'

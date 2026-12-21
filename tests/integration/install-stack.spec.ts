@@ -1,7 +1,7 @@
 /**
  * 「插件 fiber 在等 workspaceRegistry 的那 ≤2s 窗口里被卸载」这条路径：
  * `installStack` 在 `await` 之后才跑，此时 `ctx.provide` / `ctx.effect` 会抛 `INACTIVE_EFFECT`——
- * 栈还没挂上 ctx，**没有人**会来 dispose 它（库连接、六个工具注册、定时器、一次性构造守卫都会留着）。
+ * 栈还没挂上 ctx，**没有人**会来 dispose 它（库连接、11 个工具注册、定时器、一次性构造守卫都会留着）。
  * 修法：`installStack` 失败时自己 `dispose` 干净（`dispose` 幂等），再 warn 一行。
  *
  * 用**手写的 ctx 替身**（只在测试里）：`provide` 记下栈再抛（正好读出被丢下的那份栈去断言），
@@ -91,16 +91,16 @@ describe('插件卸载与接线挂载的竞态', () => {
     expect(text).toContain('接线栈挂到 ctx 上失败')
     expect(text).toContain('已自行拆卸')
 
-    // 被丢下的那份栈：确实进过 build（六个工具已注册），现在必须已经 dispose
+    // 被丢下的那份栈：确实进过 build（11 个工具已注册），现在必须已经 dispose
     expect(provided).toHaveLength(1)
     const stack = provided[0]!.value as DevCompanyStack
     stacks.push(stack)
     expect(stack).toBeDefined()
     // 库连接已关（dispose 关的；没有 dispose 的话这里还能查到 1）
     expect(() => stack.db.prepare('SELECT 1 AS one').get()).toThrow()
-    // 六个工具注册已回滚（dispose 里的 rollbackTools）
+    // 11 个工具注册已回滚（dispose 里的 rollbackTools）
     expect(registered).toEqual([])
-    expect(stack.registeredTools).toHaveLength(6)
+    expect(stack.registeredTools).toHaveLength(11)
   })
 
   it('dispose 后守卫清空：下一次接线不被「已经有一个实例在跑」拦住', async () => {
@@ -139,7 +139,7 @@ describe('插件卸载与接线挂载的竞态', () => {
 })
 
 describe('建栈中途抛错的回滚', () => {
-  it('工具注册之后的步骤抛错：已注册的六个工具被回滚、库关掉、守卫不留假状态', async () => {
+  it('工具注册之后的步骤抛错：已注册的11 个工具被回滚、库关掉、守卫不留假状态', async () => {
     const ws = makeWorkspace()
     workspaces.push(ws)
     const host = createFakeHost()
@@ -176,7 +176,7 @@ describe('建栈中途抛错的回滚', () => {
     } finally {
       globalThis.setInterval = originalSetInterval
     }
-    // 回滚：六个工具的注册都撤了（不留孤儿注册）
+    // 回滚：11 个工具的注册都撤了（不留孤儿注册）
     expect(registered).toEqual([])
     // 守卫没被置位：下一次建栈不被拦住
     expect(activeWiring(), '建栈失败却留下了守卫').toBeNull()
