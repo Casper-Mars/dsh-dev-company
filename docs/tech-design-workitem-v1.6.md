@@ -134,7 +134,7 @@ stateDiagram-v2
 | `#/inbox` | 收件箱（待审核 / 待我处理） |
 
 - 页面只做展示与提交；状态机、调度、审核决定在 runtime（Host）。
-- 读取全部走 Typert Remote；写操作成功后立即刷新（列表失败保留上次数据 + 错误条）。
+- 数据通道（**Leader 裁定，2026-12-21，非人工拍板**）：读取与写入都走宿主的**通用逻辑 RPC 通道**，不用 Typert Remote、也不用自造的 Fetch 信封——宿主 `ctx.connection.rpc.handle('/dev-company', handler)`、客户端 `ctx.connection.rpc.call('/dev-company', <方法名>, <入参>, signal)`，`endpoint` 即 §4.8 清单里的方法名；物理路由 / 认证信任 / 请求与响应信封 / `signal` 取消 / `peer` 都由 Connection 提供。为什么不用 Typert：第三方包不在仓库内生成器的产出线上，产不出 Client 接受的严格描述符；为什么不自己定 Fetch 信封：宿主已有通用 RPC，信封、信任、取消都现成，再自造一层就多一份需要维护的正文与漂移面。写操作成功后立即刷新（列表失败保留上次数据 + 错误条）；客户端把 `AbortSignal` 透传到 `rpc.call`，切页 / 卸载即取消在途请求。
 - 人身份固定为 `human:web`（硬编码）；不登录。
 
 ### 4.2 产品列表 `#/products`

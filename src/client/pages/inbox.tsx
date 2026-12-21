@@ -5,20 +5,22 @@
  * - 待审核：`requires_review` 且 `in_review` 的 WorkItem —— 行内通过 / 驳回（驳回 reason 必填）；
  * - 待我处理：`to = human:web` 且 `state in (queued, working)` 的 WorkItem —— 点进详情提交输出。
  *
+ * 行内的通过 / 驳回用的是详情页、看板卡片同一套表单（`src/client/review-actions.tsx`：reason 必填、
+ * 成功后 `onDone` 立即刷新、失败保留输入）；失败还会 `onError` 到页面顶部挂一条错误条。
  * 点行 / 点标题进详情（详情路由要 projectId，取工单自己的 `project_id`）。
- * 空态：单个区块空显示一行文案；两个区块都空显示整块空态。写失败挂页面顶部错误条，不丢驳回输入。
+ * 空态：单个区块空显示一行文案；两个区块都空显示整块空态。
  */
 import React, { useState } from 'react'
 import type { WorkItem } from '../api.js'
-import { errorMessage } from '../api.js'
 import { ErrorBar, EmptyState, PageHeader, Skeleton, StateBadge, formatTime, styles } from '../components.js'
 import type { PageProps } from '../nav.js'
+import { ApproveRejectForm, reviewTestIds } from '../review-actions.js'
 import { useResource } from '../use-resource.js'
 import { sortByCreatedAsc } from '../workitem-helpers.js'
 
 /** 收件箱页。 */
 export function InboxPage({ api, navigate }: PageProps): JSX.Element {
-  const resource = useResource(() => api.listInbox(), [api])
+  const resource = useResource((signal) => api.listInbox(signal), [api])
   const [actionError, setActionError] = useState<string | null>(null)
   const data = resource.data
   const openDetail = (workitem: WorkItem): void =>
@@ -51,9 +53,11 @@ export function InboxPage({ api, navigate }: PageProps): JSX.Element {
               items={sortByCreatedAsc(data.await_review)}
               onOpen={openDetail}
               renderActions={(workitem) => (
-                <AwaitReviewActions
+                <ApproveRejectForm
                   api={api}
                   workitem={workitem}
+                  testIds={reviewTestIds('inbox-', workitem.id)}
+                  align="flex-end"
                   onDone={resource.reload}
                   onError={setActionError}
                 />
@@ -127,111 +131,5 @@ function InboxSection({
         ))
       )}
     </section>
-  )
-}
-
-/** 待审核行的行内通过 / 驳回（驳回要展开 reason，必填；失败保留输入与错误提示）。 */
-export function AwaitReviewActions({
-  api,
-  workitem,
-  onDone,
-  onError,
-}: {
-  api: PageProps['api']
-  workitem: WorkItem
-  onDone: () => void
-  onError: (message: string | null) => void
-}): JSX.Element {
-  const [showReject, setShowReject] = useState(false)
-  const [reason, setReason] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const decide = async (decision: 'approve' | 'reject'): Promise<void> => {
-    if (decision === 'reject' && reason.trim().length === 0) {
-      setError('驳回必须填写原因（reason）')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    onError(null)
-    try {
-      await api.decideReview({
-        workitem_id: workitem.id,
-        decision,
-        ...(decision === 'reject' ? { reason: reason.trim() } : {}),
-      })
-      setReason('')
-      setShowReject(false)
-      onDone()
-    } catch (caught) {
-      const message = '审核失败：' + errorMessage(caught)
-      setError(message)
-      onError(message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end' }}>
-      <div style={styles.row}>
-        <button
-          type="button"
-          style={styles.buttonPrimary}
-          data-testid={'inbox-approve-' + workitem.id}
-          disabled={busy}
-          onClick={() => {
-            void decide('approve')
-          }}
-        >
-          通过
-        </button>
-        <button
-          type="button"
-          style={styles.buttonDanger}
-          data-testid={'inbox-reject-' + workitem.id}
-          disabled={busy}
-          onClick={() => {
-            setError(null)
-            setShowReject(true)
-          }}
-        >
-          驳回
-        </button>
-      </div>
-      {showReject ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-end' }}>
-          <textarea
-            aria-label={'reject-reason-' + workitem.id}
-            style={{ ...styles.textarea, minWidth: '220px' }}
-            placeholder="驳回原因（必填）"
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-          <div style={styles.row}>
-            <button
-              type="button"
-              style={styles.buttonDanger}
-              data-testid={'inbox-confirm-reject-' + workitem.id}
-              disabled={busy}
-              onClick={() => {
-                void decide('reject')
-              }}
-            >
-              确认驳回
-            </button>
-            <button type="button" style={styles.button} onClick={() => setShowReject(false)}>
-              取消
-            </button>
-          </div>
-        </div>
-      ) : null}
-      {error === null ? null : (
-        <div role="alert" data-testid={'inbox-error-' + workitem.id} style={{ color: '#b91c1c', fontSize: '12px' }}>
-          {error}
-        </div>
-      )}
-    </div>
   )
 }

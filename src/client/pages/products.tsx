@@ -53,8 +53,11 @@ export function validateProductForm(form: ProductFormState): Record<string, stri
 export function ProductsPage({ api, navigate }: PageProps): JSX.Element {
   const [creating, setCreating] = useState(false)
   const resource = useResource(
-    async () => {
-      const [products, projects] = await Promise.all([api.listProducts(), api.listProjects()])
+    async (signal) => {
+      const [products, projects] = await Promise.all([
+        api.listProducts(signal),
+        api.listProjects(undefined, signal),
+      ])
       return { products, projects }
     },
     [api],

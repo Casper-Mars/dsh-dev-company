@@ -182,8 +182,15 @@ export function verifyInstall({ skillsRoot, source = 'package' }) {
 /** 客户端接线检查的产物相对路径（与 `package.json` 的 `exports["./client"]` 对齐）。 */
 export const CLIENT_BUNDLE_EXPORT = './dist-client/client.js'
 
-/** `dsh.client.inject` 里必须列出的宿主客户端包（面板注册 `sidebar.panellist` 与 `main` 用到的两个）。 */
-export const CLIENT_REQUIRED_INJECT = ['@deepseek-ai/dsh-client-ui-layout', '@deepseek-ai/dsh-client-ui-sidebar']
+/**
+ * `dsh.client.inject` 里必须列出的宿主客户端包：
+ * `connection`（通用 RPC 数据通道 `ctx.connection.rpc`）+ `ui-layout` / `ui-sidebar`（`main` 与 `sidebar.panellist` 的声明者）。
+ */
+export const CLIENT_REQUIRED_INJECT = [
+  '@deepseek-ai/dsh-client-connection',
+  '@deepseek-ai/dsh-client-ui-layout',
+  '@deepseek-ai/dsh-client-ui-sidebar',
+]
 
 function clientCheck(kind, name, file, reason) {
   return { kind, name, path: file, ok: reason === '', reason }

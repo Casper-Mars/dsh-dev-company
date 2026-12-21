@@ -1,67 +1,154 @@
 /**
- * 客户端数据层（`src/client/api.ts`）：信封解包、HTTP transport、十六个方法名与入参。
+ * 客户端数据层（`src/client/api.ts`）：走宿主**通用 Connection RPC 通道**（方案 §4.1 的 Leader 裁定，2026-12-21）
+ * ——transport 只调 `rpc.call(channel, endpoint, payload, signal)`，信封解包不再由本包做。
  *
- * 重点断言两条卡片口径：
- * - 写操作的 actor 不由客户端传（`from` / `decided_by` 不出现在 payload 里，宿主写死成 `human:web`）；
- * - transport 只打 `<base>api/dev-company/rpc`，body 是 `{ method, args }`，同源 cookie 必须带。
+ * 重点断言：
+ * - 通道名只有一处正文（`src/web/protocol.ts#WEB_RPC_CHANNEL`），`api.ts` 不再自带路径常量 / 信封解析；
+ * - 失败结果 `{ ok: false, error: { code, message, details.field } }` → `DevCompanyError`；传输抛错 → `network`；
+ *   `AbortSignal` 中止 → `aborted`，并原样透传进 `rpc.call`；
+ * - 十六个方法名与入参；写操作的 payload 里没有 `from` / `decided_by`（actor 由宿主写死 `human:web`）。
  */
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
   DevCompanyError,
   WEB_ACTOR,
-  WEB_RPC_ROUTE,
+  WEB_RPC_CHANNEL,
+  createConnectionApi,
   createDevCompanyApi,
-  createDefaultApi,
-  createHttpTransport,
+  createRpcTransport,
   errorMessage,
-  unwrapEnvelope,
+  type ClientRpcResultLike,
+  type ConnectionRpcLike,
   type DevCompanyTransport,
 } from '../../src/client/api.js'
+import { WEB_RPC_CHANNEL as HOST_CHANNEL } from '../../src/web/protocol.js'
 
-function recordingTransport(): { transport: DevCompanyTransport; calls: Array<{ method: string; args: unknown }> } {
-  const calls: Array<{ method: string; args: unknown }> = []
+function recordingRpc(value: unknown = { echo: 'ok' }): {
+  rpc: ConnectionRpcLike
+  calls: Array<{ channel: string; endpoint: string; payload: unknown; signal?: AbortSignal }>
+} {
+  const calls: Array<{ channel: string; endpoint: string; payload: unknown; signal?: AbortSignal }> = []
   return {
     calls,
-    transport: {
-      async call(method, args) {
-        calls.push({ method, args })
-        return { echo: method }
+    rpc: {
+      async call(channel, endpoint, payload, signal) {
+        calls.push({ channel, endpoint, payload, ...(signal === undefined ? {} : { signal }) })
+        return { ok: true, value } as ClientRpcResultLike
       },
     },
   }
 }
 
-describe('信封解包', () => {
-  it('ok:true 取 value', () => {
-    expect(unwrapEnvelope({ ok: true, value: [1, 2] })).toEqual([1, 2])
+function failingRpc(error: unknown): ConnectionRpcLike {
+  return {
+    async call() {
+      throw error
+    },
+  }
+}
+
+function resultRpc(result: ClientRpcResultLike): ConnectionRpcLike {
+  return {
+    async call() {
+      return result
+    },
+  }
+}
+
+describe('通道名只有一处正文', () => {
+  it("WEB_RPC_CHANNEL 是 '/dev-company'，客户端与宿主引同一个常量", () => {
+    expect(WEB_RPC_CHANNEL).toBe('/dev-company')
+    expect(HOST_CHANNEL).toBe(WEB_RPC_CHANNEL)
   })
 
-  it('ok:false 抛 DevCompanyError，带 code / message / field', () => {
+  it('api.ts 不再自带路径 / 信封解析（旧 api/dev-company/rpc、unwrapEnvelope 已删）', () => {
+    const source = readFileSync(fileURLToPath(new URL('../../src/client/api.ts', import.meta.url)), 'utf8')
+    expect(source).not.toContain('api/dev-company/rpc')
+    expect(source).not.toContain('unwrapEnvelope')
+    expect(source).toContain("from '../web/protocol.js'")
+    const hostSource = readFileSync(fileURLToPath(new URL('../../src/web/channel.ts', import.meta.url)), 'utf8')
+    expect(hostSource).toContain("from './protocol.js'")
+    expect(hostSource).not.toContain('api/dev-company/rpc')
+  })
+})
+
+describe('Connection RPC transport（createRpcTransport）', () => {
+  it('成功：调 rpc.call(channel, endpoint, payload, signal) 并取 value', async () => {
+    const { rpc, calls } = recordingRpc(['p1'])
+    const transport = createRpcTransport(rpc)
+    const controller = new AbortController()
+    await expect(transport.call('products.list', {}, controller.signal)).resolves.toEqual(['p1'])
+    expect(calls).toEqual([
+      { channel: '/dev-company', endpoint: 'products.list', payload: {}, signal: controller.signal },
+    ])
+    // 不带 signal / args 省略时：payload 兜成 {}，signal 位置不传
+    await transport.call('products.list', undefined)
+    expect(calls[1]).toEqual({ channel: '/dev-company', endpoint: 'products.list', payload: {} })
+  })
+
+  it('失败结果：code / message / details.field → DevCompanyError；缺省有兜底文案', async () => {
+    const transport = createRpcTransport(
+      resultRpc({
+        ok: false,
+        error: { code: 'not_found', message: '工单不存在', details: { field: 'id' } },
+      }),
+    )
+    await expect(transport.call('workitems.get', { id: 'w1' })).rejects.toMatchObject({
+      code: 'not_found',
+      message: '工单不存在',
+      field: 'id',
+    })
+    await expect(transport.call('workitems.get', { id: 'w1' })).rejects.toBeInstanceOf(DevCompanyError)
+
+    const bare = createRpcTransport(
+      resultRpc({ ok: false, error: { code: '', message: '', details: {} } }),
+    )
     try {
-      unwrapEnvelope({ ok: false, error: { code: 'not_found', message: '工单不存在', field: 'id' } })
+      await bare.call('products.list', {})
       expect.unreachable('应该抛错')
     } catch (error) {
       expect(error).toBeInstanceOf(DevCompanyError)
-      expect((error as DevCompanyError).code).toBe('not_found')
-      expect((error as DevCompanyError).message).toBe('工单不存在')
-      expect((error as DevCompanyError).field).toBe('id')
+      expect((error as DevCompanyError).code).toBe('unknown')
+      expect((error as DevCompanyError).message).toBe('请求失败（unknown）')
+      expect((error as DevCompanyError).field).toBeUndefined()
     }
   })
 
-  it('错误字段缺失时给缺省文案；不是信封按 bad_envelope 报', () => {
+  it('结果不是 { ok, ... } 的形状 → bad_result', async () => {
+    const transport = createRpcTransport({
+      async call() {
+        return { value: 1 } as unknown as ClientRpcResultLike
+      },
+    })
+    await expect(transport.call('products.list', {})).rejects.toMatchObject({ code: 'bad_result' })
+  })
+
+  it('传输层抛错 → network（带原因）；signal 已中止 / AbortError → aborted', async () => {
+    const transport = createRpcTransport(failingRpc(new Error('transport failure: HTTP 500')))
     try {
-      unwrapEnvelope({ ok: false })
+      await transport.call('products.list', {})
       expect.unreachable('应该抛错')
     } catch (error) {
-      expect((error as DevCompanyError).code).toBe('unknown')
-      expect((error as DevCompanyError).message).toContain('请求失败')
+      expect(error).toBeInstanceOf(DevCompanyError)
+      expect((error as DevCompanyError).code).toBe('network')
+      expect((error as DevCompanyError).message).toContain('数据通道不可达')
+      expect((error as DevCompanyError).message).toContain('HTTP 500')
     }
-    expect(() => unwrapEnvelope({ nope: 1 })).toThrow(DevCompanyError)
-    try {
-      unwrapEnvelope({ nope: 1 })
-    } catch (error) {
-      expect((error as DevCompanyError).code).toBe('bad_envelope')
-    }
+
+    const abortError = new Error('The operation was aborted')
+    abortError.name = 'AbortError'
+    const aborted = createRpcTransport(failingRpc(abortError))
+    await expect(aborted.call('products.list', {})).rejects.toMatchObject({ code: 'aborted' })
+
+    // rpc.call 里 fetch 因 signal 中止抛的普通 Error（不是 AbortError 名字）：看 signal.aborted 也判 aborted
+    const controller = new AbortController()
+    controller.abort()
+    const transportWithSignal = createRpcTransport(failingRpc(new Error('generic failure')))
+    await expect(
+      transportWithSignal.call('products.list', {}, controller.signal),
+    ).rejects.toMatchObject({ code: 'aborted' })
   })
 
   it('errorMessage 给出可显示的一行', () => {
@@ -70,91 +157,42 @@ describe('信封解包', () => {
   })
 })
 
-describe('HTTP transport', () => {
-  it('POST 到 <base>api/dev-company/rpc，body 是 { method, args }，带同源 cookie', async () => {
-    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true, value: ['p1'] }), { status: 200 }))
-    const transport = createHttpTransport({ base: () => 'https://app.example/', fetchImpl: fetchImpl as unknown as typeof fetch })
-    const result = await transport.call('products.list', {})
-    expect(result).toEqual(['p1'])
-    expect(fetchImpl).toHaveBeenCalledTimes(1)
-    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe('https://app.example/' + WEB_RPC_ROUTE)
-    expect(WEB_RPC_ROUTE).toBe('api/dev-company/rpc')
-    expect(url).toBe('https://app.example/api/dev-company/rpc')
-    expect(init.method).toBe('POST')
-    expect(init.credentials).toBe('same-origin')
-    expect((init.headers as Record<string, string>)['content-type']).toBe('application/json')
-    expect(JSON.parse(String(init.body))).toEqual({ method: 'products.list', args: {} })
-  })
-
-  it('信封 ok:false → DevCompanyError（HTTP 仍是 200）', async () => {
-    const fetchImpl = vi.fn(async () =>
-      new Response(JSON.stringify({ ok: false, error: { code: 'invalid_argument', message: 'title 必填', field: 'title' } }), { status: 200 }),
-    )
-    const transport = createHttpTransport({ base: () => 'https://app.example/', fetchImpl: fetchImpl as unknown as typeof fetch })
-    await expect(transport.call('workitems.create', {})).rejects.toMatchObject({
-      code: 'invalid_argument',
-      field: 'title',
-    })
-  })
-
-  it('非 JSON 回包：HTTP 200 → bad_envelope；HTTP 500 → http_500（带状态码提示）', async () => {
-    const notJson = vi.fn(async () => new Response('<html>oops</html>', { status: 200 }))
-    const okStatus = createHttpTransport({ base: () => 'https://app.example/', fetchImpl: notJson as unknown as typeof fetch })
-    await expect(okStatus.call('products.list', {})).rejects.toMatchObject({ code: 'bad_envelope' })
-
-    const html500 = vi.fn(async () => new Response('<html>down</html>', { status: 500 }))
-    const badStatus = createHttpTransport({ base: () => 'https://app.example/', fetchImpl: html500 as unknown as typeof fetch })
-    await expect(badStatus.call('products.list', {})).rejects.toMatchObject({ code: 'http_500' })
-    try {
-      await badStatus.call('products.list', {})
-    } catch (error) {
-      expect((error as Error).message).toContain('HTTP 500')
-    }
-  })
-
-  it('fetch 抛错 → network 错误；环境没有 fetch → no_fetch', async () => {
-    const failing = vi.fn(async () => {
-      throw new Error('ECONNREFUSED')
-    })
-    const transport = createHttpTransport({ base: () => 'https://app.example/', fetchImpl: failing as unknown as typeof fetch })
-    await expect(transport.call('products.list', {})).rejects.toMatchObject({ code: 'network' })
-
-    vi.stubGlobal('fetch', undefined)
-    try {
-      const noFetch = createHttpTransport({ base: () => 'https://app.example/' })
-      await expect(noFetch.call('products.list', {})).rejects.toMatchObject({ code: 'no_fetch' })
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  })
-})
-
 describe('DevCompanyApi 方法映射（方案 §4.8 的十六个方法）', () => {
-  it('读方法：方法名与入参', async () => {
-    const { transport, calls } = recordingTransport()
-    const api = createDevCompanyApi(transport)
-    await api.listProducts()
-    await api.listProjects({ product_id: 'prod-1', status: 'open' })
+  it('读方法：endpoint 与 payload，signal 原样透传', async () => {
+    const { rpc, calls } = recordingRpc([])
+    const api = createDevCompanyApi(createRpcTransport(rpc))
+    const signal = new AbortController().signal
+    await api.listProducts(signal)
+    await api.listProjects({ product_id: 'prod-1', status: 'open' }, signal)
     await api.listProjects()
     await api.listWorkitems({ project_id: 'prod-1-1', state: 'queued', to: 'dev', limit: 10 })
     await api.getWorkitem('w1')
     await api.listInbox()
     await api.readFile({ workitem_id: 'w1', id: 'f1' })
-    expect(calls).toEqual([
-      { method: 'products.list', args: {} },
-      { method: 'projects.list', args: { product_id: 'prod-1', status: 'open' } },
-      { method: 'projects.list', args: {} },
-      { method: 'workitems.list', args: { project_id: 'prod-1-1', state: 'queued', to: 'dev', limit: 10 } },
-      { method: 'workitems.get', args: { id: 'w1' } },
-      { method: 'reviews.list', args: {} },
-      { method: 'files.read', args: { workitem_id: 'w1', id: 'f1' } },
+    expect(calls.map((call) => call.endpoint)).toEqual([
+      'products.list',
+      'projects.list',
+      'projects.list',
+      'workitems.list',
+      'workitems.get',
+      'reviews.list',
+      'files.read',
     ])
+    expect(calls.map((call) => call.channel)).toEqual(Array(7).fill('/dev-company'))
+    expect(calls[0]?.payload).toEqual({})
+    expect(calls[0]?.signal).toBe(signal)
+    expect(calls[1]).toMatchObject({ payload: { product_id: 'prod-1', status: 'open' }, signal })
+    expect(calls[2]?.payload).toEqual({})
+    expect(calls[2]?.signal).toBeUndefined()
+    expect(calls[3]?.payload).toEqual({ project_id: 'prod-1-1', state: 'queued', to: 'dev', limit: 10 })
+    expect(calls[4]?.payload).toEqual({ id: 'w1' })
+    expect(calls[5]?.payload).toEqual({})
+    expect(calls[6]?.payload).toEqual({ workitem_id: 'w1', id: 'f1' })
   })
 
-  it('写方法：方法名与入参，且客户端不传 actor（from / decided_by）', async () => {
-    const { transport, calls } = recordingTransport()
-    const api = createDevCompanyApi(transport)
+  it('写方法：endpoint 与入参，且客户端不传 actor（from / decided_by）', async () => {
+    const { rpc, calls } = recordingRpc({})
+    const api = createDevCompanyApi(createRpcTransport(rpc))
     const productInput = { product_id: 'prod-1', name: '研发公司', git_url: 'https://example.com/x.git' }
     await api.createProduct(productInput)
     await api.createProject({ product_id: 'prod-1', name: '首个项目', context_md: 'ctx' })
@@ -171,11 +209,12 @@ describe('DevCompanyApi 方法映射（方案 §4.8 的十六个方法）', () =
     await api.updateWorkitem({ id: 'w1', blocked_by: ['w2'] })
     await api.submitWorkitem({ id: 'w1', output_content: '已交付' })
     await api.cancelWorkitem('w1')
-    await api.cancelWorkitem('w2', '不做了')
+    const signal = new AbortController().signal
+    await api.cancelWorkitem('w2', '不做了', signal)
     await api.decideReview({ workitem_id: 'w1', decision: 'reject', reason: '再改改' })
     await api.uploadFile({ workitem_id: 'w1', path: 'a.md', content_base64: 'YQ==' })
 
-    expect(calls.map((call) => call.method)).toEqual([
+    expect(calls.map((call) => call.endpoint)).toEqual([
       'products.create',
       'projects.create',
       'projects.close',
@@ -187,24 +226,56 @@ describe('DevCompanyApi 方法映射（方案 §4.8 的十六个方法）', () =
       'reviews.decide',
       'files.upload',
     ])
-    expect(calls[2]?.args).toEqual({ project_id: 'prod-1-1' })
-    expect(calls[3]?.args).toEqual(workitemInput)
-    expect(calls[6]?.args).toEqual({ id: 'w1' })
-    expect(calls[7]?.args).toEqual({ id: 'w2', reason: '不做了' })
-    expect(calls[8]?.args).toEqual({ workitem_id: 'w1', decision: 'reject', reason: '再改改' })
-    // actor 由宿主写死：任何写 payload 里都不该出现 from / decided_by
+    expect(calls[0]?.payload).toEqual(productInput)
+    expect(calls[2]?.payload).toEqual({ project_id: 'prod-1-1' })
+    expect(calls[3]?.payload).toEqual(workitemInput)
+    expect(calls[6]?.payload).toEqual({ id: 'w1' })
+    expect(calls[7]).toMatchObject({ payload: { id: 'w2', reason: '不做了' }, signal })
+    expect(calls[8]?.payload).toEqual({ workitem_id: 'w1', decision: 'reject', reason: '再改改' })
     for (const call of calls) {
-      const args = call.args as Record<string, unknown>
-      expect(args).not.toHaveProperty('from')
-      expect(args).not.toHaveProperty('decided_by')
+      const payload = call.payload as Record<string, unknown>
+      expect(payload).not.toHaveProperty('from')
+      expect(payload).not.toHaveProperty('decided_by')
     }
     expect(WEB_ACTOR).toBe('human:web')
-    expect(calls[0]?.args).toEqual(productInput)
   })
 
-  it('createDefaultApi 走 HTTP transport（默认 document.baseURI 由 createHttpTransport 决定）', () => {
-    const api = createDefaultApi({ base: () => 'https://app.example/', fetchImpl: (async () => new Response('{}')) as unknown as typeof fetch })
+  it('createConnectionApi：把 rpc 包成完整 api（十五个方法都在）', () => {
+    const { rpc } = recordingRpc({})
+    const api = createConnectionApi(rpc)
+    expect(Object.keys(api).sort()).toEqual(
+      [
+        'listProducts',
+        'createProduct',
+        'listProjects',
+        'createProject',
+        'closeProject',
+        'listWorkitems',
+        'getWorkitem',
+        'createWorkitem',
+        'updateWorkitem',
+        'submitWorkitem',
+        'cancelWorkitem',
+        'listInbox',
+        'decideReview',
+        'uploadFile',
+        'readFile',
+      ].sort(),
+    )
     expect(typeof api.listProducts).toBe('function')
-    expect(Object.keys(api).sort()).toContain('decideReview')
+  })
+
+  it('记录 transport 的调用签名（DevCompanyTransport.call 带 signal）', async () => {
+    const calls: Array<{ method: string; args: unknown; signal?: AbortSignal }> = []
+    const transport: DevCompanyTransport = {
+      async call(method, args, signal) {
+        calls.push({ method, args, ...(signal === undefined ? {} : { signal }) })
+        return []
+      },
+    }
+    const api = createDevCompanyApi(transport)
+    const signal = new AbortController().signal
+    await api.listProducts(signal)
+    expect(calls).toEqual([{ method: 'products.list', args: {}, signal }])
   })
 })

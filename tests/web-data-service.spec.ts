@@ -1,6 +1,7 @@
 /**
- * Web 数据通道的宿主半（`src/web/data-service.ts` / `rpc.ts` / `channel.ts`）：
- * 十六个方法名（方案 §4.8）在真实 store / runtime / 审核决定器上的行为。
+ * Web 数据通道的宿主半（`src/web/data-service.ts` / `channel.ts` / `protocol.ts`）：
+ * 十六个方法名（方案 §4.8）在真实 store / runtime / 审核决定器上的行为，以及它们包成宿主
+ * **通用 Connection RPC 通道**的 handler 之后的结果映射（方案 §4.1 的 Leader 裁定，2026-12-21）。
  *
  * 对应卡片行为清单：
  * ① 读写走的是既有公开入口：WorkItem 写排 runtime 的串行队列、落 `writeWorkitem`；产品 / 项目走
@@ -10,7 +11,11 @@
  * ③ 带字节的两个写操作：`workitems.create` 的 `input_files`（字节落在 `<filesDir>/<workitem_id>/`、
  *   元数据随工单落库）与 `workitems.submit` 的 `output_files`（经 `files.upload` 处理器）；
  * ④ `reviews.list` 的两个派生区块：待审核（requires_review 且 in_review）、待我处理（to=human:web 且 queued/working）；
- * ⑤ 信封层：成功 / 领域错误 / 未知方法 / 非 POST / 坏 JSON 各回什么状态与信封。
+ * ⑤ 通道层：handler 的成功 / 领域失败（code + details.field）/ 未知方法 / 取消 / 非领域错误的内部文案；
+ *    通道名 `/dev-company` 由 `rpc.handle` 注册（不再有自造 Fetch 信封层）。
+ *
+ * 返工（评审 minor）另钉三条：`limit` 走领域层 `validateLimit`（正整数）、`files.*` 也过 `argsObject`、
+ * `workitems.submit` 先预检再落盘（状态门 / 承接方式门没过时不写输出文件，不留半截）。
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -23,14 +28,19 @@ import { createReviewDecider, type ReviewDecider } from '../src/runtime/review.j
 import { createWorkitemRuntime, type WorkitemRuntime } from '../src/runtime/workitem-runtime.js'
 import { listGateDecisions } from '../src/store/gate-decision-rows.js'
 import { openStoreAndMigrate } from '../src/store/migrate.js'
-import { registerDevCompanyWebChannel } from '../src/web/channel.js'
+import {
+  WEB_RPC_CHANNEL,
+  createDevCompanyRpcHandler,
+  registerDevCompanyWebChannel,
+  toRpcFailure,
+} from '../src/web/channel.js'
+import * as dataServiceModule from '../src/web/data-service.js'
 import {
   WEB_ACTOR,
   WEB_DATA_METHODS,
   createDevCompanyDataService,
   type DevCompanyDataService,
 } from '../src/web/data-service.js'
-import { WEB_RPC_PATH, handleDevCompanyRpcRequest, toErrorPayload } from '../src/web/rpc.js'
 
 const NOW = '2026-01-01T00:00:00.000Z'
 
@@ -430,103 +440,126 @@ describe('审核决定与收件箱', () => {
   })
 })
 
-describe('信封层（rpc.ts）', () => {
-  function post(body: unknown): Request {
-    return new Request('http://127.0.0.1' + WEB_RPC_PATH, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: typeof body === 'string' ? body : JSON.stringify(body),
-    })
+describe('通道结果映射（channel.ts）', () => {
+  function channelHandler(target: DevCompanyDataService) {
+    return createDevCompanyRpcHandler(target)
+  }
+  function liveSignal(): AbortSignal {
+    return new AbortController().signal
   }
 
-  it('成功回 { ok: true, value }，业务失败回 { ok: false, error: { code, message, field } }（都是 200）', async () => {
+  it('成功回 { ok: true, value }；领域失败回 { ok: false, error: { code, message, details.field } }', async () => {
     seedProduct()
     seedProject()
-    const okResponse = await handleDevCompanyRpcRequest(
-      service,
-      post({ method: 'products.list', args: {} }),
-    )
-    expect(okResponse.status).toBe(200)
-    expect(await okResponse.json()).toEqual({
-      ok: true,
-      value: expect.arrayContaining([expect.objectContaining({ product_id: 'prod-1' })]),
+    const handler = channelHandler(service)
+    const ok = await handler('products.list', {}, liveSignal(), null)
+    expect(ok.ok).toBe(true)
+    if (!ok.ok) throw new Error('应当成功')
+    expect((ok.value as Array<{ product_id: string }>).map((item) => item.product_id)).toEqual(['prod-1'])
+
+    const failed = await handler('workitems.get', { id: 'w-nope' }, liveSignal(), null)
+    expect(failed.ok).toBe(false)
+    if (failed.ok) throw new Error('应当失败')
+    expect(failed.error.code).toBe('not_found')
+    expect(failed.error.message).toContain('w-nope')
+    expect(failed.error.details).toEqual({ field: 'id' })
+  })
+
+  it('args 可省略；未知方法回 invalid_argument（details.field = method）', async () => {
+    const handler = channelHandler(service)
+    const result = await handler('nope', undefined, liveSignal(), null)
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error('应当失败')
+    expect(result.error.code).toBe('invalid_argument')
+    expect(result.error.details).toEqual({ field: 'method' })
+    expect(result.error.message).toContain('未知方法')
+  })
+
+  it('signal 已中止：回 aborted，不派单给数据服务', async () => {
+    const callSpy = vi.fn(async () => [])
+    const stub = { methods: ['products.list'], call: callSpy } as unknown as DevCompanyDataService
+    const controller = new AbortController()
+    controller.abort()
+    const result = await createDevCompanyRpcHandler(stub)('products.list', {}, controller.signal, null)
+    expect(result).toEqual({
+      ok: false,
+      error: { code: 'aborted', message: '请求已取消（products.list）', details: {} },
     })
-
-    const failed = await handleDevCompanyRpcRequest(
-      service,
-      post({ method: 'workitems.get', args: { id: 'w-nope' } }),
-    )
-    expect(failed.status).toBe(200)
-    const payload = (await failed.json()) as { ok: boolean; error: { code: string; field?: string } }
-    expect(payload.ok).toBe(false)
-    expect(payload.error.code).toBe('not_found')
-    expect(payload.error.field).toBe('id')
+    expect(callSpy).not.toHaveBeenCalled()
   })
 
-  it('args 可省略；未知方法回 invalid_argument（field = method）', async () => {
-    const response = await handleDevCompanyRpcRequest(service, post({ method: 'nope' }))
-    const payload = (await response.json()) as { ok: boolean; error: { code: string; field?: string } }
-    expect(payload.ok).toBe(false)
-    expect(payload.error.code).toBe('invalid_argument')
-    expect(payload.error.field).toBe('method')
-  })
-
-  it('非 POST 回 405，坏 JSON / 缺 method 回 400', async () => {
-    const wrongMethod = await handleDevCompanyRpcRequest(
-      service,
-      new Request('http://127.0.0.1' + WEB_RPC_PATH, { method: 'GET' }),
-    )
-    expect(wrongMethod.status).toBe(405)
-    const badJson = await handleDevCompanyRpcRequest(service, post('{ not json'))
-    expect(badJson.status).toBe(400)
-    expect(((await badJson.json()) as { error: { code: string } }).error.code).toBe('invalid_request')
-    const missingMethod = await handleDevCompanyRpcRequest(service, post({ args: {} }))
-    expect(missingMethod.status).toBe(400)
-  })
-
-  it('未知错误折成 internal（不把非领域错误当业务码）', () => {
-    expect(toErrorPayload(new Error('boom'))).toEqual({ code: 'internal', message: 'boom' })
-    expect(toErrorPayload(null)).toEqual({ code: 'internal', message: 'null' })
+  it('非领域错误折 internal + 固定文案（细节只落 warn，不把绝对路径 / 内部消息回给浏览器）', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const broken = {
+        methods: ['products.list'],
+        call: async () => {
+          throw new Error('ENOENT: no such file /home/secret/store.db')
+        },
+      } as unknown as DevCompanyDataService
+      const result = await createDevCompanyRpcHandler(broken)('products.list', {}, liveSignal(), null)
+      expect(result).toEqual({
+        ok: false,
+        error: { code: 'internal', message: '内部错误：请求未完成', details: {} },
+      })
+      expect(JSON.stringify(result)).not.toContain('/home/secret')
+      expect(warn).toHaveBeenCalledTimes(1)
+      // toRpcFailure 本身：null / 字符串这类非对象也折 internal，不透传原值
+      expect(toRpcFailure(null)).toEqual({
+        ok: false,
+        error: { code: 'internal', message: '内部错误：请求未完成', details: {} },
+      })
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 
 describe('通道注册（channel.ts）', () => {
+  interface HandledChannel {
+    channel: string
+    handler: (endpoint: string, payload: unknown, signal: AbortSignal, peer: unknown) => Promise<unknown>
+  }
+
   function fakeHost(withInject: boolean): {
     ctx: {
-      connection: { fetch: { register: (route: unknown) => () => void } }
+      connection: { rpc: { handle: (channel: string, handler: HandledChannel['handler']) => () => void } }
       inject?: unknown
     }
-    routes: Array<Record<string, unknown>>
+    handled: HandledChannel[]
   } {
-    const routes: Array<Record<string, unknown>> = []
+    const handled: HandledChannel[] = []
     const connection = {
-      fetch: {
-        register: (route: Record<string, unknown>): (() => void) => {
-          routes.push(route)
+      rpc: {
+        handle: (channel: string, handler: HandledChannel['handler']): (() => void) => {
+          handled.push({ channel, handler })
           return () => undefined
         },
       },
     }
     const ctx: {
-      connection: { fetch: { register: (route: unknown) => () => void } }
+      connection: { rpc: { handle: (channel: string, handler: HandledChannel['handler']) => () => void } }
       inject?: unknown
     } = { connection }
     if (withInject) {
       ctx.inject = (
         names: readonly string[],
-        callback: (scope: { effect: (fn: () => unknown, label?: string) => unknown; connection: typeof connection }) => void,
+        callback: (scope: {
+          effect: (fn: () => unknown, label?: string) => unknown
+          connection: typeof connection
+        }) => void,
       ): void => {
         expect(names).toEqual(['connection'])
         callback({ effect: (fn: () => unknown) => fn(), connection })
       }
     }
-    return { ctx, routes }
+    return { ctx, handled }
   }
 
-  it('走 ctx.inject([connection])：路径 / 方法 / 请求体模式对，fetch 回信封', async () => {
+  it('走 ctx.inject([connection])：注册 /dev-company 一个 channel，handler 能查到数据', async () => {
     seedProduct()
     seedProject()
-    const { ctx, routes } = fakeHost(true)
+    const { ctx, handled } = fakeHost(true)
     const channel = registerDevCompanyWebChannel(ctx as never, {
       db,
       runtime,
@@ -534,20 +567,16 @@ describe('通道注册（channel.ts）', () => {
       files: createLocalFileService({ filesDir }),
       now: () => new Date(clockMs),
     })
-    expect(channel.path).toBe(WEB_RPC_PATH)
-    expect(routes).toHaveLength(1)
-    expect(routes[0]).toMatchObject({ path: '/api/dev-company/rpc', methods: ['POST'], requestBody: 'buffered' })
-    const fetchRoute = routes[0]?.fetch as (request: Request) => Promise<Response>
-    const response = await fetchRoute(
-      new Request('http://127.0.0.1/api/dev-company/rpc', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ method: 'products.list', args: {} }),
-      }),
-    )
-    const payload = (await response.json()) as { ok: boolean; value: Array<{ product_id: string }> }
-    expect(payload.ok).toBe(true)
-    expect(payload.value.map((item) => item.product_id)).toEqual(['prod-1'])
+    expect(channel.channel).toBe(WEB_RPC_CHANNEL)
+    expect(WEB_RPC_CHANNEL).toBe('/dev-company')
+    expect(handled).toHaveLength(1)
+    expect(handled[0]?.channel).toBe('/dev-company')
+    const result = (await handled[0]?.handler('products.list', {}, new AbortController().signal, null)) as {
+      ok: boolean
+      value: Array<{ product_id: string }>
+    }
+    expect(result.ok).toBe(true)
+    expect(result.value.map((item) => item.product_id)).toEqual(['prod-1'])
   })
 
   it('没有 inject 的宿主（已就绪的 connection）也注册；两者都没有时静默跳过', () => {
@@ -558,7 +587,7 @@ describe('通道注册（channel.ts）', () => {
       reviewDecider: decider,
       files: createLocalFileService({ filesDir }),
     })
-    expect(withConnection.routes).toHaveLength(1)
+    expect(withConnection.handled).toHaveLength(1)
 
     const bare: { inject?: unknown } = {}
     expect(() =>
@@ -571,18 +600,113 @@ describe('通道注册（channel.ts）', () => {
     ).not.toThrow()
   })
 
-  it('spy：注册只发生一次（同一次 apply 不重复注册路由）', () => {
-    const { ctx, routes } = fakeHost(true)
+  it('spy：注册只发生一次（同一次 apply 不重复注册 channel）', () => {
     const spy = vi.fn()
-    const connection = { fetch: { register: (route: unknown) => { spy(route); routes.push(route as never); return () => undefined } } }
+    const handled: HandledChannel[] = []
+    const connection = {
+      rpc: {
+        handle: (channel: string, handler: HandledChannel['handler']): (() => void) => {
+          spy(channel)
+          handled.push({ channel, handler })
+          return () => undefined
+        },
+      },
+    }
     const ctx2 = {
-      inject: (names: readonly string[], callback: (scope: { effect: (fn: () => unknown) => unknown; connection: typeof connection }) => void): void => {
+      inject: (
+        names: readonly string[],
+        callback: (scope: { effect: (fn: () => unknown) => unknown; connection: typeof connection }) => void,
+      ): void => {
         expect(names).toEqual(['connection'])
         callback({ effect: (fn: () => unknown) => fn(), connection })
       },
     }
-    registerDevCompanyWebChannel(ctx2 as never, { db, runtime, reviewDecider: decider, files: createLocalFileService({ filesDir }) })
+    registerDevCompanyWebChannel(ctx2 as never, {
+      db,
+      runtime,
+      reviewDecider: decider,
+      files: createLocalFileService({ filesDir }),
+    })
     expect(spy).toHaveBeenCalledTimes(1)
-    void ctx
+    expect(spy).toHaveBeenCalledWith('/dev-company')
+    expect(handled).toHaveLength(1)
+  })
+})
+
+describe('返工（评审 minor）', () => {
+  it('workitems.list 的 limit 走领域层 validateLimit：非正整数（0 / 负数 / 小数 / 字符串）都按 invalid_argument 拒', async () => {
+    seedProduct()
+    seedProject()
+    await createWorkitem({ title: '第一条' })
+    await createWorkitem({ title: '第二条' })
+    for (const bad of [0, -1, 1.5, '3']) {
+      await expect(service.call('workitems.list', { limit: bad })).rejects.toMatchObject({
+        code: 'invalid_argument',
+        field: 'limit',
+      })
+    }
+    const limited = (await service.call('workitems.list', { limit: 1 })) as WorkItem[]
+    expect(limited).toHaveLength(1)
+  })
+
+  it('files.list / files.read / files.upload 的入参也过 argsObject（数组 / 标量按 invalid_argument 拒）', async () => {
+    for (const method of ['files.list', 'files.read', 'files.upload']) {
+      await expect(service.call(method, ['not', 'an', 'object'])).rejects.toMatchObject({
+        code: 'invalid_argument',
+      })
+      await expect(service.call(method, 'scalar')).rejects.toMatchObject({ code: 'invalid_argument' })
+    }
+    seedProduct()
+    seedProject()
+    const workitem = await createWorkitem({ title: '带一次 files.list' })
+    await expect(service.call('files.list', { workitem_id: workitem.id })).resolves.toEqual([])
+  })
+
+  it('workitems.submit 先预检：承接方式门没过（agent 工单没带 lease_id）时**不写**输出文件，不留半截', async () => {
+    seedProduct()
+    seedProject()
+    const workitem = await createWorkitem({ to: 'dev', title: 'agent 承接' })
+    setState(workitem.id, 'working')
+    await expect(
+      service.call('workitems.submit', {
+        id: workitem.id,
+        output_content: '不该写进去',
+        output_files: [{ path: 'out/a.txt', content_base64: 'aGk=' }],
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_argument', field: 'lease_id' })
+    expect(existsSync(path.join(filesDir, workitem.id))).toBe(false)
+    expect(await service.call('files.list', { workitem_id: workitem.id })).toEqual([])
+  })
+
+  it('workitems.submit 先预检：状态门没过（终态）时也不写输出文件，工单保持原样', async () => {
+    seedProduct()
+    seedProject()
+    const workitem = await createWorkitem({ to: WEB_ACTOR, title: '人承接' })
+    setState(workitem.id, 'done')
+    await expect(
+      service.call('workitems.submit', {
+        id: workitem.id,
+        output_content: '不该写进去',
+        output_files: [{ path: 'out/b.txt', content_base64: 'aGk=' }],
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_transition' })
+    expect(existsSync(path.join(filesDir, workitem.id))).toBe(false)
+    const reread = (await service.call('workitems.get', { id: workitem.id })) as WorkItem
+    expect(reread.state).toBe('done')
+    expect(reread.output_content).toBe('')
+    // 正常路径（人承接 queued + 带输出文件）照常提交并落文件
+    const okItem = await createWorkitem({ to: WEB_ACTOR, title: '人承接可提交' })
+    const submitted = (await service.call('workitems.submit', {
+      id: okItem.id,
+      output_content: '已交付',
+      output_files: [{ path: 'out/c.txt', content_base64: 'aGk=' }],
+    })) as WorkItem
+    expect(submitted.state).toBe('in_review')
+    expect(submitted.outputs.map((file) => file.path)).toEqual(['out/c.txt'])
+    expect(existsSync(path.join(filesDir, okItem.id, 'out', 'c.txt'))).toBe(true)
+  })
+
+  it('状态清单只有领域层一处：isWorkitemStateLiteral 已从 data-service 删掉', () => {
+    expect('isWorkitemStateLiteral' in dataServiceModule).toBe(false)
   })
 })

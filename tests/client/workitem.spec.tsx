@@ -243,13 +243,31 @@ describe('WorkItem 详情页', () => {
     expect(screen.getByTestId('workitem-header').textContent).toContain('补上的工单')
   })
 
-  it('返回看板走 navigate', async () => {
+  it('返回看板走 navigate（没有看板筛选时带空筛选）', async () => {
     const api = new FakeApi()
     api.workitems.push(makeWorkitem({ id: 'w1' }))
     const navigate = vi.fn()
     renderNode(<WorkitemPage api={api} navigate={navigate} projectId="prod-1-1" workitemId="w1" />)
     await flush()
     await click(screen.getByTestId('back-to-board'))
-    expect(navigate).toHaveBeenCalledWith({ name: 'board', projectId: 'prod-1-1' })
+    expect(navigate).toHaveBeenCalledWith({ name: 'board', projectId: 'prod-1-1' }, {})
+  })
+
+  it('从带筛选的看板点进来：回看板把进入时的 to / state 筛选带回去', async () => {
+    const api = new FakeApi()
+    api.workitems.push(makeWorkitem({ id: 'w1' }))
+    const navigate = vi.fn()
+    renderNode(
+      <WorkitemPage
+        api={api}
+        navigate={navigate}
+        projectId="prod-1-1"
+        workitemId="w1"
+        boardFilters={{ to: 'dev', state: 'in_review' }}
+      />,
+    )
+    await flush()
+    await click(screen.getByTestId('back-to-board'))
+    expect(navigate).toHaveBeenCalledWith({ name: 'board', projectId: 'prod-1-1' }, { to: 'dev', state: 'in_review' })
   })
 })

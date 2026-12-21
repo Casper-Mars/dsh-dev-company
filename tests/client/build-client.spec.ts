@@ -51,8 +51,14 @@ describe('真实构建产物', () => {
       expect(checkBundleFormat(text, result.id)).toEqual({ ok: true })
       // 共享平台模块表里的 react 必须留作 external（`require("react")`），不打进包
       expect(text).toContain('require("react")')
-      // 面板入口被编进去（apply 注册 sidebar.panellist 与 main）
+      // 面板入口被编进去（apply 注册 sidebar.panellist 与 main；数据走 connection.rpc.call 的 /dev-company 通道）
       expect(text).toContain('sidebar.panellist')
+      expect(text).toContain('/dev-company')
+      expect(text).toContain('rpc.call(')
+      // 只打客户端半：宿主侧模块（数据服务 / 数据库 / node:crypto）不许进 bundle
+      expect(text).not.toContain('node:crypto')
+      expect(text).not.toContain('createDevCompanyDataService')
+      expect(text).not.toContain('node:sqlite')
       expect(text).toContain('return module.exports}});')
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -70,7 +76,11 @@ describe('真实构建产物', () => {
     expect(manifest.files).toContain('dist-client/client.js')
     expect(manifest.dsh.client.platform).toBe('web')
     expect(manifest.dsh.client.inject).toEqual(
-      expect.arrayContaining(['@deepseek-ai/dsh-client-ui-layout', '@deepseek-ai/dsh-client-ui-sidebar']),
+      expect.arrayContaining([
+        '@deepseek-ai/dsh-client-connection',
+        '@deepseek-ai/dsh-client-ui-layout',
+        '@deepseek-ai/dsh-client-ui-sidebar',
+      ]),
     )
     expect(manifest.scripts['build:client']).toBe('node scripts/build-client.mjs')
     expect(manifest.scripts.build).toContain('build:client')

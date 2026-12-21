@@ -1,25 +1,28 @@
 /**
- * 客户端的 Remote 数据层（方案 §4.1「读取全部走 Typert Remote」+ §4.8 的方法清单）。
+ * 客户端的 Remote 数据层（方案 §4.1 / §4.8 的方法清单）。
  *
  * 三件事分开，且都可注入：
- * - `DevCompanyTransport`：只认 `call(method, args)`，本文件给了一份走宿主精确 Fetch 路由的
- *   HTTP 实现（`createHttpTransport`，路径与信封见 `src/web/rpc.ts`）；
- * - `DevCompanyApi`：按方案 §4.8 的方法名收成一组强类型函数（`createDevCompanyApi` 把 transport
- *   包成它）。**组件只认这一层**，测试注入 fake（见 `tests/client/fake-api.ts`），不碰 HTTP；
- * - `DevCompanyError`：把信封里的 `{ code, message, field }` 带成可读错误（界面错误条直接显示 message）。
+ * - `ConnectionRpcLike`：宿主**通用逻辑 RPC 通道**的客户端面（`ctx.connection.rpc.call(channel, endpoint, payload, signal)`，
+ *   方案 §4.1 的 Leader 裁定，2026-12-21，非人工拍板）。本文件只声明用到的结构子集，不引
+ *   `@deepseek-ai/dsh-client-*` 的类型；信封、相关 id、认证、取消都在 Connection 里，这里**不再自己解析信封**；
+ * - `DevCompanyApi`：按方案 §4.8 的方法名收成一组强类型函数（`createDevCompanyApi` 把 transport 包成它）。
+ *   **组件只认这一层**，测试注入 fake（见 `tests/client/fake-api.ts`），不碰 Connection；
+ * - `DevCompanyError`：把失败结果里的 `{ code, message, details.field }` 带成可读错误（界面错误条直接显示 message）。
+ *
+ * 取消：每个方法最后一个可选参数是 `AbortSignal`，transport 原样交给 `rpc.call`；`useResource` 切页 / 卸载时
+ * 中止在途请求。被中止的调用折成 `DevCompanyError('aborted', …)`（`useResource` 静默丢弃，不挂错误条）。
  *
  * 写操作的 actor 不由客户端决定：宿主把 `from` 与 `decided_by` 固定写成 `human:web`
- * （见 `src/web/data-service.ts`），这里不传、也不该传。
+ * （见 `src/web/data-service.ts`），这里不传、也不该传；`WEB_ACTOR` 只用于界面展示当前身份。
  */
 import type { Product, Project } from '../domain/product-project.js'
 import type { WorkItem, WorkitemFile, WorkitemState } from '../domain/workitem.js'
+import { WEB_RPC_CHANNEL, type DevCompanyFailureDetails } from '../web/protocol.js'
 
 export type { Product, Project, WorkItem, WorkitemFile, WorkitemState }
+export { WEB_RPC_CHANNEL }
 
-/** 数据通道的路径（相对应用 base）：宿主侧 `src/web/rpc.ts` 的 `WEB_RPC_PATH` 去掉前导 `/`。 */
-export const WEB_RPC_ROUTE = 'api/dev-company/rpc'
-
-/** Web 人身份（硬编码、不登录，方案 §4.1 / §5.3）——只用于展示，写操作的 actor 由宿主写死。 */
+/** Web 人身份（硬编码、不登录，方案 §4.1 / §5.3）——只用于展示；写操作的 actor 由宿主写死。 */
 export const WEB_ACTOR = 'human:web'
 
 /** 新建产品的入参（方案 §4.2 弹窗五个字段）。 */
@@ -60,7 +63,7 @@ export interface UploadFilePayload {
   kind?: string
 }
 
-/** `workitems.create` 的入参（方案 §4.7 弹窗字段）。 */
+/** `workitems.create` 的入参（方案 §4.7 弹窗字段；`from` 由宿主固定 `human:web`）。 */
 export interface CreateWorkitemInput {
   project_id: string
   title: string
@@ -106,31 +109,69 @@ export interface ReadFileResult extends WorkitemFile {
   content_base64: string
 }
 
-/** 方案 §4.8 的 Remote 方法在客户端的强类型形态（组件只依赖这一层）。 */
+/**
+ * 方案 §4.8 的方法在客户端的强类型形态（组件只依赖这一层）。
+ *
+ * 每个方法的最后一个可选参数都是 `AbortSignal`：装载类方法由 `useResource` 传入（切页 / 卸载即中止在途请求），
+ * 写操作一般不带（用户点下去就让它跑完，别因为组件卸载把服务端半边也取消掉）。
+ */
 export interface DevCompanyApi {
-  listProducts(): Promise<Product[]>
-  createProduct(input: CreateProductInput): Promise<Product>
-  listProjects(filter?: ProjectListFilter): Promise<Project[]>
-  createProject(input: CreateProjectInput): Promise<Project>
-  closeProject(projectId: string): Promise<Project>
-  listWorkitems(filter?: WorkitemListFilter): Promise<WorkItem[]>
-  getWorkitem(id: string): Promise<WorkItem>
-  createWorkitem(input: CreateWorkitemInput): Promise<WorkItem>
-  updateWorkitem(input: UpdateWorkitemInput): Promise<WorkItem>
-  submitWorkitem(input: SubmitWorkitemInput): Promise<WorkItem>
-  cancelWorkitem(id: string, reason?: string): Promise<WorkItem>
-  listInbox(): Promise<InboxSections>
-  decideReview(input: DecideReviewInput): Promise<WorkItem>
-  uploadFile(input: UploadFilePayload & { workitem_id: string }): Promise<WorkitemFile & { size: number }>
-  readFile(input: { workitem_id: string; id: string }): Promise<ReadFileResult>
+  listProducts(signal?: AbortSignal): Promise<Product[]>
+  createProduct(input: CreateProductInput, signal?: AbortSignal): Promise<Product>
+  listProjects(filter?: ProjectListFilter, signal?: AbortSignal): Promise<Project[]>
+  createProject(input: CreateProjectInput, signal?: AbortSignal): Promise<Project>
+  closeProject(projectId: string, signal?: AbortSignal): Promise<Project>
+  listWorkitems(filter?: WorkitemListFilter, signal?: AbortSignal): Promise<WorkItem[]>
+  getWorkitem(id: string, signal?: AbortSignal): Promise<WorkItem>
+  createWorkitem(input: CreateWorkitemInput, signal?: AbortSignal): Promise<WorkItem>
+  updateWorkitem(input: UpdateWorkitemInput, signal?: AbortSignal): Promise<WorkItem>
+  submitWorkitem(input: SubmitWorkitemInput, signal?: AbortSignal): Promise<WorkItem>
+  cancelWorkitem(id: string, reason?: string, signal?: AbortSignal): Promise<WorkItem>
+  listInbox(signal?: AbortSignal): Promise<InboxSections>
+  decideReview(input: DecideReviewInput, signal?: AbortSignal): Promise<WorkItem>
+  uploadFile(
+    input: UploadFilePayload & { workitem_id: string },
+    signal?: AbortSignal,
+  ): Promise<WorkitemFile & { size: number }>
+  readFile(input: { workitem_id: string; id: string }, signal?: AbortSignal): Promise<ReadFileResult>
 }
 
-/** 低层通道：`method` 是宿主认领的方法名，`args` 是那个方法自己的入参对象。 */
+/** Connection 失败结果里的错误形状（`ConnectionRpcFailure` 的结构子集）。 */
+export interface ClientRpcFailureLike {
+  readonly code: string
+  readonly message: string
+  readonly details?: DevCompanyFailureDetails | object
+}
+
+/** Connection unary RPC 的结果（`ConnectionRpcResult` 的结构子集）。 */
+export type ClientRpcResultLike =
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly error: ClientRpcFailureLike }
+
+/** 宿主客户端 `ctx.connection` 里本层用到的面（结构子集，字段名与宿主 contract 一致）。 */
+export interface ConnectionRpcLike {
+  /**
+   * 调一个已注册逻辑 channel 的 endpoint。
+   * @param channel 绝对逻辑 channel（本包是 `/dev-company`，见 `WEB_RPC_CHANNEL`）
+   * @param endpoint channel 相对的 endpoint（本包就是方法名，如 `products.list`）
+   * @param payload channel 自有的请求负载（本包就是那个方法的入参对象）
+   * @param signal 可选的调用方取消
+   * @returns endpoint 自有的成功 / 失败结果；相关 id 留在 Connection 里
+   */
+  call(
+    channel: string,
+    endpoint: string,
+    payload: unknown,
+    signal?: AbortSignal,
+  ): Promise<ClientRpcResultLike>
+}
+
+/** 低层通道：`method` 是数据服务认领的方法名，`args` 是那个方法自己的入参对象，`signal` 透传给 Connection。 */
 export interface DevCompanyTransport {
-  call(method: string, args: unknown): Promise<unknown>
+  call(method: string, args: unknown, signal?: AbortSignal): Promise<unknown>
 }
 
-/** 数据通道报错：`code` 是宿主透传的领域错误码（`not_found` / `invalid_argument` / …），`field` 指得出字段时才有。 */
+/** 数据通道报错：`code` 是领域错误码（`not_found` / `invalid_argument` / `aborted` / `network` / …），`field` 指得出字段时才有。 */
 export class DevCompanyError extends Error {
   readonly code: string
   readonly field: string | undefined
@@ -149,76 +190,48 @@ export function errorMessage(error: unknown): string {
   return String(error)
 }
 
-/** 宿主信封（`src/web/rpc.ts`）：`{ ok: true, value }` 或 `{ ok: false, error }`。 */
-interface EnvelopeShape {
-  ok?: unknown
-  value?: unknown
-  error?: { code?: unknown; message?: unknown; field?: unknown }
-}
-
-function isEnvelope(value: unknown): value is EnvelopeShape {
-  return value !== null && typeof value === 'object' && 'ok' in (value as Record<string, unknown>)
-}
-
-/** 把宿主回的信封读成返回值或 `DevCompanyError`（信封坏了按 `bad_envelope` 报）。 */
-export function unwrapEnvelope(payload: unknown): unknown {
-  if (!isEnvelope(payload)) {
-    throw new DevCompanyError('bad_envelope', '数据通道回了无法识别的响应')
-  }
-  if (payload.ok === true) return payload.value
-  const error = payload.error ?? {}
-  const code = typeof error.code === 'string' ? error.code : 'unknown'
-  const message =
-    typeof error.message === 'string' && error.message.length > 0 ? error.message : '请求失败（' + code + '）'
-  throw new DevCompanyError(code, message, typeof error.field === 'string' ? error.field : undefined)
-}
-
-/** `createHttpTransport` 的选项：`base` 返回应用 base（缺省 `document.baseURI`），`fetchImpl` 便于测试注入。 */
-export interface HttpTransportOptions {
-  base?: () => string
-  fetchImpl?: typeof fetch
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
 }
 
 /**
- * 走宿主精确 Fetch 路由的 transport：`POST <base>api/dev-company/rpc`，body `{ method, args }`。
+ * 把 Connection 的客户端 RPC 面（`ctx.connection.rpc`）包成 `DevCompanyTransport`。
  *
- * 认证靠页面的同源 cookie（Connection 的浏览器栅栏），所以 `credentials: 'same-origin'` 必须带；
- * 只用 JSON（带字节的文件按 base64 走 JSON，不发 multipart）。
+ * 只做三件事：把 `(method, args, signal)` 交给 `rpc.call(WEB_RPC_CHANNEL, …)`；把 `ok: false` 折成
+ * `DevCompanyError`（`field` 从 `error.details.field` 来）；把传输层抛错 / 取消折成 `network` / `aborted`。
+ * 信封的构造与校验是 Connection 的事，这里不再有第二份。
  */
-export function createHttpTransport(options: HttpTransportOptions = {}): DevCompanyTransport {
-  const resolveBase =
-    options.base ??
-    ((): string => (typeof document === 'undefined' ? 'http://localhost/' : document.baseURI))
+export function createRpcTransport(rpc: ConnectionRpcLike): DevCompanyTransport {
   return {
-    async call(method: string, args: unknown): Promise<unknown> {
-      const fetchImpl = options.fetchImpl ?? globalThis.fetch
-      if (typeof fetchImpl !== 'function') {
-        throw new DevCompanyError('no_fetch', '当前环境没有 fetch，无法访问数据通道')
-      }
-      const url = new URL(WEB_RPC_ROUTE, resolveBase()).href
-      let response: Response
+    async call(method, args, signal) {
+      let result: ClientRpcResultLike
       try {
-        response = await fetchImpl(url, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({ method, args }),
-        })
+        result = await rpc.call(WEB_RPC_CHANNEL, method, args ?? {}, signal)
       } catch (error) {
+        if (signal?.aborted === true || isAbortError(error)) {
+          throw new DevCompanyError('aborted', '请求已取消：' + method)
+        }
         throw new DevCompanyError('network', '数据通道不可达：' + errorMessage(error))
       }
-      let payload: unknown
-      try {
-        payload = await response.json()
-      } catch {
-        throw new DevCompanyError(
-          response.ok ? 'bad_envelope' : 'http_' + String(response.status),
-          response.ok
-            ? '数据通道回了非 JSON 响应'
-            : '数据通道不可用（HTTP ' + String(response.status) + '）：插件的数据路由可能没挂载',
-        )
+      if (result === null || typeof result !== 'object' || typeof result.ok !== 'boolean') {
+        throw new DevCompanyError('bad_result', '数据通道回了无法识别的结果')
       }
-      return unwrapEnvelope(payload)
+      if (result.ok) return result.value
+      const failure: ClientRpcFailureLike =
+        result.error !== null && typeof result.error === 'object'
+          ? result.error
+          : { code: 'unknown', message: '' }
+      const code = typeof failure.code === 'string' && failure.code.length > 0 ? failure.code : 'unknown'
+      const message =
+        typeof failure.message === 'string' && failure.message.length > 0
+          ? failure.message
+          : '请求失败（' + code + '）'
+      const details = failure.details
+      const field =
+        details !== null && typeof details === 'object'
+          ? (details as { field?: unknown }).field
+          : undefined
+      throw new DevCompanyError(code, message, typeof field === 'string' ? field : undefined)
     },
   }
 }
@@ -229,58 +242,59 @@ export function createHttpTransport(options: HttpTransportOptions = {}): DevComp
  */
 export function createDevCompanyApi(transport: DevCompanyTransport): DevCompanyApi {
   return {
-    async listProducts() {
-      return (await transport.call('products.list', {})) as Product[]
+    async listProducts(signal) {
+      return (await transport.call('products.list', {}, signal)) as Product[]
     },
-    async createProduct(input) {
-      return (await transport.call('products.create', input)) as Product
+    async createProduct(input, signal) {
+      return (await transport.call('products.create', input, signal)) as Product
     },
-    async listProjects(filter) {
-      return (await transport.call('projects.list', filter ?? {})) as Project[]
+    async listProjects(filter, signal) {
+      return (await transport.call('projects.list', filter ?? {}, signal)) as Project[]
     },
-    async createProject(input) {
-      return (await transport.call('projects.create', input)) as Project
+    async createProject(input, signal) {
+      return (await transport.call('projects.create', input, signal)) as Project
     },
-    async closeProject(projectId) {
-      return (await transport.call('projects.close', { project_id: projectId })) as Project
+    async closeProject(projectId, signal) {
+      return (await transport.call('projects.close', { project_id: projectId }, signal)) as Project
     },
-    async listWorkitems(filter) {
-      return (await transport.call('workitems.list', filter ?? {})) as WorkItem[]
+    async listWorkitems(filter, signal) {
+      return (await transport.call('workitems.list', filter ?? {}, signal)) as WorkItem[]
     },
-    async getWorkitem(id) {
-      return (await transport.call('workitems.get', { id })) as WorkItem
+    async getWorkitem(id, signal) {
+      return (await transport.call('workitems.get', { id }, signal)) as WorkItem
     },
-    async createWorkitem(input) {
-      return (await transport.call('workitems.create', input)) as WorkItem
+    async createWorkitem(input, signal) {
+      return (await transport.call('workitems.create', input, signal)) as WorkItem
     },
-    async updateWorkitem(input) {
-      return (await transport.call('workitems.update', input)) as WorkItem
+    async updateWorkitem(input, signal) {
+      return (await transport.call('workitems.update', input, signal)) as WorkItem
     },
-    async submitWorkitem(input) {
-      return (await transport.call('workitems.submit', input)) as WorkItem
+    async submitWorkitem(input, signal) {
+      return (await transport.call('workitems.submit', input, signal)) as WorkItem
     },
-    async cancelWorkitem(id, reason) {
-      return (await transport.call('workitems.cancel', {
-        id,
-        ...(reason === undefined ? {} : { reason }),
-      })) as WorkItem
+    async cancelWorkitem(id, reason, signal) {
+      return (await transport.call(
+        'workitems.cancel',
+        { id, ...(reason === undefined ? {} : { reason }) },
+        signal,
+      )) as WorkItem
     },
-    async listInbox() {
-      return (await transport.call('reviews.list', {})) as InboxSections
+    async listInbox(signal) {
+      return (await transport.call('reviews.list', {}, signal)) as InboxSections
     },
-    async decideReview(input) {
-      return (await transport.call('reviews.decide', input)) as WorkItem
+    async decideReview(input, signal) {
+      return (await transport.call('reviews.decide', input, signal)) as WorkItem
     },
-    async uploadFile(input) {
-      return (await transport.call('files.upload', input)) as WorkitemFile & { size: number }
+    async uploadFile(input, signal) {
+      return (await transport.call('files.upload', input, signal)) as WorkitemFile & { size: number }
     },
-    async readFile(input) {
-      return (await transport.call('files.read', input)) as ReadFileResult
+    async readFile(input, signal) {
+      return (await transport.call('files.read', input, signal)) as ReadFileResult
     },
   }
 }
 
-/** 一步到位的工厂：默认走 HTTP transport（插件 `apply` 里用它）。 */
-export function createDefaultApi(options: HttpTransportOptions = {}): DevCompanyApi {
-  return createDevCompanyApi(createHttpTransport(options))
+/** 一步到位的工厂：把宿主 `ctx.connection.rpc` 包成面板用的 api（`apply` 里用它）。 */
+export function createConnectionApi(rpc: ConnectionRpcLike): DevCompanyApi {
+  return createDevCompanyApi(createRpcTransport(rpc))
 }

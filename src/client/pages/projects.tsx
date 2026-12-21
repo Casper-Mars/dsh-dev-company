@@ -41,11 +41,14 @@ export function ProjectsPage({ api, navigate, productId }: PageProps & { product
   const [closeError, setCloseError] = useState<string | null>(null)
   const [closeBusy, setCloseBusy] = useState(false)
   const resource = useResource(
-    () =>
-      api.listProjects({
-        product_id: productId,
-        ...(statusFilter === 'all' ? {} : { status: statusFilter }),
-      }),
+    (signal) =>
+      api.listProjects(
+        {
+          product_id: productId,
+          ...(statusFilter === 'all' ? {} : { status: statusFilter }),
+        },
+        signal,
+      ),
     [api, productId, statusFilter],
   )
   const projects: Project[] = resource.data ?? []

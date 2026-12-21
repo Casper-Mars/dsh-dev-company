@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * 客户端入口（`src/client/index.tsx`）：slot 注册契约——sidebar.panellist 的「研发公司」入口 +
- * main 的 keyed 面板（同一个 PANEL_ID），数据通道经注册项的 `inject` face 注入。
+ * main 的 keyed 面板（同一个 PANEL_ID），数据通道走宿主通用 Connection RPC（`ctx.connection.rpc`）
+ * 并经注册项的 `inject` face 注入组件。
  */
 import React from 'react'
 import { describe, expect, it } from 'vitest'
@@ -17,16 +18,38 @@ interface Registration {
   component: unknown
 }
 
+interface RpcCall {
+  channel: string
+  endpoint: string
+  payload: unknown
+  signal?: AbortSignal
+}
+
 function fakeSlots(): {
-  ctx: { slots: { inject(key: string, cb: () => unknown): unknown; register(options: Record<string, unknown>, component: unknown): unknown } }
+  ctx: {
+    slots: { inject(key: string, cb: () => unknown): unknown; register(options: Record<string, unknown>, component: unknown): unknown }
+    connection: {
+      rpc: {
+        call(
+          channel: string,
+          endpoint: string,
+          payload: unknown,
+          signal?: AbortSignal,
+        ): Promise<{ ok: true; value: unknown }>
+      }
+    }
+  }
   injected: string[]
   registrations: Registration[]
+  rpcCalls: RpcCall[]
 } {
   const injected: string[] = []
   const registrations: Registration[] = []
+  const rpcCalls: RpcCall[] = []
   return {
     injected,
     registrations,
+    rpcCalls,
     ctx: {
       slots: {
         inject(key, callback) {
@@ -39,17 +62,25 @@ function fakeSlots(): {
           return () => {}
         },
       },
+      connection: {
+        rpc: {
+          async call(channel, endpoint, payload, signal) {
+            rpcCalls.push({ channel, endpoint, payload, ...(signal === undefined ? {} : { signal }) })
+            return { ok: true, value: [] }
+          },
+        },
+      },
     },
   }
 }
 
 describe('客户端入口 apply', () => {
-  it('只要 slots 服务', () => {
-    expect(inject).toEqual(['slots'])
+  it('要 slots 与 connection 两个服务（面板注册 + 通用 RPC 数据通道）', () => {
+    expect(inject).toEqual(['slots', 'connection'])
   })
 
-  it('注册 sidebar.panellist 入口与 main 的 keyed 面板（同一个 id/key）', () => {
-    const { ctx, injected, registrations } = fakeSlots()
+  it('注册 sidebar.panellist 入口与 main 的 keyed 面板（同一个 id/key），api 走 Connection RPC', async () => {
+    const { ctx, injected, registrations, rpcCalls } = fakeSlots()
     apply(ctx)
     expect(injected).toEqual(['sidebar.panellist', 'main'])
     const sidebar = registrations.find((item) => item.options.name === 'sidebar.panellist')
@@ -64,6 +95,12 @@ describe('客户端入口 apply', () => {
     expect(main?.component).toBe(DevCompanyPanel)
     const api = (main?.options.inject as () => { api: DevCompanyApi })().api
     expect(typeof api.listProducts).toBe('function')
+    // 注入进来的 api 真的打到 ctx.connection.rpc.call(channel='/dev-company', endpoint=方法名)
+    const controller = new AbortController()
+    await expect(api.listProducts(controller.signal)).resolves.toEqual([])
+    expect(rpcCalls).toEqual([
+      { channel: '/dev-company', endpoint: 'products.list', payload: {}, signal: controller.signal },
+    ])
     expect(Object.keys(api).sort()).toEqual(
       [
         'cancelWorkitem',

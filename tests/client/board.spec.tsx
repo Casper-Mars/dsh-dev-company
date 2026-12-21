@@ -202,6 +202,82 @@ describe('看板页', () => {
     expect(screen.getByTestId('card-w1')).toBeTruthy()
   })
 
+  it('in_review + requires_review 的卡片有行内通过 / 驳回：通过 → decideReview(approve) → 立即刷新', async () => {
+    const api = new FakeApi()
+    api.workitems.push(
+      makeWorkitem({ id: 'w1', title: '待审的', state: 'in_review', requires_review: true, to: 'dev' }),
+      makeWorkitem({ id: 'w2', title: '免审的 in_review', state: 'in_review', requires_review: false, to: 'dev' }),
+      makeWorkitem({ id: 'w3', title: '排队中', state: 'queued', requires_review: true }),
+    )
+    const navigate = vi.fn()
+    renderNode(
+      <BoardPage api={api} navigate={navigate} projectId="prod-1-1" filters={{}} onFiltersChange={() => {}} />,
+    )
+    await flush()
+    await click(screen.getByTestId('toggle-done'))
+    await click(screen.getByTestId('toggle-done'))
+    // 只有 in_review 且 requires_review 的卡片有行内审核按钮
+    expect(screen.getByTestId('board-approve-w1')).toBeTruthy()
+    expect(screen.queryByTestId('board-approve-w2')).toBeNull()
+    expect(screen.queryByTestId('board-approve-w3')).toBeNull()
+
+    await click(screen.getByTestId('board-approve-w1'))
+    expect(api.callsOf('reviews.decide')[0]?.args).toEqual({ workitem_id: 'w1', decision: 'approve' })
+    const decideArgs = api.callsOf('reviews.decide')[0]?.args as Record<string, unknown>
+    expect(decideArgs).not.toHaveProperty('decided_by')
+    // 通过后写后立即刷新：工单变 done，重新出现在折叠的 done 列里（先展开才看得到）
+    expect(screen.queryByTestId('card-w1')).toBeNull()
+    expect(screen.getByTestId('column-done').textContent).toContain('done · 已完成（1）')
+    await click(screen.getByTestId('toggle-done'))
+    expect(screen.getByTestId('card-w1').textContent).toContain('待审的')
+    // 点审核按钮不该顺带跳进详情
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('看板卡片行内驳回：reason 必填（本地拦），填了才发 decideReview(reject) → 立即刷新', async () => {
+    const api = new FakeApi()
+    api.workitems.push(
+      makeWorkitem({ id: 'w1', title: '待审的', state: 'in_review', requires_review: true, to: 'dev' }),
+    )
+    renderNode(
+      <BoardPage api={api} navigate={() => {}} projectId="prod-1-1" filters={{}} onFiltersChange={() => {}} />,
+    )
+    await flush()
+    await click(screen.getByTestId('board-reject-w1'))
+    await click(screen.getByTestId('board-confirm-reject-w1'))
+    expect(screen.getByTestId('board-review-error-w1').textContent).toContain('驳回必须填写原因')
+    expect(api.callsOf('reviews.decide')).toHaveLength(0)
+    await fill(screen.getByLabelText('board-reject-reason-w1'), '补测试')
+    await click(screen.getByTestId('board-confirm-reject-w1'))
+    expect(api.callsOf('reviews.decide')[0]?.args).toEqual({
+      workitem_id: 'w1',
+      decision: 'reject',
+      reason: '补测试',
+    })
+    // 打回后回到 queued：卡片出现在 queued 列，不再是 in_review（行内审核按钮消失）
+    expect(screen.getByTestId('column-queued').textContent).toContain('待审的')
+    expect(screen.queryByTestId('board-approve-w1')).toBeNull()
+  })
+
+  it('看板卡片行内审核失败：错误留在卡片里、reason 输入不丢，工单状态不变', async () => {
+    const api = new FakeApi()
+    api.workitems.push(
+      makeWorkitem({ id: 'w1', title: '待审的', state: 'in_review', requires_review: true, to: 'dev' }),
+    )
+    api.failNext.set('reviews.decide', '工单已不在 in_review')
+    renderNode(
+      <BoardPage api={api} navigate={() => {}} projectId="prod-1-1" filters={{}} onFiltersChange={() => {}} />,
+    )
+    await flush()
+    await click(screen.getByTestId('board-reject-w1'))
+    await fill(screen.getByLabelText('board-reject-reason-w1'), '再改改')
+    await click(screen.getByTestId('board-confirm-reject-w1'))
+    expect(screen.getByTestId('board-review-error-w1').textContent).toContain('工单已不在 in_review')
+    expect((screen.getByLabelText('board-reject-reason-w1') as HTMLTextAreaElement).value).toBe('再改改')
+    expect(screen.getByTestId('board-approve-w1')).toBeTruthy()
+    expect(screen.getByTestId('column-in_review').textContent).toContain('待审的')
+  })
+
   it('点卡片进详情', async () => {
     const api = new FakeApi()
     api.workitems.push(makeWorkitem({ id: 'w1' }))

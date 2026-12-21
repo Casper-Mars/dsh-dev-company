@@ -29,6 +29,8 @@ import {
   styles,
 } from '../components.js'
 import type { PageProps } from '../nav.js'
+import { ApproveRejectForm } from '../review-actions.js'
+import type { BoardFilters } from '../routes.js'
 import { useResource } from '../use-resource.js'
 import { indexWorkitems, unresolvedBlockers } from '../workitem-helpers.js'
 
@@ -38,12 +40,13 @@ export function WorkitemPage({
   navigate,
   projectId,
   workitemId,
-}: PageProps & { projectId: string; workitemId: string }): JSX.Element {
+  boardFilters = {},
+}: PageProps & { projectId: string; workitemId: string; boardFilters?: BoardFilters }): JSX.Element {
   const resource = useResource(
-    async () => {
+    async (signal) => {
       const [workitem, siblings] = await Promise.all([
-        api.getWorkitem(workitemId),
-        api.listWorkitems({ project_id: projectId }),
+        api.getWorkitem(workitemId, signal),
+        api.listWorkitems({ project_id: projectId }, signal),
       ])
       return { workitem, siblings }
     },
@@ -72,7 +75,12 @@ export function WorkitemPage({
           title="WorkItem 详情"
           subtitle={workitemId}
           actions={
-            <button type="button" style={styles.button} onClick={() => navigate({ name: 'board', projectId })}>
+            <button
+              type="button"
+              style={styles.button}
+              data-testid="back-to-board"
+              onClick={() => navigate({ name: 'board', projectId }, boardFilters)}
+            >
               ← 看板
             </button>
           }
@@ -126,7 +134,7 @@ export function WorkitemPage({
             type="button"
             style={styles.button}
             data-testid="back-to-board"
-            onClick={() => navigate({ name: 'board', projectId })}
+            onClick={() => navigate({ name: 'board', projectId }, boardFilters)}
           >
             ← 看板
           </button>
@@ -294,108 +302,6 @@ export function WorkitemPage({
         ) : null}
       </section>
     </section>
-  )
-}
-
-/** 通过 / 驳回（`in_review` 且 `requires_review`；驳回 reason 必填）。 */
-export function ApproveRejectForm({
-  api,
-  workitem,
-  onDone,
-}: {
-  api: PageProps['api']
-  workitem: WorkItem
-  onDone: () => void
-}): JSX.Element {
-  const [showReject, setShowReject] = useState(false)
-  const [reason, setReason] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const decide = async (decision: 'approve' | 'reject'): Promise<void> => {
-    if (decision === 'reject' && reason.trim().length === 0) {
-      setError('驳回必须填写原因（reason）')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      await api.decideReview({
-        workitem_id: workitem.id,
-        decision,
-        ...(decision === 'reject' ? { reason: reason.trim() } : {}),
-      })
-      setReason('')
-      setShowReject(false)
-      onDone()
-    } catch (caught) {
-      setError('审核失败：' + errorMessage(caught))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }} data-testid="review-actions">
-      <div style={styles.row}>
-        <button
-          type="button"
-          style={styles.buttonPrimary}
-          data-testid="approve-button"
-          disabled={busy}
-          onClick={() => {
-            void decide('approve')
-          }}
-        >
-          通过
-        </button>
-        <button
-          type="button"
-          style={styles.buttonDanger}
-          data-testid="reject-button"
-          disabled={busy}
-          onClick={() => {
-            setError(null)
-            setShowReject(true)
-          }}
-        >
-          驳回
-        </button>
-      </div>
-      {showReject ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-          <Field label="驳回原因" hint="必填">
-            <textarea
-              aria-label="reject-reason"
-              style={styles.textarea}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </Field>
-          <div style={styles.row}>
-            <button
-              type="button"
-              style={styles.buttonDanger}
-              data-testid="confirm-reject-button"
-              disabled={busy}
-              onClick={() => {
-                void decide('reject')
-              }}
-            >
-              确认驳回
-            </button>
-            <button type="button" style={styles.button} onClick={() => setShowReject(false)}>
-              取消
-            </button>
-          </div>
-        </div>
-      ) : null}
-      {error === null ? null : (
-        <div role="alert" data-testid="review-error" style={{ color: '#b91c1c', fontSize: '12px' }}>
-          {error}
-        </div>
-      )}
-    </div>
   )
 }
 

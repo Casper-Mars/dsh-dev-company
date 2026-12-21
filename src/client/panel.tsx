@@ -6,10 +6,17 @@
  * 挂载时若 hash 为空就把它规范成 `#/products`（`replaceState`，不产生历史记录），刷新 / 重挂后由 URL 还原同一视图。
  *
  * 组件自己订阅 `hashchange`（浏览器前进 / 后退与外部改 hash 都会触发），不依赖宿主的导航服务。
+ *
+ * 两个面板级的小口径：
+ * - **回跳带看板筛选**：从看板点进详情再点「← 看板」时，把进详情前看板上的 `to` / `state` 筛选带回去
+ *   （`lastBoardFilters` 记住最近一次看板路由的筛选；深链接直接开详情时没有筛选，回跳就是不带筛选的看板）；
+ * - **页签**：`产品` 与 `收件箱` 永远可用；`项目` 要知道是哪个产品的项目列表——进过项目列表就回到那个产品，
+ *   深链接直接开看板 / 详情（没有 productId）时跳产品列表（不把页签做成点不动的 disabled）。
+ * 页头顺带显示当前 Web 人身份 `human:web`（只展示；写操作的 actor 由宿主写死）。
  */
 import React, { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { DevCompanyApi } from './api.js'
+import { WEB_ACTOR, type DevCompanyApi } from './api.js'
 import { styles } from './components.js'
 import type { NavigateFn } from './nav.js'
 import { BoardPage } from './pages/board.js'
@@ -35,6 +42,8 @@ export function DevCompanyPanel({ api }: { api: DevCompanyApi }): JSX.Element {
   const [parsed, setParsed] = useState(() => parseHash(readHash()))
   // 当前所在产品：项目页能直接知道；看板 / 详情页沿用上一次进过的产品，供「项目」页签跳回。
   const [lastProductId, setLastProductId] = useState<string | null>(null)
+  // 最近一次看板路由上的筛选：从看板进详情后，「← 看板」回跳时带上它（深链接直接开详情时是空筛选）。
+  const [lastBoardFilters, setLastBoardFilters] = useState<BoardFilters>({})
 
   useEffect(() => {
     if (readHash() === '' || readHash() === '#') window.history.replaceState(null, '', '#/products')
@@ -53,6 +62,10 @@ export function DevCompanyPanel({ api }: { api: DevCompanyApi }): JSX.Element {
   useEffect(() => {
     if (route.name === 'projects') setLastProductId(route.productId)
   }, [route])
+  const boardFilters = parsed.board
+  useEffect(() => {
+    if (route.name === 'board') setLastBoardFilters(boardFilters)
+  }, [route, boardFilters])
 
   const activeProductId = route.name === 'projects' ? route.productId : lastProductId
   const tabs: TabSpec[] = [
@@ -66,7 +79,11 @@ export function DevCompanyPanel({ api }: { api: DevCompanyApi }): JSX.Element {
       key: 'projects',
       label: '项目',
       active: route.name === 'projects' || route.name === 'board' || route.name === 'workitem',
-      ...(activeProductId === null ? {} : { onClick: () => navigate({ name: 'projects', productId: activeProductId }) }),
+      // 不知道是哪个产品的项目时跳产品列表（深链接直接开看板 / 详情的情况），不把页签做成点不动的 disabled。
+      onClick:
+        activeProductId === null
+          ? () => navigate({ name: 'products' })
+          : () => navigate({ name: 'projects', productId: activeProductId }),
     },
     {
       key: 'inbox',
@@ -100,6 +117,7 @@ export function DevCompanyPanel({ api }: { api: DevCompanyApi }): JSX.Element {
         navigate={navigate}
         projectId={route.projectId}
         workitemId={route.workitemId}
+        boardFilters={lastBoardFilters}
       />
     )
   } else {
@@ -109,7 +127,12 @@ export function DevCompanyPanel({ api }: { api: DevCompanyApi }): JSX.Element {
   return (
     <div data-testid="dev-company-panel" style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'auto' }}>
       <div style={{ ...styles.pageHeader, padding: '12px 20px 0' }}>
-        <h1 style={{ ...styles.pageTitle, fontSize: '16px' }}>研发公司</h1>
+        <div style={styles.row}>
+          <h1 style={{ ...styles.pageTitle, fontSize: '16px' }}>研发公司</h1>
+          <span style={{ ...styles.muted, ...styles.mono }} data-testid="web-actor">
+            当前身份 {WEB_ACTOR}
+          </span>
+        </div>
         <nav style={styles.toolbar} aria-label="面板页签">
           {tabs.map((tab) => (
             <button

@@ -56,12 +56,15 @@ describe('面板壳路由', () => {
     expect(screen.getByTestId('products-page')).toBeTruthy()
   })
 
-  it('页签：产品 / 项目 / 收件箱（项目页签从产品进入后可用）', async () => {
+  it('页签：产品 / 项目 / 收件箱（不知道产品时「项目」落产品列表，进过项目列表就回到那个产品）', async () => {
     const api = new FakeApi()
     seedAll(api)
     renderPanel(api, '#/products')
     await flush()
-    expect((screen.getByTestId('tab-projects') as HTMLButtonElement).disabled).toBe(true)
+    // 不知道是哪个产品的项目：页签可用，点了留在产品列表（不 disabled）
+    expect((screen.getByTestId('tab-projects') as HTMLButtonElement).disabled).toBe(false)
+    await click(screen.getByTestId('tab-projects'))
+    expect(screen.getByTestId('products-page')).toBeTruthy()
     await click(screen.getByTestId('tab-inbox'))
     expect(window.location.hash).toBe('#/inbox')
     expect(screen.getByTestId('inbox-page')).toBeTruthy()
@@ -75,6 +78,59 @@ describe('面板壳路由', () => {
     expect((screen.getByTestId('tab-projects') as HTMLButtonElement).disabled).toBe(false)
     await click(screen.getByTestId('tab-projects'))
     expect(screen.getByTestId('projects-page')).toBeTruthy()
+  })
+
+  it('深链接直接开看板时「项目」页签不是 disabled：点了落产品列表', async () => {
+    const api = new FakeApi()
+    seedAll(api)
+    renderPanel(api, '#/projects/prod-1-1/board')
+    await flush()
+    expect(screen.getByTestId('board-page')).toBeTruthy()
+    expect((screen.getByTestId('tab-projects') as HTMLButtonElement).disabled).toBe(false)
+    await click(screen.getByTestId('tab-projects'))
+    expect(screen.getByTestId('products-page')).toBeTruthy()
+    expect(window.location.hash).toBe('#/products')
+  })
+
+  it('页头显示当前 Web 人身份 human:web', async () => {
+    const api = new FakeApi()
+    seedAll(api)
+    renderPanel(api, '#/products')
+    await flush()
+    expect(screen.getByTestId('web-actor').textContent).toContain('human:web')
+  })
+
+  it('从带筛选的看板点进详情，再点「← 看板」把筛选带回来（复制链接仍是同一视图）', async () => {
+    const api = new FakeApi()
+    seedAll(api)
+    api.workitems.push(
+      makeWorkitem({ id: 'w3', title: '审核中', to: 'dev', state: 'in_review', requires_review: true }),
+    )
+    renderPanel(api, '#/projects/prod-1-1/board?to=dev')
+    await flush()
+    expect(screen.getByTestId('card-w1')).toBeTruthy()
+    await click(screen.getByTestId('card-w1'))
+    expect(screen.getByTestId('workitem-page')).toBeTruthy()
+    expect(window.location.hash).toBe('#/projects/prod-1-1/workitems/w1')
+    await click(screen.getByTestId('back-to-board'))
+    await flush()
+    expect(window.location.hash).toBe('#/projects/prod-1-1/board?to=dev')
+    expect(screen.getByTestId('board-page')).toBeTruthy()
+    expect((screen.getByLabelText('to-filter') as HTMLSelectElement).value).toBe('dev')
+    expect(screen.queryByTestId('card-w2')).toBeNull()
+  })
+
+  it('切页时取消在途请求（卸载 / 换路由会把旧请求的 AbortSignal abort 掉）', async () => {
+    const api = new FakeApi()
+    api.hang.add('products.list')
+    renderPanel(api, '#/products')
+    await flush()
+    const productsCall = api.callsOf('products.list')[0]
+    expect(productsCall?.signal).toBeInstanceOf(AbortSignal)
+    expect(productsCall?.signal?.aborted).toBe(false)
+    await gotoHash('#/inbox')
+    expect(productsCall?.signal?.aborted).toBe(true)
+    expect(screen.getByTestId('inbox-page')).toBeTruthy()
   })
 
   it('看板筛选在 hash 里：复制链接（同一 hash 再挂一次）还原同一筛选', async () => {

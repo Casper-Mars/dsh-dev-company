@@ -4,6 +4,8 @@
  * - 固定 6 列（`queued / working / in_review / done / failed / cancelled`，顺序即 `WORKITEM_STATES`）；
  * - 列内按 `created_at` 升序（FIFO，同刻按 id）；`done` / `cancelled` 默认折叠，列头按钮展开 / 折叠；
  * - 卡片：title、`to`、`requires_review` 徽标、`blocked_by` 未满足时的阻塞标记（「被 W-n 阻塞」）、更新时间；点卡片进详情；
+ *   `in_review` 且 `requires_review` 的卡片上直接挂行内「通过 / 驳回」（与详情页、收件箱同一套表单与校验，
+ *   驳回 reason 必填；成功后立即刷新，失败保留输入）——AC③「in_review 工单在看板与收件箱都能通过 / 打回并立即刷新」；
  * - 筛选：`to` / `state` 不筛在客户端列表上，而是写进 URL query（`filters` 由 `panel.tsx` 从 hash 解析、变化时写回 hash），
  *   所以复制链接能还原同一筛选；`to` 的选项来自当前项目出现过的 `to` 值（宿主没有「列 to」的方法）；
  * - 刷新：`useResource` 的 15s 轮询（静默刷新，不切骨架、不重挂列表，滚动与输入焦点保住）+ 写后立即刷新；
@@ -28,6 +30,7 @@ import {
   styles,
 } from '../components.js'
 import type { PageProps } from '../nav.js'
+import { ApproveRejectForm, reviewTestIds } from '../review-actions.js'
 import { BOARD_COLUMNS, type BoardFilters } from '../routes.js'
 import { useResource } from '../use-resource.js'
 import { distinctTargets, indexWorkitems, sortByCreatedAsc, unresolvedBlockers } from '../workitem-helpers.js'
@@ -49,7 +52,10 @@ export function BoardPage({
 }): JSX.Element {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ done: true, cancelled: true })
   const [creating, setCreating] = useState(false)
-  const resource = useResource(() => api.listWorkitems({ project_id: projectId }), [api, projectId])
+  const resource = useResource(
+    (signal) => api.listWorkitems({ project_id: projectId }, signal),
+    [api, projectId],
+  )
   const all: WorkItem[] = resource.data ?? []
   const index = useMemo(() => indexWorkitems(all), [all])
   const toChoices = useMemo(() => {
@@ -190,8 +196,10 @@ export function BoardPage({
                     cards.map((workitem) => (
                       <BoardCard
                         key={workitem.id}
+                        api={api}
                         workitem={workitem}
                         index={index}
+                        onDone={resource.reload}
                         onOpen={() => navigate({ name: 'workitem', projectId, workitemId: workitem.id })}
                       />
                     ))
@@ -218,23 +226,40 @@ export function BoardPage({
   )
 }
 
-/** 看板卡片（方案 §4.4 的字段）。 */
+/**
+ * 看板卡片（方案 §4.4 的字段）。
+ *
+ * 整张卡片可点进详情（根是 `div role="button"` 而不是 `<button>`：卡里要嵌行内「通过 / 驳回」的按钮，
+ * 按钮不能嵌套在按钮里）；行内审核表单在内部 `stopPropagation`，点它不会顺带跳进详情。
+ */
 export function BoardCard({
+  api,
   workitem,
   index,
   onOpen,
+  onDone,
 }: {
+  api: PageProps['api']
   workitem: WorkItem
   index: ReadonlyMap<string, WorkItem>
   onOpen: () => void
+  onDone: () => void
 }): JSX.Element {
   const blockers = unresolvedBlockers(workitem, index)
+  const canReview = workitem.state === 'in_review' && workitem.requires_review
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       style={{ ...styles.card, textAlign: 'left' }}
       data-testid={'card-' + workitem.id}
       onClick={onOpen}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        onOpen()
+      }}
     >
       <span style={{ fontWeight: 600, fontSize: '13px' }}>{workitem.title}</span>
       <span style={styles.row}>
@@ -253,7 +278,15 @@ export function BoardCard({
         ) : null}
       </span>
       <span style={{ ...styles.muted, fontSize: '11px' }}>更新 {formatTime(workitem.updated_at)}</span>
-    </button>
+      {canReview ? (
+        <ApproveRejectForm
+          api={api}
+          workitem={workitem}
+          testIds={reviewTestIds('board-', workitem.id)}
+          onDone={onDone}
+        />
+      ) : null}
+    </div>
   )
 }
 

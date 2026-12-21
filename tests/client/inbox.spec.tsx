@@ -58,9 +58,9 @@ describe('收件箱页', () => {
     await flush()
     await click(screen.getByTestId('inbox-reject-w1'))
     await click(screen.getByTestId('inbox-confirm-reject-w1'))
-    expect(screen.getByTestId('inbox-error-w1').textContent).toContain('驳回必须填写原因')
+    expect(screen.getByTestId('inbox-review-error-w1').textContent).toContain('驳回必须填写原因')
     expect(api.callsOf('reviews.decide')).toHaveLength(0)
-    await fill(screen.getByLabelText('reject-reason-w1'), '不够详细')
+    await fill(screen.getByLabelText('inbox-reject-reason-w1'), '不够详细')
     await click(screen.getByTestId('inbox-confirm-reject-w1'))
     expect(api.callsOf('reviews.decide')[0]?.args).toEqual({
       workitem_id: 'w1',
@@ -77,11 +77,11 @@ describe('收件箱页', () => {
     renderPanel(api, '#/inbox')
     await flush()
     await click(screen.getByTestId('inbox-reject-w1'))
-    await fill(screen.getByLabelText('reject-reason-w1'), '重写吧')
+    await fill(screen.getByLabelText('inbox-reject-reason-w1'), '重写吧')
     await click(screen.getByTestId('inbox-confirm-reject-w1'))
     expect(screen.getByTestId('error-bar').textContent).toContain('审核失败：工单已不在 in_review')
-    expect(screen.getByTestId('inbox-error-w1').textContent).toContain('工单已不在 in_review')
-    expect((screen.getByLabelText('reject-reason-w1') as HTMLTextAreaElement).value).toBe('重写吧')
+    expect(screen.getByTestId('inbox-review-error-w1').textContent).toContain('工单已不在 in_review')
+    expect((screen.getByLabelText('inbox-reject-reason-w1') as HTMLTextAreaElement).value).toBe('重写吧')
     expect(screen.getByTestId('inbox-await-review-row-w1')).toBeTruthy()
   })
 

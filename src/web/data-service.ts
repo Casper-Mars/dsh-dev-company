@@ -1,7 +1,7 @@
 /**
- * Web 面板的数据通道（方案 §4.8 的 Remote 方法清单）：一份可注入依赖的纯服务，
- * 由「方法名 → 处理函数」组成，不碰 HTTP、不碰 Cordis —— `src/web/rpc.ts` 管信封，
- * `src/web/channel.ts` 管注册到宿主的 Connection Fetch 路由，单测直接建这一份。
+ * Web 面板的数据通道（方案 §4.8 的方法清单）：一份可注入依赖的纯服务，
+ * 由「方法名 → 处理函数」组成，不碰 HTTP、不碰 Cordis —— `src/web/channel.ts` 把这份服务包成
+ * 宿主 Connection 通用 RPC 通道的 handler 并注册（channel 与失败映射都在那边），单测直接建这一份。
  *
  * 方法清单（与方案 §4.8 同名）：
  * - `products.list / products.create`
@@ -27,9 +27,9 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { WorkitemState } from '../domain/workitem.js'
 import type { WorkItem, WorkitemFile } from '../domain/workitem.js'
-import { WorkitemError } from '../domain/workitem.js'
+import { WorkitemError, isHumanTarget, resolveSubmitTarget } from '../domain/workitem.js'
+import { validateLimit } from '../domain/validation.js'
 import { FileError, createLocalFileService, normalizeFilePath } from '../files/file-service.js'
 import type { LocalFileService } from '../files/file-service.js'
 import { describeValue } from '../domain/error-text.js'
@@ -89,11 +89,11 @@ export interface InboxSections {
   to_me: WorkItem[]
 }
 
-/** 数据通道服务：一个 `call` 入口 + 方法名清单（信封层与单测都靠它）。 */
+/** 数据通道服务：一个 `call` 入口 + 方法名清单（通道层与单测都靠它）。 */
 export interface DevCompanyDataService {
-  /** 本服务认领的方法名（`rpc.ts` 用它判「未知方法」）。 */
+  /** 本服务认领的方法名（顺序同方案 §4.8）。 */
   readonly methods: readonly string[]
-  /** 按方法名调一次；方法不存在报 `unknown_method`。 */
+  /** 按方法名调一次；方法不存在报 `invalid_argument`（`field = 'method'`）。 */
   call(method: string, args: unknown): Promise<unknown>
 }
 
@@ -338,19 +338,13 @@ export function createDevCompanyDataService(deps: DevCompanyDataServiceDeps): De
     const projectId = optionalString(args, 'project_id')
     const state = optionalString(args, 'state')
     const to = optionalString(args, 'to')
-    const limit = args.limit
-    if (limit !== undefined && typeof limit !== 'number') {
-      throw new WorkitemError(
-        'invalid_argument',
-        'limit 必须是正整数（收到 ' + describeValue(limit) + '）',
-        'limit',
-      )
-    }
+    // limit 的「正整数」判定走领域层的 validateLimit（与工具层同一份，不在这里重写一条文案）
+    const limit = args.limit === undefined ? undefined : validateLimit(args.limit)
     return runtime.workitem_list({
       ...(projectId === undefined ? {} : { project_id: projectId }),
       ...(state === undefined ? {} : { state }),
       ...(to === undefined ? {} : { to }),
-      ...(limit === undefined ? {} : { limit: limit as number }),
+      ...(limit === undefined ? {} : { limit }),
     })
   }
 
@@ -423,6 +417,13 @@ export function createDevCompanyDataService(deps: DevCompanyDataServiceDeps): De
    * 提交输出。`output_files`（带字节）先经 `files.upload` 那三个处理器落盘并拿到元数据，
    * 再随 `workitem_submit` 一起提交——工单已存在，所以这里能直接用现成的 `files.upload`，
    * 校验与默认值（title / kind / 重复 id）只有一份。
+   *
+   * **先预检、再落盘**（评审返工）：不存在的工单、承接方式不对（agent 工单要带 lease_id，Web 提交不带）、
+   * 过不了状态门（人承接只有 queued / working 能提交）的提交都在写字节之前拒——否则会「文件落了盘、
+   * 工单没提交」留半截。预检用领域层的 `resolveSubmitTarget` / `isHumanTarget`（与 `workitem_submit`
+   * 同一份判定），真写时 `workitem_submit` 还会在事务里再校验一次（两次都过才落库）。
+   * 剩下唯一可能留半截的是「字节写完、提交事务本身意外失败」（数据库错）——与新建路径的
+   * 「孤儿目录」同性质：多一份没人引用的文件，不产生坏行，重试是干净的。
    */
   const workitemsSubmit = (input: unknown): Promise<unknown> => {
     const args = argsObject(input, 'workitems.submit')
@@ -431,8 +432,18 @@ export function createDevCompanyDataService(deps: DevCompanyDataServiceDeps): De
     const metadataOutputs = Array.isArray(args.outputs) ? (args.outputs as WorkitemFile[]) : undefined
     const rawOutputFiles = args.output_files
     return runtime.runWrite(async () => {
-      // 先读一次工单：不存在就报 not_found，不要等文件写完才报
-      workitems.workitem_get({ id })
+      // 预检 1：工单要存在（不存在就报 not_found，不要等文件写完才报）
+      const current = workitems.workitem_get({ id })
+      // 预检 2：状态门（人承接可从 queued / working 提交；agent 承接只允许 working）
+      resolveSubmitTarget(current)
+      // 预检 3：Web 提交不带 lease_id，所以只承接人；agent 工单在这里就拒，不先写文件
+      if (!isHumanTarget(current.to)) {
+        throw new WorkitemError(
+          'invalid_argument',
+          'workitems.submit 需要 lease_id：agent 承接的工单（' + id + '）提交必须带当前 lease_id',
+          'lease_id',
+        )
+      }
       let uploaded: WorkitemFile[] = []
       if (Array.isArray(rawOutputFiles)) {
         const pending: WorkitemFile[] = []
@@ -534,9 +545,15 @@ export function createDevCompanyDataService(deps: DevCompanyDataServiceDeps): De
     'workitems.cancel': workitemsCancel,
     'reviews.list': reviewsList,
     'reviews.decide': reviewsDecide,
-    'files.list': (input) => fileTools['files.list']((input ?? {}) as { workitem_id: string }),
-    'files.read': (input) => fileTools['files.read']((input ?? {}) as { workitem_id: string; id: string }),
-    'files.upload': (input) => fileTools['files.upload']((input ?? {}) as FilesUploadArgs),
+    // 三个文件方法也统一过 argsObject（数组 / 标量入参照拒，报 invalid_argument，不直接 cast 下去）
+    'files.list': (input) =>
+      fileTools['files.list'](argsObject(input, 'files.list') as unknown as { workitem_id: string }),
+    'files.read': (input) =>
+      fileTools['files.read'](
+        argsObject(input, 'files.read') as unknown as { workitem_id: string; id: string },
+      ),
+    'files.upload': (input) =>
+      fileTools['files.upload'](argsObject(input, 'files.upload') as unknown as FilesUploadArgs),
   }
 
   const methods = Object.keys(dispatch)
@@ -557,14 +574,3 @@ export function createDevCompanyDataService(deps: DevCompanyDataServiceDeps): De
   }
 }
 
-/** 判断一个状态字符串是不是六个 WorkItem 状态之一（Web 层给客户端筛选用，导出便于单测）。 */
-export function isWorkitemStateLiteral(value: unknown): value is WorkitemState {
-  return (
-    value === 'queued' ||
-    value === 'working' ||
-    value === 'in_review' ||
-    value === 'done' ||
-    value === 'failed' ||
-    value === 'cancelled'
-  )
-}

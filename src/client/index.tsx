@@ -7,14 +7,16 @@
  * - `sidebar.panellist`（list）：侧栏「研发公司」入口，`id` 同时是 `main` 的 keyed entryKey；
  * - `main`（keyed）：管理面板本体（五页 + hash 路由，见 `panel.tsx`）。
  *
- * 组件拿不到 ctx：数据通道（`DevCompanyApi`）在 `apply` 里建一次，通过注册项的 `inject` face
- * 注入组件（slots 文档「开发者提供的 injection」），所以组件本身不依赖 Cordis，测试可直接传 fake。
+ * 数据通道走宿主**通用逻辑 RPC 通道**（方案 §4.1 的 Leader 裁定，2026-12-21，非人工拍板）：
+ * `ctx.connection.rpc.call('/dev-company', <方法名>, <入参>, signal)`。`apply` 把 `ctx.connection.rpc`
+ * 包成 `DevCompanyApi` 建一次，通过注册项的 `inject` face 注入组件（slots 文档「开发者提供的 injection」），
+ * 所以组件本身不依赖 Cordis，测试可直接传 fake。
  *
- * 这里只声明用到的宿主契约的结构子集（`slots.inject` / `slots.register`），不引
+ * 这里只声明用到的宿主契约的结构子集（`slots.inject` / `slots.register` / `connection.rpc.call`），不引
  * `@deepseek-ai/dsh-client-*` 的类型：本包不依赖那些包，字段名与宿主 contract 逐字对齐。
  */
 import React from 'react'
-import { createDefaultApi, type DevCompanyApi } from './api.js'
+import { createConnectionApi, type ConnectionRpcLike, type DevCompanyApi } from './api.js'
 import { DevCompanyPanel } from './panel.js'
 
 /** 面板 id：侧栏入口的 list id 与 `main` 的 keyed entryKey 用同一个值（宿主按 id 对齐主面板）。 */
@@ -23,8 +25,8 @@ export const PANEL_ID = 'dev-company'
 /** 侧栏入口的显示名（`sidebar.panellist` 的 `label` 回调）。 */
 export const PANEL_LABEL = '研发公司'
 
-/** 本插件要的宿主服务：只要 `slots`（面板所有数据走自己的 HTTP 数据通道，不挂宿主 Remote）。 */
-export const inject = ['slots']
+/** 本插件要的宿主服务：`slots`（注册侧栏入口与主面板）与 `connection`（通用 RPC 数据通道）。 */
+export const inject = ['slots', 'connection']
 
 /** 宿主 `ctx.slots` 用到的两面（结构子集，字段名与宿主 contract 一致）。 */
 export interface SlotsServiceLike {
@@ -37,6 +39,8 @@ export interface SlotsServiceLike {
 /** 宿主客户端的 `apply(ctx)` 拿到的 Context 里本入口用到的面。 */
 export interface ClientContextLike {
   slots: SlotsServiceLike
+  /** `ctx.connection`：只用到 `rpc.call(channel, endpoint, payload, signal)`。 */
+  connection: { rpc: ConnectionRpcLike }
 }
 
 /** 侧栏入口图标：装饰性 `<svg>`（`size` 由侧栏按行高传入，`active` 不用）。 */
@@ -66,7 +70,7 @@ export function PanelIcon({ size = 16 }: { size?: number }): JSX.Element {
  * @param ctx 宿主客户端上下文（只用到 `slots`）。
  */
 export function apply(ctx: ClientContextLike): void {
-  const api: DevCompanyApi = createDefaultApi()
+  const api: DevCompanyApi = createConnectionApi(ctx.connection.rpc)
   ctx.slots.inject('sidebar.panellist', () =>
     ctx.slots.register(
       { name: 'sidebar.panellist', id: PANEL_ID, order: 30, label: () => PANEL_LABEL },

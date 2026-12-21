@@ -27,6 +27,7 @@ import {
 export interface FakeCall {
   method: string
   args: unknown
+  signal?: AbortSignal
 }
 
 /** 构造测试数据的小工具。 */
@@ -128,9 +129,25 @@ export class FakeApi implements DevCompanyApi {
     return new Date(this.clock).toISOString()
   }
 
-  private async invoke<T>(method: string, args: unknown, run: () => T): Promise<T> {
-    this.calls.push({ method, args: clone(args) })
-    if (this.hang.has(method)) return new Promise<T>(() => {})
+  private async invoke<T>(
+    method: string,
+    args: unknown,
+    signal: AbortSignal | undefined,
+    run: () => T,
+  ): Promise<T> {
+    this.calls.push({ method, args: clone(args), ...(signal === undefined ? {} : { signal }) })
+    if (this.hang.has(method)) {
+      return new Promise<T>((_, reject) => {
+        if (signal === undefined) return
+        if (signal.aborted) {
+          reject(new DevCompanyError('aborted', '请求已取消：' + method))
+          return
+        }
+        signal.addEventListener('abort', () => reject(new DevCompanyError('aborted', '请求已取消：' + method)), {
+          once: true,
+        })
+      })
+    }
     const oneShot = this.failNext.get(method)
     if (oneShot !== undefined) {
       this.failNext.delete(method)
@@ -152,12 +169,12 @@ export class FakeApi implements DevCompanyApi {
     return item
   }
 
-  async listProducts(): Promise<Product[]> {
-    return this.invoke('products.list', {}, () => clone(this.products))
+  async listProducts(signal?: AbortSignal): Promise<Product[]> {
+    return this.invoke('products.list', {}, signal, () => clone(this.products))
   }
 
-  async createProduct(input: CreateProductInput): Promise<Product> {
-    return this.invoke('products.create', input, () => {
+  async createProduct(input: CreateProductInput, signal?: AbortSignal): Promise<Product> {
+    return this.invoke('products.create', input, signal, () => {
       if (this.products.some((product) => product.product_id === input.product_id)) {
         throw new DevCompanyError('conflict', '产品 ' + input.product_id + ' 已存在', 'product_id')
       }
@@ -176,8 +193,8 @@ export class FakeApi implements DevCompanyApi {
     })
   }
 
-  async listProjects(filter?: ProjectListFilter): Promise<Project[]> {
-    return this.invoke('projects.list', filter ?? {}, () =>
+  async listProjects(filter?: ProjectListFilter, signal?: AbortSignal): Promise<Project[]> {
+    return this.invoke('projects.list', filter ?? {}, signal, () =>
       clone(
         this.projects.filter(
           (project) =>
@@ -188,8 +205,8 @@ export class FakeApi implements DevCompanyApi {
     )
   }
 
-  async createProject(input: CreateProjectInput): Promise<Project> {
-    return this.invoke('projects.create', input, () => {
+  async createProject(input: CreateProjectInput, signal?: AbortSignal): Promise<Project> {
+    return this.invoke('projects.create', input, signal, () => {
       const siblings = this.projects.filter((project) => project.product_id === input.product_id)
       const seqNo = siblings.reduce((max, project) => Math.max(max, project.seq_no), 0) + 1
       const time = this.now()
@@ -209,8 +226,8 @@ export class FakeApi implements DevCompanyApi {
     })
   }
 
-  async closeProject(projectId: string): Promise<Project> {
-    return this.invoke('projects.close', { project_id: projectId }, () => {
+  async closeProject(projectId: string, signal?: AbortSignal): Promise<Project> {
+    return this.invoke('projects.close', { project_id: projectId }, signal, () => {
       const project = this.projects.find((item) => item.project_id === projectId)
       if (project === undefined) throw new DevCompanyError('not_found', '项目 ' + projectId + ' 不存在', 'project_id')
       const time = this.now()
@@ -221,8 +238,8 @@ export class FakeApi implements DevCompanyApi {
     })
   }
 
-  async listWorkitems(filter?: WorkitemListFilter): Promise<WorkItem[]> {
-    return this.invoke('workitems.list', filter ?? {}, () =>
+  async listWorkitems(filter?: WorkitemListFilter, signal?: AbortSignal): Promise<WorkItem[]> {
+    return this.invoke('workitems.list', filter ?? {}, signal, () =>
       clone(
         this.workitems.filter(
           (item) =>
@@ -234,16 +251,16 @@ export class FakeApi implements DevCompanyApi {
     )
   }
 
-  async getWorkitem(id: string): Promise<WorkItem> {
-    return this.invoke('workitems.get', { id }, () => {
+  async getWorkitem(id: string, signal?: AbortSignal): Promise<WorkItem> {
+    return this.invoke('workitems.get', { id }, signal, () => {
       const item = this.workitems.find((candidate) => candidate.id === id)
       if (item === undefined) throw new DevCompanyError('not_found', 'WorkItem ' + id + ' 不存在', 'id')
       return clone(item)
     })
   }
 
-  async createWorkitem(input: CreateWorkitemInput): Promise<WorkItem> {
-    return this.invoke('workitems.create', input, () => {
+  async createWorkitem(input: CreateWorkitemInput, signal?: AbortSignal): Promise<WorkItem> {
+    return this.invoke('workitems.create', input, signal, () => {
       this.counter += 1
       const time = this.now()
       const inputs: WorkitemFile[] = (input.input_files ?? []).map((file, index) => ({
@@ -271,8 +288,8 @@ export class FakeApi implements DevCompanyApi {
     })
   }
 
-  async updateWorkitem(input: UpdateWorkitemInput): Promise<WorkItem> {
-    return this.invoke('workitems.update', input, () => {
+  async updateWorkitem(input: UpdateWorkitemInput, signal?: AbortSignal): Promise<WorkItem> {
+    return this.invoke('workitems.update', input, signal, () => {
       const item = this.workitems.find((candidate) => candidate.id === input.id)
       if (item === undefined) throw new DevCompanyError('not_found', 'WorkItem ' + input.id + ' 不存在', 'id')
       if (input.title !== undefined) item.title = input.title
@@ -284,8 +301,8 @@ export class FakeApi implements DevCompanyApi {
     })
   }
 
-  async submitWorkitem(input: SubmitWorkitemInput): Promise<WorkItem> {
-    return this.invoke('workitems.submit', input, () => {
+  async submitWorkitem(input: SubmitWorkitemInput, signal?: AbortSignal): Promise<WorkItem> {
+    return this.invoke('workitems.submit', input, signal, () => {
       const item = this.workitems.find((candidate) => candidate.id === input.id)
       if (item === undefined) throw new DevCompanyError('not_found', 'WorkItem ' + input.id + ' 不存在', 'id')
       const time = this.now()
@@ -304,8 +321,8 @@ export class FakeApi implements DevCompanyApi {
     })
   }
 
-  async cancelWorkitem(id: string, reason?: string): Promise<WorkItem> {
-    return this.invoke('workitems.cancel', reason === undefined ? { id } : { id, reason }, () => {
+  async cancelWorkitem(id: string, reason?: string, signal?: AbortSignal): Promise<WorkItem> {
+    return this.invoke('workitems.cancel', reason === undefined ? { id } : { id, reason }, signal, () => {
       const item = this.workitems.find((candidate) => candidate.id === id)
       if (item === undefined) throw new DevCompanyError('not_found', 'WorkItem ' + id + ' 不存在', 'id')
       const time = this.now()
@@ -317,8 +334,8 @@ export class FakeApi implements DevCompanyApi {
     })
   }
 
-  async listInbox(): Promise<InboxSections> {
-    return this.invoke('reviews.list', {}, () => {
+  async listInbox(signal?: AbortSignal): Promise<InboxSections> {
+    return this.invoke('reviews.list', {}, signal, () => {
       const awaitReview = this.workitems.filter(
         (item) => item.state === 'in_review' && item.requires_review,
       )
@@ -329,8 +346,8 @@ export class FakeApi implements DevCompanyApi {
     })
   }
 
-  async decideReview(input: DecideReviewInput): Promise<WorkItem> {
-    return this.invoke('reviews.decide', input, () => {
+  async decideReview(input: DecideReviewInput, signal?: AbortSignal): Promise<WorkItem> {
+    return this.invoke('reviews.decide', input, signal, () => {
       const item = this.workitems.find((candidate) => candidate.id === input.workitem_id)
       if (item === undefined) {
         throw new DevCompanyError('not_found', 'WorkItem ' + input.workitem_id + ' 不存在', 'workitem_id')
@@ -358,8 +375,8 @@ export class FakeApi implements DevCompanyApi {
     content_base64: string
     title?: string
     kind?: string
-  }): Promise<WorkitemFile & { size: number }> {
-    return this.invoke('files.upload', input, () => {
+  }, signal?: AbortSignal): Promise<WorkitemFile & { size: number }> {
+    return this.invoke('files.upload', input, signal, () => {
       const file: WorkitemFile = {
         id: 'f' + String(this.files.size + 1),
         title: input.title ?? baseName(input.path),
@@ -372,8 +389,8 @@ export class FakeApi implements DevCompanyApi {
     })
   }
 
-  async readFile(input: { workitem_id: string; id: string }): Promise<ReadFileResult> {
-    return this.invoke('files.read', input, () => {
+  async readFile(input: { workitem_id: string; id: string }, signal?: AbortSignal): Promise<ReadFileResult> {
+    return this.invoke('files.read', input, signal, () => {
       const file = this.files.get(input.workitem_id + '/' + input.id)
       if (file === undefined) throw new DevCompanyError('not_found', '文件 ' + input.id + ' 不存在', 'id')
       return clone(file)

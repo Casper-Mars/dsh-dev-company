@@ -25,7 +25,15 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject }
 }
 
-function Probe({ load, deps = [], pollIntervalMs = 0 }: { load: () => Promise<string>; deps?: readonly unknown[]; pollIntervalMs?: number }): JSX.Element {
+function Probe({
+  load,
+  deps = [],
+  pollIntervalMs = 0,
+}: {
+  load: (signal: AbortSignal) => Promise<string>
+  deps?: readonly unknown[]
+  pollIntervalMs?: number
+}): JSX.Element {
   const resource = useResource(load, [load, ...deps], { pollIntervalMs })
   return (
     <div>
@@ -56,7 +64,7 @@ describe('useResource', () => {
 
   it('还没有数据时失败 → error（页面画错误条 + 重试）；重试成功清掉错误', async () => {
     const load = vi
-      .fn<() => Promise<string>>()
+      .fn<(signal: AbortSignal) => Promise<string>>()
       .mockRejectedValueOnce(new Error('第一次坏了'))
       .mockResolvedValueOnce('好了')
     renderNode(<Probe load={load} />)
@@ -72,7 +80,7 @@ describe('useResource', () => {
 
   it('已有数据时刷新失败：保留旧数据 + 挂错误条（不退回骨架 / error）', async () => {
     const load = vi
-      .fn<() => Promise<string>>()
+      .fn<(signal: AbortSignal) => Promise<string>>()
       .mockResolvedValueOnce('旧数据')
       .mockRejectedValueOnce(new Error('刷新坏了'))
     renderNode(<Probe load={load} />)
@@ -105,6 +113,65 @@ describe('useResource', () => {
     await flush()
     expect(screen.getByTestId('data').textContent).toBe('B 的数据')
     expect(screen.getByTestId('status').textContent).toBe('ready')
+  })
+
+  it('每次装载都拿一个新的 AbortSignal；换依赖（换页 / 换筛选）时把上一个在途请求 abort 掉', async () => {
+    const signals: AbortSignal[] = []
+    const pending = deferred<string>()
+    const load = vi.fn((signal: AbortSignal) => {
+      signals.push(signal)
+      return pending.promise
+    })
+    const view = renderNode(<Probe load={load} deps={['a']} />)
+    expect(signals).toHaveLength(1)
+    expect(signals[0]?.aborted).toBe(false)
+    // 换依赖：上一个在途请求被取消，发新请求
+    const loadB = vi.fn((signal: AbortSignal) => {
+      signals.push(signal)
+      return Promise.resolve('新页数据')
+    })
+    view.rerender(<Probe load={loadB} deps={['b']} />)
+    await flush()
+    expect(signals).toHaveLength(2)
+    expect(signals[0]?.aborted).toBe(true)
+    expect(signals[1]?.aborted).toBe(false)
+    expect(screen.getByTestId('data').textContent).toBe('新页数据')
+  })
+
+  it('被取消的请求（aborted / code=aborted）不算错误：不挂错误条、不切 error 态', async () => {
+    let capturedSignal: AbortSignal | undefined
+    const load = vi.fn((signal: AbortSignal) => {
+      capturedSignal = signal
+      return new Promise<string>((_, reject) => {
+        signal.addEventListener('abort', () => {
+          const error = new Error('请求已取消')
+          error.name = 'AbortError'
+          reject(error)
+        })
+      })
+    })
+    const view = renderNode(<Probe load={load} deps={['a']} />)
+    await flush()
+    expect(screen.getByTestId('status').textContent).toBe('loading')
+    view.unmount()
+    // 卸载时 abort 掉在途请求：不会写状态（也就不会有错误条 / error 态）
+    expect(capturedSignal?.aborted).toBe(true)
+    await flush()
+    expect(screen.queryByTestId('error')).toBeNull()
+  })
+
+  it('卸载时取消在途请求（signal.aborted 变 true）', async () => {
+    const signals: AbortSignal[] = []
+    const hang = (signal: AbortSignal): Promise<string> => {
+      signals.push(signal)
+      return new Promise<string>(() => {})
+    }
+    const view = renderNode(<Probe load={hang} deps={['a']} />)
+    await flush()
+    expect(signals).toHaveLength(1)
+    expect(signals[0]?.aborted).toBe(false)
+    view.unmount()
+    expect(signals[0]?.aborted).toBe(true)
   })
 
   it('pollIntervalMs > 0 时按间隔静默刷新（不切骨架、不清数据）；卸载后停掉', async () => {
