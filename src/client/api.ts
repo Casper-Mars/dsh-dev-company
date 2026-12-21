@@ -17,7 +17,7 @@
  */
 import type { Product, Project } from '../domain/product-project.js'
 import type { WorkItem, WorkitemFile, WorkitemState } from '../domain/workitem.js'
-import { WEB_RPC_CHANNEL, type DevCompanyFailureDetails } from '../web/protocol.js'
+import { WEB_RPC_CHANNEL, type DevCompanyFailureDetails } from '../shared/web-rpc.js'
 
 export type { Product, Project, WorkItem, WorkitemFile, WorkitemState }
 export { WEB_RPC_CHANNEL }

@@ -1,5 +1,5 @@
 /**
- * Web 数据通道的宿主半（`src/web/data-service.ts` / `channel.ts` / `protocol.ts`）：
+ * Web 数据通道的宿主半（`src/web/data-service.ts` / `channel.ts` / `src/shared/web-rpc.ts`）：
  * 十六个方法名（方案 §4.8）在真实 store / runtime / 审核决定器上的行为，以及它们包成宿主
  * **通用 Connection RPC 通道**的 handler 之后的结果映射（方案 §4.1 的 Leader 裁定，2026-12-21）。
  *
@@ -440,6 +440,9 @@ describe('审核决定与收件箱', () => {
   })
 })
 
+/** 宿主给浏览器 / API 的 peer 都是 owner：`PeerScope.principal.kind === 'owner'`。 */
+const OWNER_PEER = { principal: { kind: 'owner' } }
+
 describe('通道结果映射（channel.ts）', () => {
   function channelHandler(target: DevCompanyDataService) {
     return createDevCompanyRpcHandler(target)
@@ -452,12 +455,12 @@ describe('通道结果映射（channel.ts）', () => {
     seedProduct()
     seedProject()
     const handler = channelHandler(service)
-    const ok = await handler('products.list', {}, liveSignal(), null)
+    const ok = await handler('products.list', {}, liveSignal(), OWNER_PEER)
     expect(ok.ok).toBe(true)
     if (!ok.ok) throw new Error('应当成功')
     expect((ok.value as Array<{ product_id: string }>).map((item) => item.product_id)).toEqual(['prod-1'])
 
-    const failed = await handler('workitems.get', { id: 'w-nope' }, liveSignal(), null)
+    const failed = await handler('workitems.get', { id: 'w-nope' }, liveSignal(), OWNER_PEER)
     expect(failed.ok).toBe(false)
     if (failed.ok) throw new Error('应当失败')
     expect(failed.error.code).toBe('not_found')
@@ -467,7 +470,7 @@ describe('通道结果映射（channel.ts）', () => {
 
   it('args 可省略；未知方法回 invalid_argument（details.field = method）', async () => {
     const handler = channelHandler(service)
-    const result = await handler('nope', undefined, liveSignal(), null)
+    const result = await handler('nope', undefined, liveSignal(), OWNER_PEER)
     expect(result.ok).toBe(false)
     if (result.ok) throw new Error('应当失败')
     expect(result.error.code).toBe('invalid_argument')
@@ -475,12 +478,39 @@ describe('通道结果映射（channel.ts）', () => {
     expect(result.error.message).toContain('未知方法')
   })
 
-  it('signal 已中止：回 aborted，不派单给数据服务', async () => {
+  it('peer 不是 owner（含缺 peer / peer 形状不对）：回 forbidden、不调用数据服务', async () => {
+    const callSpy = vi.fn(async () => [])
+    const stub = { methods: ['products.list'], call: callSpy } as unknown as DevCompanyDataService
+    const handler = createDevCompanyRpcHandler(stub)
+    for (const peer of [
+      { principal: { kind: 'api-client' } },
+      { principal: { kind: 'guest' } },
+      { principal: 'owner' },
+      {},
+      null,
+      undefined,
+    ]) {
+      const result = await handler('products.list', {}, liveSignal(), peer)
+      expect(result.ok).toBe(false)
+      if (result.ok) throw new Error('应当拒绝')
+      expect(result.error.code).toBe('forbidden')
+      expect(result.error.message).toContain('owner')
+      expect(result.error.details).toEqual({})
+    }
+    expect(callSpy).not.toHaveBeenCalled()
+    // 对照：owner peer 才放行
+    const allowed = await handler('products.list', {}, liveSignal(), OWNER_PEER)
+    expect(allowed).toEqual({ ok: true, value: [] })
+    expect(callSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('signal 已中止：回 aborted，不调用数据服务', async () => {
     const callSpy = vi.fn(async () => [])
     const stub = { methods: ['products.list'], call: callSpy } as unknown as DevCompanyDataService
     const controller = new AbortController()
     controller.abort()
-    const result = await createDevCompanyRpcHandler(stub)('products.list', {}, controller.signal, null)
+    const result = await createDevCompanyRpcHandler(stub)('products.list', {}, controller.signal, OWNER_PEER)
+    expect(result.ok).toBe(false)
     expect(result).toEqual({
       ok: false,
       error: { code: 'aborted', message: '请求已取消（products.list）', details: {} },
@@ -497,7 +527,7 @@ describe('通道结果映射（channel.ts）', () => {
           throw new Error('ENOENT: no such file /home/secret/store.db')
         },
       } as unknown as DevCompanyDataService
-      const result = await createDevCompanyRpcHandler(broken)('products.list', {}, liveSignal(), null)
+      const result = await createDevCompanyRpcHandler(broken)('products.list', {}, liveSignal(), OWNER_PEER)
       expect(result).toEqual({
         ok: false,
         error: { code: 'internal', message: '内部错误：请求未完成', details: {} },
@@ -571,7 +601,7 @@ describe('通道注册（channel.ts）', () => {
     expect(WEB_RPC_CHANNEL).toBe('/dev-company')
     expect(handled).toHaveLength(1)
     expect(handled[0]?.channel).toBe('/dev-company')
-    const result = (await handled[0]?.handler('products.list', {}, new AbortController().signal, null)) as {
+    const result = (await handled[0]?.handler('products.list', {}, new AbortController().signal, OWNER_PEER)) as {
       ok: boolean
       value: Array<{ product_id: string }>
     }

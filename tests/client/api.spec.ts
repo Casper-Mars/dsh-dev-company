@@ -3,7 +3,7 @@
  * ——transport 只调 `rpc.call(channel, endpoint, payload, signal)`，信封解包不再由本包做。
  *
  * 重点断言：
- * - 通道名只有一处正文（`src/web/protocol.ts#WEB_RPC_CHANNEL`），`api.ts` 不再自带路径常量 / 信封解析；
+ * - 通道名只有一处正文（`src/shared/web-rpc.ts#WEB_RPC_CHANNEL`），`api.ts` 不再自带路径常量 / 信封解析；客户端不 import 宿主目录（零依赖 `src/shared/` 是两半唯一共用点）；
  * - 失败结果 `{ ok: false, error: { code, message, details.field } }` → `DevCompanyError`；传输抛错 → `network`；
  *   `AbortSignal` 中止 → `aborted`，并原样透传进 `rpc.call`；
  * - 十六个方法名与入参；写操作的 payload 里没有 `from` / `decided_by`（actor 由宿主写死 `human:web`）。
@@ -23,7 +23,7 @@ import {
   type ConnectionRpcLike,
   type DevCompanyTransport,
 } from '../../src/client/api.js'
-import { WEB_RPC_CHANNEL as HOST_CHANNEL } from '../../src/web/protocol.js'
+import { WEB_RPC_CHANNEL as HOST_CHANNEL } from '../../src/shared/web-rpc.js'
 
 function recordingRpc(value: unknown = { echo: 'ok' }): {
   rpc: ConnectionRpcLike
@@ -63,14 +63,24 @@ describe('通道名只有一处正文', () => {
     expect(HOST_CHANNEL).toBe(WEB_RPC_CHANNEL)
   })
 
-  it('api.ts 不再自带路径 / 信封解析（旧 api/dev-company/rpc、unwrapEnvelope 已删）', () => {
+  it('api.ts 不再自带路径 / 信封解析；客户端不 import 宿主目录，两半都引零依赖的 src/shared/web-rpc.ts', () => {
     const source = readFileSync(fileURLToPath(new URL('../../src/client/api.ts', import.meta.url)), 'utf8')
     expect(source).not.toContain('api/dev-company/rpc')
     expect(source).not.toContain('unwrapEnvelope')
-    expect(source).toContain("from '../web/protocol.js'")
+    expect(source).toContain("from '../shared/web-rpc.js'")
+    // 客户端指向宿主的运行时 import 不许有（src/client 下任何文件都不许 from '../web/）
+    expect(source).not.toMatch(/from '\.\.\/web\//)
     const hostSource = readFileSync(fileURLToPath(new URL('../../src/web/channel.ts', import.meta.url)), 'utf8')
-    expect(hostSource).toContain("from './protocol.js'")
+    expect(hostSource).toContain("from '../shared/web-rpc.js'")
     expect(hostSource).not.toContain('api/dev-company/rpc')
+    // shared 模块零依赖：不许有 import / require
+    const sharedSource = readFileSync(
+      fileURLToPath(new URL('../../src/shared/web-rpc.ts', import.meta.url)),
+      'utf8',
+    )
+    expect(sharedSource).not.toMatch(/^\s*import\s/m)
+    expect(sharedSource).not.toContain('require(')
+    expect(sharedSource).toContain("WEB_RPC_CHANNEL = '/dev-company'")
   })
 })
 

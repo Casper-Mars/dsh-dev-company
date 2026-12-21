@@ -229,8 +229,10 @@ export function BoardPage({
 /**
  * 看板卡片（方案 §4.4 的字段）。
  *
- * 整张卡片可点进详情（根是 `div role="button"` 而不是 `<button>`：卡里要嵌行内「通过 / 驳回」的按钮，
- * 按钮不能嵌套在按钮里）；行内审核表单在内部 `stopPropagation`，点它不会顺带跳进详情。
+ * 可访问性（评审 minor）：卡片容器是**普通 `div`**（不要 `role="button"`——按 WAI-ARIA，`role="button"` 的
+ * 子节点是 presentational，卡里嵌的「通过 / 驳回」按钮与 reason textarea 会从可访问性树里消失 / 不再可操作）；
+ * 打开详情的是**标题那颗 `<button type="button">`**（键盘 Tab / Enter / Space 都能到，名字就是工单标题）。
+ * 行内审核表单保持原样（自己 `stopPropagation`）；点卡片空白处不跳转。
  */
 export function BoardCard({
   api,
@@ -248,20 +250,23 @@ export function BoardCard({
   const blockers = unresolvedBlockers(workitem, index)
   const canReview = workitem.state === 'in_review' && workitem.requires_review
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      style={{ ...styles.card, textAlign: 'left' }}
-      data-testid={'card-' + workitem.id}
-      onClick={onOpen}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return
-        if (event.key !== 'Enter' && event.key !== ' ') return
-        event.preventDefault()
-        onOpen()
-      }}
-    >
-      <span style={{ fontWeight: 600, fontSize: '13px' }}>{workitem.title}</span>
+    <div style={{ ...styles.card, cursor: 'default', textAlign: 'left' }} data-testid={'card-' + workitem.id}>
+      <button
+        type="button"
+        style={{
+          ...styles.button,
+          border: 'none',
+          background: 'transparent',
+          padding: 0,
+          textAlign: 'left',
+          fontWeight: 600,
+          fontSize: '13px',
+        }}
+        data-testid={'card-open-' + workitem.id}
+        onClick={onOpen}
+      >
+        {workitem.title}
+      </button>
       <span style={styles.row}>
         <span style={styles.badge} data-testid={'card-to-' + workitem.id}>
           to: {workitem.to}

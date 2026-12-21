@@ -21,7 +21,13 @@ function cardIdsInColumn(state: string): string[] {
   const column = screen.getByTestId('column-' + state)
   return Array.from(column.querySelectorAll('[data-testid^="card-"]'))
     .map((node) => node.getAttribute('data-testid') ?? '')
-    .filter((id) => !id.startsWith('card-to-') && !id.startsWith('card-review-') && !id.startsWith('card-blocked-'))
+    .filter(
+      (id) =>
+        !id.startsWith('card-to-') &&
+        !id.startsWith('card-review-') &&
+        !id.startsWith('card-blocked-') &&
+        !id.startsWith('card-open-'),
+    )
     .map((id) => id.replace('card-', ''))
 }
 
@@ -234,21 +240,24 @@ describe('看板页', () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
-  it('看板卡片行内驳回：reason 必填（本地拦），填了才发 decideReview(reject) → 立即刷新', async () => {
+  it('看板卡片行内驳回：reason 必填（本地拦），填了才发 decideReview(reject) → 立即刷新；点审核控件不跳详情', async () => {
     const api = new FakeApi()
     api.workitems.push(
       makeWorkitem({ id: 'w1', title: '待审的', state: 'in_review', requires_review: true, to: 'dev' }),
     )
+    const navigate = vi.fn()
     renderNode(
-      <BoardPage api={api} navigate={() => {}} projectId="prod-1-1" filters={{}} onFiltersChange={() => {}} />,
+      <BoardPage api={api} navigate={navigate} projectId="prod-1-1" filters={{}} onFiltersChange={() => {}} />,
     )
     await flush()
     await click(screen.getByTestId('board-reject-w1'))
     await click(screen.getByTestId('board-confirm-reject-w1'))
+    expect(navigate).not.toHaveBeenCalled()
     expect(screen.getByTestId('board-review-error-w1').textContent).toContain('驳回必须填写原因')
     expect(api.callsOf('reviews.decide')).toHaveLength(0)
     await fill(screen.getByLabelText('board-reject-reason-w1'), '补测试')
     await click(screen.getByTestId('board-confirm-reject-w1'))
+    expect(navigate).not.toHaveBeenCalled()
     expect(api.callsOf('reviews.decide')[0]?.args).toEqual({
       workitem_id: 'w1',
       decision: 'reject',
@@ -278,7 +287,7 @@ describe('看板页', () => {
     expect(screen.getByTestId('column-in_review').textContent).toContain('待审的')
   })
 
-  it('点卡片进详情', async () => {
+  it('点卡片标题（<button>）进详情；卡片容器是普通 div（没有 role=button）', async () => {
     const api = new FakeApi()
     api.workitems.push(makeWorkitem({ id: 'w1' }))
     const navigate = vi.fn()
@@ -286,7 +295,17 @@ describe('看板页', () => {
       <BoardPage api={api} navigate={navigate} projectId="prod-1-1" filters={{}} onFiltersChange={() => {}} />,
     )
     await flush()
-    await click(screen.getByTestId('card-w1'))
+    const card = screen.getByTestId('card-w1')
+    expect(card.getAttribute('role')).toBeNull()
+    expect(card.tagName).toBe('DIV')
+    const title = screen.getByTestId('card-open-w1')
+    expect(title.tagName).toBe('BUTTON')
+    expect(title.getAttribute('type')).toBe('button')
+    expect(title.textContent).toBe('写文档')
+    // 点卡片空白处不跳详情（只有标题按钮打开详情）
+    await click(card)
+    expect(navigate).not.toHaveBeenCalled()
+    await click(title)
     expect(navigate).toHaveBeenCalledWith({ name: 'workitem', projectId: 'prod-1-1', workitemId: 'w1' })
   })
 

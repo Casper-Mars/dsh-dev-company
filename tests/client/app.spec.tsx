@@ -109,7 +109,7 @@ describe('面板壳路由', () => {
     renderPanel(api, '#/projects/prod-1-1/board?to=dev')
     await flush()
     expect(screen.getByTestId('card-w1')).toBeTruthy()
-    await click(screen.getByTestId('card-w1'))
+    await click(screen.getByTestId('card-open-w1'))
     expect(screen.getByTestId('workitem-page')).toBeTruthy()
     expect(window.location.hash).toBe('#/projects/prod-1-1/workitems/w1')
     await click(screen.getByTestId('back-to-board'))

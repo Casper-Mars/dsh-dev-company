@@ -11,7 +11,10 @@
  * - `toRpcFailure`：领域错误（带字符串 `code` 的对象）原样透传 code / message，`field` 放 `details.field`；
  *   **非领域错误一律折成 `internal` + 固定文案**，真实错误只 `console.warn`（不把绝对路径、栈、内部消息回给浏览器）；
  * - `createDevCompanyRpcHandler`：把 `DevCompanyDataService.call` 包成 Connection 的 handler
- *   （`endpoint` = 方法名，`payload` = 方法的入参对象；`signal` 已中止时直接回 `aborted`，不调用数据服务）；
+ *   （`endpoint` = 方法名，`payload` = 方法的入参对象）。**先判 peer 的 principal 是不是 `owner`**——
+ *   非 owner（`principal.kind !== 'owner'`，或 peer 缺失 / 读不到 principal）一律回 `forbidden`、不调数据服务；
+ *   旧精确 Fetch 路由那层的「非 owner → 403」换通道后由这一条接上（现宿主给浏览器 / API 的都是 owner peer，
+ *   这是 fail-closed 的防御）。然后 `signal` 已中止时直接回 `aborted`、不调数据服务；最后才调服务；
  * - `registerDevCompanyWebChannel`：唯一注册点——**装配归 dev09**，它在组装好的
  *   `db` / `runtime` / `reviewDecider` / `files` 上调一次本函数即可（与工具、调度共用同一份实例，
  *   尤其是 `reviewDecider`：Web 收件箱与飞书卡片必须是同一个 decide）。
@@ -21,7 +24,7 @@
  */
 import type { DevCompanyDataService, DevCompanyDataServiceDeps } from './data-service.js'
 import { createDevCompanyDataService } from './data-service.js'
-import { WEB_RPC_CHANNEL, type DevCompanyFailureDetails } from './protocol.js'
+import { WEB_RPC_CHANNEL, type DevCompanyFailureDetails } from '../shared/web-rpc.js'
 
 export { WEB_RPC_CHANNEL }
 
@@ -105,12 +108,34 @@ export function toRpcFailure(error: unknown): RpcFailureResult {
 }
 
 /**
+ * peer 是不是 owner：只认 `peer.principal.kind === 'owner'`（`PeerScope.principal` 是宿主固定、线上无法改的身份）。
+ * peer 缺失 / 形状不对 / 别的 principal 一律按**非 owner** 拒（fail closed）。
+ */
+function isOwnerPeer(peer: unknown): boolean {
+  if (peer === null || typeof peer !== 'object') return false
+  const principal = (peer as { principal?: unknown }).principal
+  if (principal === null || typeof principal !== 'object') return false
+  return (principal as { kind?: unknown }).kind === 'owner'
+}
+
+/**
  * 把数据服务包成 Connection RPC handler。
  * @param service 数据服务（`createDevCompanyDataService` 建的实例）
  * @returns `(endpoint, payload, signal, peer) => { ok, value } | { ok: false, error }`
  */
 export function createDevCompanyRpcHandler(service: DevCompanyDataService): RpcHandlerLike {
-  return async (endpoint, payload, signal) => {
+  return async (endpoint, payload, signal, peer) => {
+    // owner 判定在最前：非 owner 的调用方连「这个 endpoint 有没有」都不问出来
+    if (!isOwnerPeer(peer)) {
+      return {
+        ok: false,
+        error: {
+          code: 'forbidden',
+          message: '该通道只接受 owner 身份的调用方（peer 的 principal 不是 owner）',
+          details: {},
+        },
+      }
+    }
     if (signal.aborted) {
       return { ok: false, error: { code: 'aborted', message: '请求已取消（' + endpoint + '）', details: {} } }
     }
