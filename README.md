@@ -1,16 +1,16 @@
 # @casper-mars/dsh-dev-company
 
 dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一个插件包。
-内含 7 个 agent preset 与 48 个只读 Skill。
+内含 7 个 agent preset、48 个只读角色 Skill 与 1 个跨角色共享工作流转 Skill（`dev-company-workflow`）。
 
 ## 内容
 
 | preset | 名称 | Skill 数 |
 |--------|------|----------|
-| `cto` | CTO | 12 |
-| `pm` | 产品经理 | 10 |
-| `uiux` | UI/UX 设计师 | 7 |
-| `dev-leader` | Leader | 19（dev 共享） |
+| `cto` | CTO | 12 + 共享 1 |
+| `pm` | 产品经理 | 10 + 共享 1 |
+| `uiux` | UI/UX 设计师 | 7 + 共享 1 |
+| `dev-leader` | Leader | 19（dev 共享）+ 共享 1 |
 | `dev-developer` | Developer | 同上 |
 | `dev-tester` | Tester | 同上 |
 | `dev-reviewer` | Reviewer | 同上 |
@@ -86,9 +86,9 @@ pnpm verify      # generate:typert → typecheck → test → build → verify:i
 
 它会打一张结果清单（每段退出码）；跨卡集成用例在 `tests/integration/`（双 preset 链路 / 飞书回调 mock / 飞书长连接与文档导入 mock / 租约回收与重启恢复 / 改 `rolePreset` 后派发跟着变），配置与飞书接入的用例是 `tests/config.spec.ts`、`tests/im-feishu.spec.ts`、`tests/im-importer.spec.ts`、`tests/im-ws.spec.ts` 与 `tests/im-lark-sdk.spec.ts`。
 
-- `skills/<role>/<skill>/SKILL.md` 是 Skill 正文的唯一来源。
+- `skills/<role>/<skill>/SKILL.md` 是角色 Skill 正文的唯一来源；`skills/shared/dev-company-workflow/SKILL.md` 是跨角色共享工作流转 Skill，注册在 `cto` / `pm` / `uiux` / `dev-leader` 四个入口 preset。
 - `cordis.patch.yml` 是装配的唯一来源：单个 insert + 顶层 `tool-subagent` 覆盖。
-- 领域清单与资产校验：`scripts/verify-install.mjs`（93 项）、`scripts/compat-probe.mjs`（7 个 preset 冷启动探测）。
+- 领域清单与资产校验：`scripts/verify-install.mjs`（94 项）、`scripts/compat-probe.mjs`（7 个 preset 冷启动探测）。
 
 ## 迁移与回滚
 

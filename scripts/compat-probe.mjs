@@ -32,9 +32,12 @@ export const ROLE_SKILLS = {
   ],
 }
 
-export const EXPECTED_SKILLS = Object.entries(ROLE_SKILLS).flatMap(([role, names]) =>
-  names.map((name) => `${role}/${name}`),
-)
+export const SHARED_SKILLS = ['dev-company-workflow']
+
+export const EXPECTED_SKILLS = [
+  ...Object.entries(ROLE_SKILLS).flatMap(([role, names]) => names.map((name) => `${role}/${name}`)),
+  ...SHARED_SKILLS.map((name) => `shared/${name}`),
+]
 
 export const EXPECTED_PRESETS = [
   'cto',
