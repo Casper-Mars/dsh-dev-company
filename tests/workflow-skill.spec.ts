@@ -1,5 +1,5 @@
 /**
- * 共享工作交接与流转 Skill 的内容契约：是一份可执行的能力说明，不是工作字典。
+ * 共享工作交接 Skill 的内容契约：只讲怎么交接，不重复角色自己的工作流程。
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -10,52 +10,45 @@ const SKILL_FILE = fileURLToPath(new URL('../skills/shared/dev-company-workflow/
 const BODY = readFileSync(SKILL_FILE, 'utf8')
 
 describe('dev-company-workflow Skill', () => {
-  it('基本形状：name 与声明一致、正文是一份有步骤的能力说明', () => {
+  it('基本形状：name 与声明一致，是交接能力说明而非全流程手册', () => {
     expect(WORKFLOW_SKILL_NAME).toBe('dev-company-workflow')
     expect(sharedWorkflowSkill().name).toBe(WORKFLOW_SKILL_NAME)
     expect(BODY).toContain(`name: ${WORKFLOW_SKILL_NAME}`)
-    expect(BODY.replace(/^---[\s\S]*?---/, '').trim().length).toBeGreaterThan(1500)
-    for (const heading of ['## Iron Law', '## 什么时候用', '## 步骤', '## 反模式', '## 检查清单']) {
-      expect(BODY, `缺少能力说明章节：${heading}`).toContain(heading)
+    expect(BODY.replace(/^---[\s\S]*?---/, '').trim().length).toBeGreaterThan(1000)
+    for (const heading of ['## Iron Law', '## 如何判断交接对象', '## 怎么用工具交接', '## 红线与规则', '## 检查清单']) {
+      expect(BODY, `缺少章节：${heading}`).toContain(heading)
     }
+    expect(BODY, '交接 Skill 不应有“什么时候用”废话章节').not.toContain('## 什么时候用')
+    expect(BODY, '交接 Skill 不应有“步骤”章节（角色流程在 persona）').not.toContain('## 步骤')
   })
 
-  it('description 只描述能力与触发场景，不绑具体工具名（新增工具无需改 description）', () => {
+  it('description 只描述能力与触发场景，不绑工具名与角色', () => {
     const frontmatter = BODY.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ''
     const description = frontmatter.split('\n').find((line) => line.startsWith('description:')) ?? ''
     expect(description.length).toBeGreaterThan(30)
     expect(description).not.toMatch(/workitem_[a-z]+/)
-    expect(description).toContain('工作交接与流转')
-    expect(description).toContain('接到 issue')
     expect(description).not.toContain('CTO')
     expect(description).not.toContain('PM')
+    expect(description).toContain('工作交接与流转')
   })
 
-  it('步骤可执行：看单 → 做事 → 决定下一站 → 写交接 → 提交即停', () => {
-    for (const token of [
-      '### 1. 先看单，再动手',
-      '### 2. 用自己的专业能力完成这一单',
-      '### 3. 决定下一步交给谁',
-      '### 4. 把交接写清楚再提交',
-      '### 5. 交完就停',
+  it('如何判断交接对象：下游 / 交回发起人 / 依赖阻塞 / 问人', () => {
+    for (const token of ['下一个承接角色', '发起工单的人', 'blocked_by', 'human', '工作', '`done`']) {
+      expect(BODY, `缺少交接对象判断：${token}`).toContain(token)
+    }
+  })
+
+  it('工具使用与交接模板齐全', () => {
+    for (const tool of [
+      'workitem_list',
+      'workitem_get',
+      'workitem_create',
+      'workitem_update',
+      'workitem_submit',
+      'workitem_cancel',
     ]) {
-      expect(BODY, `缺少步骤：${token}`).toContain(token)
+      expect(BODY, `缺少工具说明：${tool}`).toContain(tool)
     }
-  })
-
-  it('通用流转操作：阻塞、下游工单、问人、人审', () => {
-    for (const token of ['blocked_by', 'workitem_create', 'to="human"', 'requires_review', 'in_review']) {
-      expect(BODY, `缺少流转操作：${token}`).toContain(token)
-    }
-  })
-
-  it('是通用 Skill：正文不耦合具体角色与入口分工（分工写在 persona）', () => {
-    for (const roleName of ['CTO', 'PM', 'UIUX', 'Dev Leader', 'maintainer', 'subagent', 'dev-dispatch-contract']) {
-      expect(BODY, `通用 Skill 不应耦合角色/入口：${roleName}`).not.toContain(roleName)
-    }
-  })
-
-  it('交接模板齐全：输入七项与输出证据', () => {
     for (const token of [
       '类型：',
       '目标：',
@@ -73,19 +66,15 @@ describe('dev-company-workflow Skill', () => {
     }
   })
 
-  it('六个 WorkItem 工具与人工审核约定齐全', () => {
-    for (const tool of [
-      'workitem_list',
-      'workitem_get',
-      'workitem_create',
-      'workitem_update',
-      'workitem_submit',
-      'workitem_cancel',
-    ]) {
-      expect(BODY, `缺少工具说明：${tool}`).toContain(tool)
+  it('规则与红线：人工审核、阻塞解锁、单承接人、交完即停', () => {
+    for (const token of ['requires_review', 'in_review', '同一时刻只能有一个承接人', '不替下一个承接人开工', '只交下一站']) {
+      expect(BODY, `缺少规则/红线：${token}`).toContain(token)
     }
-    for (const token of ['requires_review', 'in_review', 'human']) {
-      expect(BODY, `缺少审核/人处理约定：${token}`).toContain(token)
+  })
+
+  it('是通用 Skill：正文不耦合具体角色与入口分工（分工写在 persona）', () => {
+    for (const roleName of ['CTO', 'PM', 'UIUX', 'Dev Leader', 'maintainer', 'subagent', 'dev-dispatch-contract']) {
+      expect(BODY, `通用 Skill 不应耦合角色/入口：${roleName}`).not.toContain(roleName)
     }
   })
 
