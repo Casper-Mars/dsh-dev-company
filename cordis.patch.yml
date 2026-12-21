@@ -10,7 +10,7 @@
 #
 # dev-domain 的 config 就是 WorkItem 链路的配置（方案 §5.2，schema 与校验在 src/config.ts）：
 #   lease_ttl        lease 时长（**必须带单位**：ms / s / m / h；裸数字一律拒），默认 60s
-#   max_attempts     每张工单的尝试上限，默认 3
+#   max_attempts     每张工单的尝试上限，默认 300
 #   files_dir        文件根目录（相对工作区根），默认 .dev-company/files
 #   store_path       store 库文件（相对工作区根，或 :memory:），默认 .dev-company/dev-company.sqlite
 #   tick_interval    调度 tick 周期，默认 30s
@@ -24,7 +24,7 @@
         - agents
       config:
         lease_ttl: 60s
-        max_attempts: 3
+        max_attempts: 300
         files_dir: .dev-company/files
         store_path: .dev-company/dev-company.sqlite
         tick_interval: 30s

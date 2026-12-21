@@ -7,7 +7,7 @@
  * - id: dev-domain
  *   config:
  *     lease_ttl: 60s
- *     max_attempts: 3
+ *     max_attempts: 300
  *     files_dir: .dev-company/files
  *     store_path: .dev-company/dev-company.sqlite
  *     tick_interval: 30s
@@ -46,8 +46,8 @@ export const CONFIG_TAG = '[dsh-dev-company/config]'
 /** `lease_ttl` 的默认值（方案 §2.5 / §5.2：60s）。 */
 export const DEFAULT_LEASE_TTL_MS = 60_000
 
-/** `max_attempts` 的默认值（方案第一节：默认 3，与 domain 的 `DEFAULT_MAX_ATTEMPTS` 同值）。 */
-export const DEFAULT_MAX_ATTEMPTS = 3
+/** `max_attempts` 的默认值（默认 300，与 domain 的 `DEFAULT_MAX_ATTEMPTS` 同值）。 */
+export const DEFAULT_MAX_ATTEMPTS = 300
 
 /** 调度 tick 的默认周期（方案没写死，本卡定 30s）。 */
 export const DEFAULT_TICK_INTERVAL_MS = 30_000

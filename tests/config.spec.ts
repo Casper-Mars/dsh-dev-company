@@ -95,9 +95,9 @@ describe('默认值', () => {
     }
   })
 
-  it('默认值就是方案 §5.2 写的那些：lease_ttl 60s / max_attempts 3 / max_cards 10', () => {
+  it('默认值就是方案 §5.2 写的那些：lease_ttl 60s / max_attempts 300 / max_cards 10', () => {
     expect(DEFAULT_LEASE_TTL_MS).toBe(60_000)
-    expect(DEFAULT_MAX_ATTEMPTS).toBe(3)
+    expect(DEFAULT_MAX_ATTEMPTS).toBe(300)
     expect(DEFAULT_IM_MAX_CARDS).toBe(10)
     expect(DEFAULT_IM_POLL_INTERVAL_MS).toBe(30_000)
     expect(DEFAULT_TICK_INTERVAL_MS).toBe(30_000)
@@ -253,7 +253,7 @@ describe('cordis.patch.yml 的 dev-domain 配置', () => {
     expect(raw, 'dev-domain 那一行没有 config').toBeDefined()
     const resolved = parseDevCompanyConfig(raw, '/workspace/w')
     expect(resolved.leaseTtlMs).toBe(60_000)
-    expect(resolved.maxAttempts).toBe(3)
+    expect(resolved.maxAttempts).toBe(300)
     expect(resolved.tickIntervalMs).toBe(30_000)
     expect(resolved.im).toMatchObject({
       enabled: false,

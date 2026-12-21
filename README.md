@@ -30,7 +30,7 @@ dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一�
   inject: [agents]
   config:
     lease_ttl: 60s          # 认领租约时长（**必须带单位**：ms / s / m / h；裸数字一律拒）
-    max_attempts: 3         # 每张工单的尝试上限
+    max_attempts: 300       # 每张工单的尝试上限
     files_dir: .dev-company/files          # 文件根目录（相对工作区根）
     store_path: .dev-company/dev-company.sqlite   # 本地库（相对工作区根，或 :memory:）
     tick_interval: 30s      # 调度 tick 周期（只挂一个定时器；同样必须带单位）

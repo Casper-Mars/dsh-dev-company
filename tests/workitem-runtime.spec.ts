@@ -63,6 +63,7 @@ beforeEach(() => {
     nextId: () => 'w' + ++idSeq,
     nextLeaseId: () => 'lease-' + ++leaseSeq,
     leaseTtlMs: LEASE_TTL_MS,
+    maxAttempts: 3,
     isSessionLive: (session) => {
       probeCalls.push(session)
       return liveSessions.has(session.project_id + '--' + session.to)
@@ -548,6 +549,7 @@ describe('重启回收（方案 §2.3 / §2.5）', () => {
       nextId: () => 'w' + ++idSeq1,
       nextLeaseId: () => 'lease-' + ++leaseSeq1,
       leaseTtlMs: LEASE_TTL_MS,
+      maxAttempts: 3,
     })
     const created = await runtime1.workitem_create({
       project_id: 'proj-1',
@@ -619,6 +621,7 @@ describe('重启回收（方案 §2.3 / §2.5）', () => {
       nextId: () => 'w' + ++idSeq1,
       nextLeaseId: () => 'lease-' + ++leaseSeq1,
       leaseTtlMs: LEASE_TTL_MS,
+      maxAttempts: 3,
     })
     const created = await runtime1.workitem_create({
       project_id: 'proj-1',
@@ -645,6 +648,7 @@ describe('重启回收（方案 §2.3 / §2.5）', () => {
         from: 'human:web',
         now: () => new Date(clock),
         leaseTtlMs: LEASE_TTL_MS,
+        maxAttempts: 3,
       })
       expect(await runtime2.recoverOnStartup()).toEqual({ requeued: [], failed: [created.id] })
       const stored = runtime2.workitem_get({ id: created.id })

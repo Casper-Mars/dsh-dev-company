@@ -16,13 +16,13 @@ description: 工作交接与流转：完成一项工作后如何判断交给谁�
 - **需要别人先交付**：把依赖工单编号填进 `blocked_by`（或先建前置工单再挂住），依赖变成 `done` 后再开工，不提前做。
 - **缺信息 / 范围冲突 / 需要拍板**：交给 `human`，不替人做决定；人答复后再继续。
 - 一张下游工单只交给一个承接角色、只写一个可独立验收的结果；不把同一份工作同时交给多个角色。
-- 交接前先 `workitem_list` 看本项目已有工单，避免重复建单；能用原工单返工就不要另开一张。
+- 交接前先用 `workitem_list`（必带 `project_id`）看本项目已有工单，避免重复建单；能用原工单返工就不要另开一张。
 
 ## 怎么用工具交接
 
 | 工具 | 用途 |
 |---|---|
-| `workitem_list` | 交接前查看本项目有哪些工单、状态与承接方，确认不重复、不遗漏 |
+| `workitem_list` | 交接前查看本项目有哪些工单、状态与承接方（必带 `project_id`），确认不重复、不遗漏 |
 | `workitem_get` | 读单张工单的完整内容、输出与依赖，确认 `lease_id` 与 `blocked_by` |
 | `workitem_create` | 建下游或前置工单：`project_id` / `title` / `input_content` / `to` / `requires_review` / `blocked_by` / `inputs` |
 | `workitem_update` | 改标题、交接内容、依赖或输入；`working` 状态必须带当前 `lease_id` |
@@ -58,7 +58,7 @@ description: 工作交接与流转：完成一项工作后如何判断交给谁�
 
 ## 检查清单
 
-- [ ] 已用 `workitem_list` / `workitem_get` 确认已有工单、依赖与 `lease_id`
+- [ ] 已用 `workitem_list`（带 `project_id`） / `workitem_get` 确认已有工单、依赖与 `lease_id`
 - [ ] 已确定交接对象：下游角色 / 交回发起人 / `human`，只一个
 - [ ] `input_content` 七项齐全（没有写「无」）
 - [ ] 需要依赖时已写 `blocked_by`；需要人审时已设 `requires_review`

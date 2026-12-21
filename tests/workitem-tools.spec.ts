@@ -185,7 +185,7 @@ describe('AC④ 六个工具的名字与签名（方案第六节）', () => {
       lease_id: null,
       lease_until: null,
       attempt: 0,
-      max_attempts: 3,
+      max_attempts: 300,
       reason: null,
       output_content: '',
       outputs: [],
@@ -198,10 +198,10 @@ describe('AC④ 六个工具的名字与签名（方案第六节）', () => {
     expect(tools.workitem_list({ project_id: 'proj-1' })).toEqual([created])
   })
 
-  it('缺省值：requires_review=true、max_attempts=3、state=queued、attempt=0', () => {
+  it('缺省值：requires_review=true、max_attempts=300、state=queued、attempt=0', () => {
     const created = create()
     expect(created.requires_review).toBe(true)
-    expect(created.max_attempts).toBe(3)
+    expect(created.max_attempts).toBe(300)
     expect(created.attempt).toBe(0)
     expect(created.state).toBe('queued')
   })
@@ -881,7 +881,7 @@ describe('导出写入入口 writeWorkitem（dev03 复用）与持久化边界',
           lease_id: null,
           lease_until: null,
           attempt: 0,
-          max_attempts: 3,
+          max_attempts: 300,
           reason: null,
           output_content: '',
           outputs: [],

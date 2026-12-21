@@ -68,7 +68,7 @@ export interface DevCompanyDataServiceDeps {
   /** 文件服务；缺省按默认 `filesDir` 建一个（接线卡注入工作区根下的实例）。 */
   files?: LocalFileService
   /**
-   * 新建工单的 `max_attempts`（方案 §5.2 的 `max_attempts` 配置，接线层注入）；缺省 3。
+   * 新建工单的 `max_attempts`（方案 §5.2 的 `max_attempts` 配置，接线层注入）；缺省 300。
    * 只透传给本服务内部那份 `createWorkitemTools`，不改工单的其它字段与既有口径。
    */
   maxAttempts?: number

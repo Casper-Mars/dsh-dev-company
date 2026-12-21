@@ -71,7 +71,7 @@ function invalidArgument(run: () => unknown): WorkitemError {
 }
 
 describe('状态机（方案第一节状态图）', () => {
-  it('六个状态，顺序同方案第一节与看板六列；max_attempts 默认 3', () => {
+  it('六个状态，顺序同方案第一节与看板六列；max_attempts 默认 300', () => {
     expect(WORKITEM_STATES).toEqual([
       'queued',
       'working',
@@ -80,7 +80,7 @@ describe('状态机（方案第一节状态图）', () => {
       'failed',
       'cancelled',
     ])
-    expect(DEFAULT_MAX_ATTEMPTS).toBe(3)
+    expect(DEFAULT_MAX_ATTEMPTS).toBe(300)
     expect(isWorkitemState('queued')).toBe(true)
     expect(isWorkitemState('running')).toBe(false)
   })

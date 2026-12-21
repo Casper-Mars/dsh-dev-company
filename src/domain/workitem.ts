@@ -30,8 +30,8 @@ export const WORKITEM_STATES = [
 /** 一个状态取值。 */
 export type WorkitemState = (typeof WORKITEM_STATES)[number]
 
-/** `max_attempts` 的默认值（方案第一节：默认 3；与 store 的列默认值一致）。 */
-export const DEFAULT_MAX_ATTEMPTS = 3
+/** `max_attempts` 的默认值（默认 300；与 store 的列默认值一致）。 */
+export const DEFAULT_MAX_ATTEMPTS = 300
 
 /**
  * 合法状态迁移（方案第一节状态图逐条 + 裁定补的 queued → in_review / done）。终态没有出边。

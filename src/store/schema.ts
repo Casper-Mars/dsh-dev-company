@@ -170,7 +170,7 @@ export const TABLES: readonly TableSpec[] = [
         name: 'max_attempts',
         type: 'INTEGER',
         notNull: true,
-        default: '3',
+        default: '300',
         check: 'max_attempts > 0',
       },
       { name: 'reason', type: 'TEXT' },
