@@ -9,7 +9,9 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
-import { WORKITEM_TOOL_NAMES } from '../../src/tools/agent-tools.js'
+import { PRODUCT_PROJECT_TOOL_NAMES, WORKITEM_TOOL_NAMES } from '../../src/tools/agent-tools.js'
+
+const ALL_TOOL_NAMES = [...WORKITEM_TOOL_NAMES, ...PRODUCT_PROJECT_TOOL_NAMES]
 import { bootHost, makeWorkspace, type BootedHost } from './harness.js'
 
 const workspaces: Array<{ cleanup(): void }> = []
@@ -66,16 +68,17 @@ async function seedProject(remote: any, projectName = '工具项目'): Promise<s
   return project.project_id as string
 }
 
-describe('六个工单工具挂到 agent 工具面', () => {
-  it('注册齐六个（名字与 WORKITEM_TOOL_NAMES 逐项一致），栈上也记录一份', async () => {
+describe('工单与产品/项目工具挂到 agent 工具面', () => {
+  it('注册齐 6 个工单工具 + 5 个产品/项目工具，栈上也记录一份', async () => {
     const { booted } = await boot()
-    expect([...booted.toolDefinitions.keys()].sort()).toEqual([...WORKITEM_TOOL_NAMES].sort())
+    expect([...booted.toolDefinitions.keys()].sort()).toEqual([...ALL_TOOL_NAMES].sort())
     expect(WORKITEM_TOOL_NAMES).toHaveLength(6)
-    expect([...booted.stack.registeredTools].sort()).toEqual([...WORKITEM_TOOL_NAMES].sort())
+    expect(PRODUCT_PROJECT_TOOL_NAMES).toHaveLength(5)
+    expect([...booted.stack.registeredTools].sort()).toEqual([...ALL_TOOL_NAMES].sort())
     for (const definition of booted.toolDefinitions.values()) {
       // 模型可见的三个字段都在：name / description / parameters（对象 schema）
       expect(typeof definition.name).toBe('string')
-      expect(definition.name.startsWith('workitem_')).toBe(true)
+      expect(definition.name).toMatch(/^(workitem_|product_|project_)/)
     }
     // 模型可见的 schema 有形状（parameters 是对象 schema + 必填声明，description 有正文）
     const create = booted.toolDefinitions.get('workitem_create') as unknown as {
@@ -105,8 +108,8 @@ describe('六个工单工具挂到 agent 工具面', () => {
   it('schema 过 dsh-tools 自己的校验：output.schema 与 parameters 都是受支持的 JSON Schema 子集', async () => {
     // 集成用例的 ctx.tools 是替身（不跑真 register）：手动调真校验，钉子扎在「手写的工具定义」上
     const { booted } = await boot()
-    expect([...booted.toolDefinitions.keys()].sort()).toEqual([...WORKITEM_TOOL_NAMES].sort())
-    for (const name of WORKITEM_TOOL_NAMES) {
+    expect([...booted.toolDefinitions.keys()].sort()).toEqual([...ALL_TOOL_NAMES].sort())
+    for (const name of ALL_TOOL_NAMES) {
       const definition = definitionOf(booted, name)
       // 这两条正是 ToolsService.register 会调的真校验（assertSupportedJsonSchema）
       expect(() => assertSupportedJsonSchema(definition.output.schema), name + ' output.schema').not.toThrow()
@@ -178,6 +181,52 @@ describe('六个工单工具挂到 agent 工具面', () => {
     // 对照：没取消的调用照常进 runtime
     expect([...(await callTool(booted, 'workitem_list', {}, undefined, new AbortController().signal) as unknown[])].length).toBe(0)
     expect(calls).toEqual(['workitem_list'])
+  })
+
+  it('产品/项目工具可用：product_create → project_create → project_list → project_close，错误可读', async () => {
+    const { booted } = await boot()
+    const product = (await callTool(booted, 'product_create', {
+      product_id: 'prod-agent',
+      name: 'Agent 产品',
+      git_url: 'https://example.com/agent.git',
+    })) as { product_id: string; name: string }
+    expect(product.product_id).toBe('prod-agent')
+    const projects0 = (await callTool(booted, 'product_list', {})) as Array<{ product_id: string }>
+    expect(projects0.some((p) => p.product_id === 'prod-agent')).toBe(true)
+
+    const project = (await callTool(booted, 'project_create', {
+      product_id: 'prod-agent',
+      name: 'Agent 项目',
+    })) as { project_id: string; product_id: string; status: string }
+    expect(project.project_id).toMatch(/^prod-agent-\d+$/)
+    expect(project.status).toBe('open')
+    const listed = (await callTool(booted, 'project_list', { product_id: 'prod-agent' })) as Array<{
+      project_id: string
+    }>
+    expect(listed.map((p) => p.project_id)).toEqual([project.project_id])
+
+    const closed = (await callTool(booted, 'project_close', {
+      project_id: project.project_id,
+    })) as { status: string; closed_at: string | null }
+    expect(closed.status).toBe('closed')
+    expect(closed.closed_at).toBeTruthy()
+
+    // 可读错误：重复 product_id / product_id 格式错误 / 项目不存在
+    await expect(
+      callTool(booted, 'product_create', {
+        product_id: 'prod-agent',
+        name: '重复',
+        git_url: 'https://example.com/dup.git',
+      }),
+    ).rejects.toThrow(/\[conflict\].*product_id/)
+    await expect(
+      callTool(booted, 'product_create', { product_id: '1bad', name: 'x', git_url: 'https://example.com/x.git' }),
+    ).rejects.toThrow(/\[invalid_argument\].*product_id/)
+    await expect(
+      callTool(booted, 'project_create', { product_id: 'no-such', name: 'x' }),
+    ).rejects.toThrow(/\[not_found\].*product_id/)
+    // 参数根不是对象也被拦
+    await expect(callTool(booted, 'project_list', null)).rejects.toThrow(/\[invalid_argument\].*字段 args/)
   })
 
   it('execute 打到同一个 runtime：create → 派发（写落库后触发）→ get / list / submit 全流程走工具', async () => {

@@ -25,8 +25,16 @@
  * （`parameters` = `{ type: 'object', properties, required? }`，`output.schema` = 开放对象 / 对象数组）。
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { ProductProjectError } from '../domain/product-project.js'
 import { WorkitemError } from '../domain/workitem.js'
 import type { WorkitemRuntime } from '../runtime/workitem-runtime.js'
+import type {
+  ProjectCloseArgs,
+  ProductCreateArgs,
+  ProjectCreateArgs,
+  ProjectListArgs,
+  ProductProjectTools,
+} from './product-project-tools.js'
 import type {
   WorkitemCancelArgs,
   WorkitemCreateArgs,
@@ -44,6 +52,15 @@ export const WORKITEM_TOOL_NAMES = [
   'workitem_update',
   'workitem_submit',
   'workitem_cancel',
+] as const
+
+/** 五个产品 / 项目工具名（注册与断言共用这一份）。 */
+export const PRODUCT_PROJECT_TOOL_NAMES = [
+  'product_create',
+  'product_list',
+  'project_create',
+  'project_list',
+  'project_close',
 ] as const
 
 /** agent 身份前缀（`workitem_create` 的 `from` 用）。 */
@@ -134,7 +151,7 @@ function asJsonObjectArray(value: unknown): JsonObject[] {
 
 /** 工具层错误 → 可读 Error（保留 code 与 field，模型才判得出下一步；非领域错误原样抛）。 */
 function toReadableError(error: unknown): Error {
-  if (error instanceof WorkitemError) {
+  if (error instanceof WorkitemError || error instanceof ProductProjectError) {
     const field = error.field === undefined || error.field === '' ? '' : '（字段 ' + error.field + '）'
     return new Error('[' + error.code + '] ' + error.message + field)
   }
@@ -367,6 +384,134 @@ export function createWorkitemToolDefinitions(
           throwIfAborted(exec, 'workitem_cancel')
           const input = requireArgsObject(args, 'workitem_cancel') as unknown as WorkitemCancelArgs
           return asJsonObject(await runtime.workitem_cancel(input))
+        } catch (error) {
+          throw toReadableError(error)
+        }
+      },
+    },
+  ]
+}
+
+/** 产品 / 项目工具面的依赖：直接复用同步工具层（与 Web 数据通道同一套写入入口）。 */
+export interface ProductProjectToolFaceOptions {
+  tools: ProductProjectTools
+}
+
+/**
+ * 建五个产品 / 项目 agent 工具定义（`product_create / product_list / project_create / project_list / project_close`）。
+ *
+ * 走与 Web 面板同一套同步工具（`createProductProjectTools`），不另开写事务；
+ * 写工具返回落库后的行，列表工具返回对象数组；领域错误折成可读 Error。
+ */
+export function createProductProjectToolDefinitions(
+  options: ProductProjectToolFaceOptions,
+): AgentToolDefinition[] {
+  const { tools } = options
+  const text = (description: string): Record<string, unknown> => ({ type: 'string', description })
+  const objectOutput = { schema: workitemOutputSchema, render: renderValue }
+  const listOutput = { schema: workitemListOutputSchema, render: renderValue }
+  return [
+    {
+      name: 'product_create',
+      description:
+        '创建一个产品（project 的容器）。product_id 必填且匹配 ^[A-Za-z][A-Za-z0-9_-]{0,31}$；' +
+        'name / git_url 必填；已存在的 product_id 会报 conflict。',
+      parameters: {
+        type: 'object',
+        properties: {
+          product_id: text('产品编号（字母开头，字母 / 数字 / 下划线 / 连字符，最长 32）'),
+          name: text('产品名称'),
+          git_url: text('代码仓库地址'),
+          description: text('产品描述（可选）'),
+          license: text('许可证（可选）'),
+        },
+        required: ['product_id', 'name', 'git_url'],
+      },
+      output: objectOutput,
+      async execute(args, exec) {
+        try {
+          throwIfAborted(exec, 'product_create')
+          const input = requireArgsObject(args, 'product_create') as unknown as ProductCreateArgs
+          return asJsonObject(tools.product_create(input))
+        } catch (error) {
+          throw toReadableError(error)
+        }
+      },
+    },
+    {
+      name: 'product_list',
+      description: '列出所有产品（按创建时间倒序）。',
+      parameters: { type: 'object', properties: {} },
+      output: listOutput,
+      async execute(_args, exec) {
+        try {
+          throwIfAborted(exec, 'product_list')
+          return asJsonObjectArray(tools.product_list())
+        } catch (error) {
+          throw toReadableError(error)
+        }
+      },
+    },
+    {
+      name: 'project_create',
+      description:
+        '在指定产品下创建项目：product_id / name 必填，context_md 可选；' +
+        'project_id 与 seq_no 由写入入口自动分配；产品不存在报 not_found。',
+      parameters: {
+        type: 'object',
+        properties: {
+          product_id: text('所属产品编号'),
+          name: text('项目名称'),
+          context_md: text('项目上下文（可选，Markdown）'),
+        },
+        required: ['product_id', 'name'],
+      },
+      output: objectOutput,
+      async execute(args, exec) {
+        try {
+          throwIfAborted(exec, 'project_create')
+          const input = requireArgsObject(args, 'project_create') as unknown as ProjectCreateArgs
+          return asJsonObject(tools.project_create(input))
+        } catch (error) {
+          throw toReadableError(error)
+        }
+      },
+    },
+    {
+      name: 'project_list',
+      description: '列出项目（按创建时间倒序）；可按 product_id 与 status（open / closed）过滤。',
+      parameters: {
+        type: 'object',
+        properties: {
+          product_id: text('只看这个产品下的项目'),
+          status: text('只看这个状态：open / closed'),
+        },
+      },
+      output: listOutput,
+      async execute(args, exec) {
+        try {
+          throwIfAborted(exec, 'project_list')
+          const input = requireArgsObject(args, 'project_list') as unknown as ProjectListArgs
+          return asJsonObjectArray(tools.project_list(input))
+        } catch (error) {
+          throw toReadableError(error)
+        }
+      },
+    },
+    {
+      name: 'project_close',
+      description: '关闭一个项目（open → closed；已关闭再关报 invalid_transition；不取消已有工单）。',
+      parameters: {
+        type: 'object',
+        properties: { project_id: text('项目编号') },
+        required: ['project_id'],
+      },
+      output: objectOutput,
+      async execute(args, exec) {
+        try {
+          throwIfAborted(exec, 'project_close')
+          const input = requireArgsObject(args, 'project_close') as unknown as ProjectCloseArgs
+          return asJsonObject(tools.project_close(input))
         } catch (error) {
           throw toReadableError(error)
         }

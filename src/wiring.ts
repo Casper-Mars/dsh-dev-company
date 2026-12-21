@@ -15,7 +15,7 @@
  * | 文档导入 | `createDocImporter` + `createDocLinkResolver` | 只在 `im.enabled` 且配了 `doc_folder_token` 时建；注入 poller 的 `resolveLinks`（同步返回、导入在后台跑，完成后下一轮指纹变化 → patch 补链接；栈上留 `imDocLinks` 供对账） |
  * | Typert 服务 | `ctx.plugin(DevCompanyRemoteService, deps)` | 浏览器数据通道（十六个 `@Remote` 方法） |
  * | 文件服务 | `createLocalFileService({ filesDir })` | `files.*` 处理器与数据服务 |
- * | agent 工具面 | `createWorkitemToolDefinitions({ runtime })` → `ctx.tools.register(...)` | **六个 `workitem_*` 工具**（create / list / get / update / submit / cancel）；execute 走同一个 `triggeredRuntime`（写排串行队列、读透传），`ctx.tools` 缺失只 warn 不阻断接线 |
+ * | agent 工具面 | `createWorkitemToolDefinitions({ runtime })` + `createProductProjectToolDefinitions({ tools })` → `ctx.tools.register(...)` | **6 个 `workitem_*` + 5 个产品/项目工具**；execute 走同一个 `triggeredRuntime` / 同一套同步写入入口，`ctx.tools` 缺失只 warn 不阻断接线 |
  *
  * **五个触发钩子接到哪里**（方案 §2.3）：
  * - `onWorkitemCreated`：工单写操作落库后（`workitem_create` / `runWrite` 返回一条 `queued` 工单）——
@@ -96,12 +96,15 @@ import {
 } from './runtime/workitem-runtime.js'
 import { openStoreAndMigrate } from './store/migrate.js'
 import {
+  createProductProjectToolDefinitions,
   createWorkitemToolDefinitions,
   currentToolActor,
+  PRODUCT_PROJECT_TOOL_NAMES,
   WORKITEM_TOOL_NAMES,
   type AgentToolDefinition,
 } from './tools/agent-tools.js'
 import { readProject } from './tools/product-project-rows.js'
+import { createProductProjectTools } from './tools/product-project-tools.js'
 import { WEB_ACTOR } from './web/data-service.js'
 import type { DevCompanyDataServiceDeps } from './web/data-service.js'
 import { DevCompanyRemoteService } from './web/typert-service.js'
@@ -686,16 +689,20 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
     }
     ctx.plugin(DevCompanyRemoteService, remoteDeps)
 
-    // 9.5) 六个工单工具挂到 agent 工具面：execute 走同一个 runtime（不直调同步工具绕队列）
+    // 9.5) 六个工单工具 + 五个产品/项目工具挂到 agent 工具面：工单走同一个 runtime，产品/项目走同步写入入口
     const tools = hostTools(ctx)
     if (tools === undefined) {
       warn(
         WIRING_TAG +
-          ' ctx.tools 不可用：六个工单工具没注册，agent 拿不到工具（工单会被派发但无法提交，' +
+          ' ctx.tools 不可用：11 个工具没注册，agent 拿不到工具（工单会被派发但无法提交，' +
           '会一直续租留在 working）——检查 profile 里有没有 dsh-tools',
       )
     } else {
       for (const definition of createWorkitemToolDefinitions({ runtime: triggeredRuntime })) {
+        toolDisposers.push(tools.register(definition))
+      }
+      const productProjectTools = createProductProjectTools({ db, now })
+      for (const definition of createProductProjectToolDefinitions({ tools: productProjectTools })) {
         toolDisposers.push(tools.register(definition))
       }
     }
@@ -847,7 +854,7 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
       cardActionHandler,
       imConnection,
       imDocLinks,
-      registeredTools: toolDisposers.length === 0 ? [] : [...WORKITEM_TOOL_NAMES],
+      registeredTools: toolDisposers.length === 0 ? [] : [...WORKITEM_TOOL_NAMES, ...PRODUCT_PROJECT_TOOL_NAMES],
       tick: async (): Promise<void> => {
         requestPass({ kind: 'tick' })
         await settle()
