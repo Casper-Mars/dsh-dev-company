@@ -307,9 +307,10 @@ export function verifyClientWiring(targets = {}) {
       'client',
       'build:client 脚本',
       buildScript,
-      buildScriptExists && manifest.scripts?.['build:client'] === 'node scripts/build-client.mjs'
+      buildScriptExists &&
+        manifest.scripts?.['build:client'] === 'node scripts/generate-typert.mjs && node scripts/build-client.mjs'
         ? ''
-        : 'scripts/build-client.mjs 缺失或 build:client 没指它',
+        : 'scripts/build-client.mjs 缺失，或 build:client 没指它 / 没先串 generate-typert（产物缺失时 build 会先给可读提示再失败）',
     ),
   )
   const typertScript = path.join(root, 'scripts', 'generate-typert.mjs')
@@ -398,7 +399,9 @@ export function formatClientReport(result) {
     `# 结果：${result.passed}/${result.checks.length} 通过，${result.ok ? '退出码 0' : '有 FAIL'}`,
   )
   return lines
-}export function formatReport(result) {
+}
+
+export function formatReport(result) {
   const lines = [`# verify-install：skills=${result.skillsRoot} 来源=${result.source}`]
   for (const item of result.checks) {
     lines.push(

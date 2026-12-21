@@ -26,7 +26,7 @@ dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一�
 dsh plugin --profile web add @casper-mars/dsh-dev-company
 ```
 
-依赖 dsh `>=0.2.1-rc.2 <0.3.0`、Node >= 22.19.0、pnpm >= 11.7.0。
+依赖 dsh `>=0.2.2-rc.5 <0.3.0`、Node >= 22.19.0、pnpm >= 11.7.0。
 
 ## 开发
 

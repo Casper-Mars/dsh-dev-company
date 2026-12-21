@@ -18,7 +18,7 @@
   "engines": {
     "node": ">=22.19.0",
     "pnpm": ">=11.7.0",
-    "dsh": ">=0.2.1-rc.2 <0.3.0"
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
   },
   "main": "dist-server/index.js",
   "exports": {
@@ -110,7 +110,7 @@
   "scripts": {
     "build": "pnpm clean && pnpm typecheck && tsc -p tsconfig.server.json && pnpm build:client && node scripts/copy-assets.mjs",
     "build:server": "pnpm clean && tsc -p tsconfig.server.json && node scripts/copy-assets.mjs",
-    "build:client": "node scripts/build-client.mjs",
+    "build:client": "node scripts/generate-typert.mjs && node scripts/build-client.mjs",
     "generate:typert": "node scripts/generate-typert.mjs",
     "typecheck": "node scripts/generate-typert.mjs && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.client-tests.json --noEmit",
     "test": "node scripts/generate-typert.mjs && vitest run",

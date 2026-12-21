@@ -2,7 +2,7 @@
  * 客户端 bundle 构建（`scripts/build-client.mjs`）的契约：lazy-CJS factory 格式、模块 id、
  * externals（react + zod）与 package 接线（含官方 Typert 产物导出）。
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -82,6 +82,7 @@ describe('真实构建产物', () => {
       scripts: Record<string, string>
       dependencies: Record<string, string>
       peerDependencies: Record<string, string>
+      engines: Record<string, string>
     }
     expect(manifest.exports['./client']).toEqual({ default: './dist-client/client.js' })
     expect(manifest.exports['./typert']).toEqual(TYPERT_EXPORTS['./typert'])
@@ -97,12 +98,31 @@ describe('真实构建产物', () => {
         '@deepseek-ai/dsh-client-ui-sidebar',
       ]),
     )
-    expect(manifest.scripts['build:client']).toBe('node scripts/build-client.mjs')
+    expect(manifest.scripts['build:client']).toBe(
+      'node scripts/generate-typert.mjs && node scripts/build-client.mjs',
+    )
     expect(manifest.scripts['generate:typert']).toBe('node scripts/generate-typert.mjs')
     expect(manifest.scripts.typecheck.startsWith('node scripts/generate-typert.mjs && ')).toBe(true)
     expect(manifest.scripts.test).toContain('generate-typert')
     expect(manifest.scripts.build).toContain('build:client')
     expect(manifest.dependencies.zod).toBe('4.6.6')
     expect(manifest.peerDependencies['@deepseek-ai/dsh-typert-protocol']).toBeDefined()
+    // engines 下限与 typert-protocol peer 的硬要求一致
+    expect(manifest.engines.dsh).toBe('>=0.2.2-rc.5 <0.3.0')
+  })
+
+  it('缺生成的 Typert 产物时 buildClient 给可读提示（而不是让 esbuild 报解析错）', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'dev-company-client-build-missing-'))
+    try {
+      writeFileSync(
+        path.join(dir, 'package.json'),
+        JSON.stringify({ name: '@casper-mars/dsh-dev-company', type: 'module' }),
+      )
+      await expect(buildClient({ root: dir, outfile: path.join(dir, 'client.js') })).rejects.toThrow(
+        /缺少生成的 Typert 产物 lib\/typert\.remote-client\.js：先跑 pnpm generate:typert/,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

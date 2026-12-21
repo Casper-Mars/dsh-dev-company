@@ -30,26 +30,17 @@ interface FakeClient {
   disposals: number
   waited: string[][]
   remoteCalls: Array<{ method: string; args: unknown[] }>
+  /** fake 的 `ctx.remote.devCompany`（照 Gateway 校验实参个数）。 */
+  devCompany: Record<string, unknown>
 }
 
-const REMOTE_METHODS = [
-  'listProducts',
-  'createProduct',
-  'listProjects',
-  'createProject',
-  'closeProject',
-  'listWorkitems',
-  'getWorkitem',
-  'createWorkitem',
-  'updateWorkitem',
-  'submitWorkitem',
-  'cancelWorkitem',
-  'listInbox',
-  'decideReview',
-  'listFiles',
-  'uploadFile',
-  'readFile',
-] as const
+interface DescriptorLike {
+  namespace: string
+  method: string
+  parameters: readonly unknown[]
+}
+
+const DESCRIPTORS = remoteContribution.descriptors as unknown as readonly DescriptorLike[]
 
 function fakeClient(options: { failMount?: boolean; devCompanyReady?: boolean } = {}): FakeClient {
   const injected: string[] = []
@@ -69,11 +60,27 @@ function fakeClient(options: { failMount?: boolean; devCompanyReady?: boolean } 
       return () => {}
     },
   }
+  // fake remote 照 Gateway 的 client 端口径：实参个数必须等于生成的 `parameters.length`，多传 / 少传都拒
   const devCompany: Record<string, unknown> = {}
-  for (const method of REMOTE_METHODS) {
-    devCompany[method] = (...args: unknown[]) => {
-      remoteCalls.push({ method, args })
-      return Promise.resolve({ ok: true, value: method === 'listProducts' ? [] : {} })
+  for (const descriptor of DESCRIPTORS) {
+    devCompany[descriptor.method] = (...args: unknown[]) => {
+      const expected = descriptor.parameters.length
+      if (args.length !== expected) {
+        return Promise.reject(
+          new Error(
+            'client api: ' +
+              descriptor.namespace +
+              '/' +
+              descriptor.method +
+              ' expected ' +
+              String(expected) +
+              ' argument(s), got ' +
+              String(args.length),
+          ),
+        )
+      }
+      remoteCalls.push({ method: descriptor.method, args })
+      return Promise.resolve({ ok: true, value: descriptor.method === 'listProducts' ? [] : {} })
     }
   }
   const ctx = {
@@ -112,6 +119,7 @@ function fakeClient(options: { failMount?: boolean; devCompanyReady?: boolean } 
     mounted,
     waited,
     remoteCalls,
+    devCompany,
     get unmounts() {
       return state.unmounts
     },
@@ -150,10 +158,16 @@ describe('客户端入口 apply', () => {
     expect(main?.component).toBe(DevCompanyPanel)
     const api = (main?.options.inject as () => { api: DevCompanyApi })().api
     expect(typeof api.listProducts).toBe('function')
-    // 注入进来的 api 真的打到 ctx.remote.devCompany.<method>()（不碰任何私有 channel）
+    // 注入进来的 api 真的打到 ctx.remote.devCompany.<method>()——**只传业务参数**（0 个参数的方法传 0 个实参）
     const controller = new AbortController()
     await expect(api.listProducts(controller.signal)).resolves.toEqual([])
-    expect(client.remoteCalls).toEqual([{ method: 'listProducts', args: [controller.signal] }])
+    expect(client.remoteCalls).toEqual([{ method: 'listProducts', args: [] }])
+    await expect(api.listProjects(undefined, controller.signal)).resolves.toEqual({})
+    await expect(api.getWorkitem('w1', controller.signal)).resolves.toEqual({})
+    expect(client.remoteCalls.slice(1)).toEqual([
+      { method: 'listProjects', args: [{}] },
+      { method: 'getWorkitem', args: ['w1'] },
+    ])
     expect(Object.keys(api).sort()).toEqual(
       [
         'cancelWorkitem',
@@ -195,6 +209,21 @@ describe('客户端入口 apply', () => {
     expect(client.registrations).toEqual([])
     expect(client.disposals).toBe(1)
     expect(client.unmounts).toBe(1)
+  })
+
+  it('fake remote 照 Gateway 拒多传实参（多传一个 signal 就红）', async () => {
+    const client = fakeClient()
+    await apply(client.ctx)
+    const controller = new AbortController()
+    const listProducts = client.devCompany.listProducts as (signal: AbortSignal) => Promise<unknown>
+    await expect(listProducts(controller.signal)).rejects.toThrow(/expected 0 argument\(s\), got 1/)
+    const listProjects = client.devCompany.listProjects as (
+      filter: unknown,
+      signal: AbortSignal,
+    ) => Promise<unknown>
+    await expect(listProjects({}, controller.signal)).rejects.toThrow(/expected 1 argument\(s\), got 2/)
+    // 被拒的调用没有留下调用记录（fake 在记 calls 之前就拒了）
+    await expect(client.remoteCalls).toEqual([])
   })
 
   it('侧栏图标渲染成 svg（size 由侧栏传入）', () => {

@@ -134,7 +134,7 @@ stateDiagram-v2
 | `#/inbox` | 收件箱（待审核 / 待我处理） |
 
 - 页面只做展示与提交；状态机、调度、审核决定在 runtime（Host）。
-- 数据通道（**Leader 裁定，2026-12-21，非人工拍板**）：按官方 DSH Web App 的口径走 **Typert Remote**——Host 侧服务继承 `TypertRemoteService`、十六个方法用 `@Remote` 标注（命名空间 `devCompany`）；构建期 `@deepseek-ai/dsh-typert-generator` 生成严格描述符与 codec（`lib/typert.host.*` 由 `./typert` 导出给 Host Loader，`lib/typert.remote-client.*` 由 `./remote` 导出给 Client）；Client 侧 `ctx.remote.$mount(<本包 /remote>)` 挂载后用 `ctx.remote.devCompany.<method>()` 调用，返回 `{ ok: true, value } | { ok: false, error }`。鉴权 / 信任 / 取消 / 信封 / 访问控制（Gateway 的 `ctx.remoteAccess` 非 owner 判定）都归宿主，本包不再自造 RPC channel 或 Fetch 信封（撤销同日早先「不用 Typert Remote」的裁定：理由是与官方 web app 一致，且本条原本就写 Typert Remote）。写操作成功后立即刷新（列表失败保留上次数据 + 错误条）；客户端把 `AbortSignal` 透传到 Remote 方法，切页 / 卸载即取消在途请求。
+- 数据通道（**Leader 裁定，2026-12-21，非人工拍板**）：按官方 DSH Web App 的口径走 **Typert Remote**——Host 侧服务继承 `TypertRemoteService`、十六个方法用 `@Remote` 标注（命名空间 `devCompany`）；构建期 `@deepseek-ai/dsh-typert-generator` 生成严格描述符与 codec（`lib/typert.host.*` 由 `./typert` 导出给 Host Loader，`lib/typert.remote-client.*` 由 `./remote` 导出给 Client）；Client 侧 `ctx.remote.$mount(<本包 /remote>)` 挂载后用 `ctx.remote.devCompany.<method>()` 调用，返回 `{ ok: true, value } | { ok: false, error }`。鉴权 / 信任 / 取消 / 信封 / 访问控制（Gateway 的 `ctx.remoteAccess` 非 owner 判定）都归宿主，本包不再自造 RPC channel 或 Fetch 信封（撤销同日早先「不用 Typert Remote」的裁定：理由是与官方 web app 一致，且本条原本就写 Typert Remote）。写操作成功后立即刷新（列表失败保留上次数据 + 错误条）；客户端**只传业务参数**（Gateway 按实参个数校验，Host 方法没声明 `signal` 就收不了 caller signal，多传一个会被拒），`AbortSignal` 只做本地丢弃：切页 / 卸载后结果不进页面、也不进 error。
 - 人身份固定为 `human:web`（硬编码）；不登录。
 
 ### 4.2 产品列表 `#/products`

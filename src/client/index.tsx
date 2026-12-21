@@ -19,7 +19,7 @@
  */
 import React from 'react'
 import remoteContribution from '../../lib/typert.remote-client.js'
-import { createRemoteApi, type DevCompanyRemoteLike } from './api.js'
+import { createRemoteApi, type DevCompanyRemoteNamespace } from './api.js'
 import { DevCompanyPanel } from './panel.js'
 
 /** 面板 id：侧栏入口的 list id 与 `main` 的 keyed entryKey 用同一个值（宿主按 id 对齐主面板）。 */
@@ -39,10 +39,10 @@ export interface SlotsServiceLike {
   register(options: Record<string, unknown>, component: unknown): unknown
 }
 
-/** `ctx.inject(['remote.devCompany'], cb)` 回调里拿到的 scope：`slots` + 已就绪的 `remote.devCompany`。 */
+/** `ctx.inject(['remote.devCompany'], cb)` 回调里拿到的 scope：`slots` + 已就绪的 `remote.devCompany`（生成命名空间类型）。 */
 export interface ClientScopeLike {
   slots: SlotsServiceLike
-  remote: { devCompany: DevCompanyRemoteLike }
+  remote: { devCompany: DevCompanyRemoteNamespace }
 }
 
 /** `ctx.inject(...)` 的返回值：Cordis 的 fork 既 awaitable 又能 `dispose()`。 */

@@ -2,9 +2,9 @@
  * 客户端的 Remote 数据层（方案 §4.1 / §4.8 的方法清单）：走官方 **Typert Remote**。
  *
  * 三件事分开，且都可注入：
- * - `DevCompanyRemoteLike`：宿主 `ctx.remote.devCompany` 命名空间的结构子集（生成物 `lib/typert.remote-client.d.ts`
- *   把 `devCompany` 合并进 `TypertRemoteNamespaceMap`，`entry.tsx` 里 `$mount` 之后就可按类型调用）；
- *   每个方法返回 `{ ok: true, value } | { ok: false, error }`（**不是抛错**，见 `RemoteResult`）；
+ * - `DevCompanyRemoteNamespace`：**生成的命名空间类型**（`lib/typert.remote-client.d.ts` 把 `devCompany` 合并进
+ *   `TypertRemoteNamespaceMap`）——不手写结构子集，参数个数 / 类型由 tsc 核；每个方法返回
+ *   `{ ok: true, value } | { ok: false, error }`（**不是抛错**，见 `RemoteResult`）；
  * - `DevCompanyApi`：按方案 §4.8 的方法名收成一组「成功给值、失败抛 `DevCompanyError`」的强类型函数
  *   （`createRemoteApi` 把命名空间包成它）。**组件只认这一层**，测试注入 fake（见 `tests/client/fake-api.ts`）；
  * - `DevCompanyError`：把 Remote 失败折成可读错误（界面错误条直接显示 message）。宿主失败码带
@@ -12,12 +12,16 @@
  *   `details.field` 还原成 `field`；`gateway/cancelled` 折成 `aborted`（`useResource` 静默丢弃），
  *   其它 `gateway/*` 原样保留。
  *
- * 取消：每个方法最后一个可选参数是 `AbortSignal`，原样交给生成的 Remote 方法（Gateway 经 Connection 取消）；
- * `useResource` 切页 / 卸载时 abort 在途请求。被取消的调用折成 `aborted`，不挂错误条。
+ * 取消：`DevCompanyApi` 每个方法最后一个可选参数是 `AbortSignal`，但**不传给 Remote 方法**——Gateway 的
+ * client 端按实参个数校验（`values.length` 必须等于 descriptor 的 `parameters.length`，只有 Host 方法声明了
+ * 末位保留的 `signal: AbortSignal` 才允许 N+1 个），本包十六个 `@Remote` 都没有 `signal` 参数，多塞一个实参
+ * （哪怕是 `undefined`）会被拒成 `N argument(s)`。所以 signal 只做**本地丢弃判断**：调用前已 abort 就不发请求，
+ * 结果回来时已 abort 就丢掉（折 `aborted`）——`useResource` 切页 / 卸载后不进 error 的语义照旧，只是不做跨线取消。
  *
  * 写操作的 actor 不由客户端决定：宿主把 `from` 与 `decided_by` 固定写成 `human:web`
  * （见 `src/web/data-service.ts`），这里不传、也不该传；`WEB_ACTOR` 只用于界面展示当前身份。
  */
+import type { TypertRemoteNamespaceMap } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   CancelWorkitemInput,
   CreateProductInput,
@@ -82,33 +86,19 @@ export type RemoteResultLike<T> =
   | { readonly ok: false; readonly error: RemoteFailureLike }
 
 /**
- * 宿主 `ctx.remote.devCompany` 命名空间的结构子集（`@Remote` 方法签名，末尾可选 `AbortSignal`）。
- * 方法名与 `src/web/typert-service.ts` 的 `@Remote` 方法一一对应；测试用 fake 实现它。
+ * 宿主 `ctx.remote.devCompany` 命名空间的**生成类型**（`lib/typert.remote-client.d.ts` 的声明合并
+ * `TypertRemoteNamespaceMap['devCompany']`）：十六个方法各按 Host `@Remote` 签名给出业务参数与
+ * `RemoteResult<T>` 返回。**不手写结构子集**——参数个数 / 类型错了 tsc 直接红（比如多传一个 `AbortSignal`
+ * 就会被编译期拦下，那在 Gateway 那儿也会因实参个数不符被拒）。
  */
-export interface DevCompanyRemoteLike {
-  listProducts(signal?: AbortSignal): Promise<RemoteResultLike<Product[]>>
-  createProduct(input: CreateProductInput, signal?: AbortSignal): Promise<RemoteResultLike<Product>>
-  listProjects(filter: ProjectListFilter, signal?: AbortSignal): Promise<RemoteResultLike<Project[]>>
-  createProject(input: CreateProjectInput, signal?: AbortSignal): Promise<RemoteResultLike<Project>>
-  closeProject(projectId: string, signal?: AbortSignal): Promise<RemoteResultLike<Project>>
-  listWorkitems(filter: WorkitemListFilter, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem[]>>
-  getWorkitem(id: string, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
-  createWorkitem(input: CreateWorkitemInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
-  updateWorkitem(input: UpdateWorkitemInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
-  submitWorkitem(input: SubmitWorkitemInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
-  cancelWorkitem(input: CancelWorkitemInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
-  listInbox(signal?: AbortSignal): Promise<RemoteResultLike<InboxSections>>
-  decideReview(input: DecideReviewInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkItem>>
-  listFiles(input: ListFilesInput, signal?: AbortSignal): Promise<RemoteResultLike<WorkitemFile[]>>
-  uploadFile(input: UploadFileInput, signal?: AbortSignal): Promise<RemoteResultLike<UploadFileResult>>
-  readFile(input: ReadFileInput, signal?: AbortSignal): Promise<RemoteResultLike<ReadFileResult>>
-}
+export type DevCompanyRemoteNamespace = TypertRemoteNamespaceMap['devCompany']
 
 /**
  * 方案 §4.8 的方法在客户端的强类型形态（组件只依赖这一层）。
  *
- * 每个方法的最后一个可选参数都是 `AbortSignal`：装载类方法由 `useResource` 传入（切页 / 卸载即中止在途请求），
- * 写操作一般不带（用户点下去就让它跑完，别因为组件卸载把服务端半边也取消掉）。
+ * 每个方法的最后一个可选参数都是 `AbortSignal`：装载类方法由 `useResource` 传入（切页 / 卸载后结果本地丢弃），
+ * 写操作一般不带。**signal 只做本地丢弃，不传给 Remote 方法**（见文件头「取消」段：多传实参会被 Gateway 的
+ * client 端按个数校验拒掉）。
  */
 export interface DevCompanyApi {
   listProducts(signal?: AbortSignal): Promise<Product[]>
@@ -155,6 +145,11 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'
 }
 
+/** 读一次 signal 的中止状态（单独函数：不让 TS 把第一次判断的 `aborted` 窄化成常量——await 期间它可以变 true）。 */
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true
+}
+
 /**
  * 把 Typert Remote 的失败对象折成 `DevCompanyError`：去掉 `dev-company/` 前缀还原领域码、
  * `details.field` 还原成 `field`；`gateway/cancelled` 折成 `aborted`；其它 `gateway/*` 原样保留。
@@ -177,17 +172,21 @@ export function devCompanyErrorOf(failure: RemoteFailureLike): DevCompanyError {
   return new DevCompanyError(code, message, typeof field === 'string' ? field : undefined)
 }
 
-/** 一次 Remote 调用 → 领域值 / 抛 `DevCompanyError`（取消 / 传输失败 / 结果形状不对都各自折码）。 */
+/** 一次 Remote 调用（**只传业务参数**，不传 signal）→ 领域值 / 抛 `DevCompanyError`；取消只做本地丢弃。 */
 async function callRemote<T>(
   method: string,
   invoke: () => Promise<RemoteResultLike<T>>,
   signal: AbortSignal | undefined,
 ): Promise<T> {
+  // 取消是**本地丢弃**（不传给 Remote 方法）：调用前已 abort 就不发请求（信号语义提前到最前面）
+  if (isAborted(signal)) {
+    throw new DevCompanyError('aborted', '请求已取消：' + method)
+  }
   let result: RemoteResultLike<T>
   try {
     result = await invoke()
   } catch (error) {
-    if (signal?.aborted === true || isAbortError(error)) {
+    if (isAborted(signal) || isAbortError(error)) {
       throw new DevCompanyError('aborted', '请求已取消：' + method)
     }
     throw new DevCompanyError('network', '数据通道不可达：' + errorMessage(error))
@@ -195,10 +194,11 @@ async function callRemote<T>(
   if (result === null || typeof result !== 'object' || typeof (result as { ok?: unknown }).ok !== 'boolean') {
     throw new DevCompanyError('bad_result', '数据通道回了无法识别的结果')
   }
-  if (result.ok) return result.value
-  if (signal?.aborted === true) {
+  // 结果回来时 signal 已被 abort（切页 / 卸载 / 被新请求顶掉）：本地丢弃，按取消算，不把结果交给页面
+  if (isAborted(signal)) {
     throw new DevCompanyError('aborted', '请求已取消：' + method)
   }
+  if (result.ok) return result.value
   throw devCompanyErrorOf(result.error)
 }
 
@@ -209,56 +209,64 @@ async function callRemote<T>(
  * @param remote `ctx.remote.devCompany`（或测试 fake）。
  * @returns 成功给值、失败抛 `DevCompanyError` 的 `DevCompanyApi`。
  */
-export function createRemoteApi(remote: DevCompanyRemoteLike): DevCompanyApi {
+/**
+ * 把 `ctx.remote.devCompany` 命名空间（生成类型）包成面板用的 `DevCompanyApi`（`apply` 里 `$mount` 之后用它）。
+ * 十六个方法一一对应 `@Remote` 方法，**只传业务参数**（不传 `AbortSignal`，也不传 `undefined` 占位——Gateway 的
+ * client 端按实参个数校验，多一个就被拒）：`listProjects` / `listWorkitems` 的筛选缺省补成 `{}`（wire 字段必填），
+ * `cancelWorkitem` 把 `(id, reason?)` 收成入参对象；`AbortSignal` 只交给 `callRemote` 做本地丢弃判断。
+ * @param remote `ctx.remote.devCompany`（或测试 fake，同样按生成的 descriptors 校验实参个数）。
+ * @returns 成功给值、失败抛 `DevCompanyError` 的 `DevCompanyApi`。
+ */
+export function createRemoteApi(remote: DevCompanyRemoteNamespace): DevCompanyApi {
   return {
     listProducts(signal) {
-      return callRemote('listProducts', () => remote.listProducts(signal), signal)
+      return callRemote<Product[]>('listProducts', () => remote.listProducts(), signal)
     },
     createProduct(input, signal) {
-      return callRemote('createProduct', () => remote.createProduct(input, signal), signal)
+      return callRemote<Product>('createProduct', () => remote.createProduct(input), signal)
     },
     listProjects(filter, signal) {
-      return callRemote('listProjects', () => remote.listProjects(filter ?? {}, signal), signal)
+      return callRemote<Project[]>('listProjects', () => remote.listProjects(filter ?? {}), signal)
     },
     createProject(input, signal) {
-      return callRemote('createProject', () => remote.createProject(input, signal), signal)
+      return callRemote<Project>('createProject', () => remote.createProject(input), signal)
     },
     closeProject(projectId, signal) {
-      return callRemote('closeProject', () => remote.closeProject(projectId, signal), signal)
+      return callRemote<Project>('closeProject', () => remote.closeProject(projectId), signal)
     },
     listWorkitems(filter, signal) {
-      return callRemote('listWorkitems', () => remote.listWorkitems(filter ?? {}, signal), signal)
+      return callRemote<WorkItem[]>('listWorkitems', () => remote.listWorkitems(filter ?? {}), signal)
     },
     getWorkitem(id, signal) {
-      return callRemote('getWorkitem', () => remote.getWorkitem(id, signal), signal)
+      return callRemote<WorkItem>('getWorkitem', () => remote.getWorkitem(id), signal)
     },
     createWorkitem(input, signal) {
-      return callRemote('createWorkitem', () => remote.createWorkitem(input, signal), signal)
+      return callRemote<WorkItem>('createWorkitem', () => remote.createWorkitem(input), signal)
     },
     updateWorkitem(input, signal) {
-      return callRemote('updateWorkitem', () => remote.updateWorkitem(input, signal), signal)
+      return callRemote<WorkItem>('updateWorkitem', () => remote.updateWorkitem(input), signal)
     },
     submitWorkitem(input, signal) {
-      return callRemote('submitWorkitem', () => remote.submitWorkitem(input, signal), signal)
+      return callRemote<WorkItem>('submitWorkitem', () => remote.submitWorkitem(input), signal)
     },
     cancelWorkitem(id, reason, signal) {
       const input: CancelWorkitemInput = { id, ...(reason === undefined ? {} : { reason }) }
-      return callRemote('cancelWorkitem', () => remote.cancelWorkitem(input, signal), signal)
+      return callRemote<WorkItem>('cancelWorkitem', () => remote.cancelWorkitem(input), signal)
     },
     listInbox(signal) {
-      return callRemote('listInbox', () => remote.listInbox(signal), signal)
+      return callRemote<InboxSections>('listInbox', () => remote.listInbox(), signal)
     },
     decideReview(input, signal) {
-      return callRemote('decideReview', () => remote.decideReview(input, signal), signal)
+      return callRemote<WorkItem>('decideReview', () => remote.decideReview(input), signal)
     },
     listFiles(input, signal) {
-      return callRemote('listFiles', () => remote.listFiles(input, signal), signal)
+      return callRemote<WorkitemFile[]>('listFiles', () => remote.listFiles(input), signal)
     },
     uploadFile(input, signal) {
-      return callRemote('uploadFile', () => remote.uploadFile(input, signal), signal)
+      return callRemote<UploadFileResult>('uploadFile', () => remote.uploadFile(input), signal)
     },
     readFile(input, signal) {
-      return callRemote('readFile', () => remote.readFile(input, signal), signal)
+      return callRemote<ReadFileResult>('readFile', () => remote.readFile(input), signal)
     },
   }
 }

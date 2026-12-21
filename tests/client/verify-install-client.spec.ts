@@ -16,7 +16,6 @@ import {
   formatClientReport,
   verifyClientWiring,
 } from '../../scripts/verify-install.mjs'
-import type { DevCompanyRemoteLike } from '../../src/client/api.js'
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const PACKAGE_NAME = '@casper-mars/dsh-dev-company'
@@ -33,7 +32,7 @@ function makePackage(overrides: Record<string, unknown> = {}) {
     files: ['dist-server/**/*.js', 'dist-client/client.js', ...TYPERT_ARTIFACT_FILES],
     scripts: {
       build: 'pnpm clean && pnpm typecheck && pnpm build:client',
-      'build:client': 'node scripts/build-client.mjs',
+      'build:client': 'node scripts/generate-typert.mjs && node scripts/build-client.mjs',
       'generate:typert': 'node scripts/generate-typert.mjs',
       typecheck: 'node scripts/generate-typert.mjs && tsc -p tsconfig.json --noEmit',
     },
@@ -192,8 +191,9 @@ describe('verifyClientWiring', () => {
     // 客户端入口挂的是本包 /remote 产物（生成的 typert.remote-client.js）
     const entry = readFileSync(path.join(ROOT, 'src', 'client', 'index.tsx'), 'utf8')
     expect(entry).toContain("from '../../lib/typert.remote-client.js'")
-    // 类型占位：Remote 命名空间结构在 api.ts 里声明（生成物的类型只用于编译期）
-    const remoteShape: DevCompanyRemoteLike | undefined = undefined
-    expect(remoteShape).toBeUndefined()
+    // 客户端用的命名空间类型来自生成的声明合并（`TypertRemoteNamespaceMap['devCompany']`），不手写结构子集
+    const api = readFileSync(path.join(ROOT, 'src', 'client', 'api.ts'), 'utf8')
+    expect(api).toContain("TypertRemoteNamespaceMap['devCompany']")
+    expect(api).not.toContain('DevCompanyRemoteLike')
   })
 })

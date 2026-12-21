@@ -17,7 +17,7 @@
  * 免得「构建成功但页面加载不起来」。测试可直接导入 `buildClient` / `wrapLazyCjs`（见
  * `tests/client/build-client.spec.ts`）。
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -100,6 +100,15 @@ export function checkBundleFormat(text, id) {
 export async function buildClient(options = {}) {
   const root = options.root ?? repoRoot
   const outfile = path.resolve(root, options.outfile ?? DEFAULT_OUTFILE)
+  // 客户端入口运行时 import 本包 /remote 产物（`lib/typert.remote-client.js`）；缺了先给可读提示，别让 esbuild 报解析错
+  const remoteArtifact = path.join(root, 'lib', 'typert.remote-client.js')
+  if (!existsSync(remoteArtifact)) {
+    throw new Error(
+      '缺少生成的 Typert 产物 ' +
+        path.relative(root, remoteArtifact) +
+        '：先跑 pnpm generate:typert（pnpm build:client 已串上它；产物由官方 @deepseek-ai/dsh-typert-generator 生成，别手写）',
+    )
+  }
   const id = readPackageName(root)
   const result = await build({
     absWorkingDir: root,

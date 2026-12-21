@@ -42,7 +42,7 @@
 | `pnpm typecheck` | 类型检查 |
 | `pnpm test` | vitest 全部用例 |
 | `pnpm build` | 产出 `dist-server/`、`dist-client/client.js` 与 `lib/typert.*`（经 `generate:typert`） |
-| `pnpm build:client` | 只构建客户端 bundle（`dist-client/client.js`，lazy-CJS factory） |
+| `pnpm build:client` | 只构建客户端 bundle（`dist-client/client.js`，lazy-CJS factory）；命令里先串了 `generate:typert`（产物缺失也会给可读提示再失败） |
 | `pnpm generate:typert` | 用官方 `@deepseek-ai/dsh-typert-generator` 生成 `lib/typert.host.*` 与 `lib/typert.remote-client.*`（`typecheck` / `test` 先跑它） |
 | `pnpm verify:install` | 93 项包内资产自检 + 客户端 / Typert 接线自检 |
 | `pnpm compat` | 安装准入 → patch 组合 → 冷启动探针 |
