@@ -16,6 +16,7 @@
 - `scripts/dsh-versions.mjs`：解析「要对哪些 dsh 版本做校验」并产出 GitHub Actions matrix（`latest` 阻塞、`next` 仅预警、额外版本由环境变量注入）。取不到 dist-tags 就抛错，不产出空 matrix。它不自己判 semver——版本是否兼容交给 dsh 安装准入，让真实报错出现在日志里。详见 `ops/compat`。
 - `scripts/copy-assets.mjs`：`tsc` 不会产出的资源由它搬进 `dist-server/`——`src/**/*.md` 按原相对路径复制（`cordis.patch.yml` 只留包根一份）；先写临时文件再 rename，重复跑幂等。拦得住「编译态读不到人设正文」。详见 `pitfalls/build-paths`。
 - 与 `pnpm lint:wiki` 的关系：`scripts/lint-wiki.mjs` 是本期新增的第六条脚本，查的是 `wiki/` 的结构四项，与上面五个互不覆盖（命令口径见 `ops/commands`）。
+- `scripts/verify.mjs`（`pnpm verify`，dev09 新增）：**只编排不判定**——按顺序跑 `generate:typert` → `typecheck` → `test` → `build` → `verify:install` → `lint:wiki`，任一段非 0 就停、原样透传退出码，最后打一张结果清单（每段 exit 码 + 判据 + 集成用例在哪）。退出码 0 全绿 / 1 有段失败 / 2 命令没跑成（`pnpm` 不可用、定位不到仓库根、传了参数）。顺序有依赖：`build` 会先 clean 再生成，所以 `verify:install` 排它后面。它拦「改了代码却漏跑某一段」——不新增任何判定口径。
 - 边界：这五个既有脚本都不碰 `wiki/`，也不改仓库文件（只有 copy-assets 写 `dist-server/`）。它们共同的事实源是 `src/roles/<role>/domain.ts` 与 `cordis.patch.yml`——改那两处就要回头核这些脚本里的清单，见 `pitfalls/skill-sync`。
 
 ## 锚点
@@ -31,3 +32,4 @@
 - `scripts/dsh-compat.sh#check_one` — 单个目标版本的三层校验与退出码传播
 - `scripts/dsh-versions.mjs` — 版本矩阵脚本（文件级：取 dist-tags、产出 matrix）
 - `scripts/copy-assets.mjs#collectAssets` — 资源收集口径：`src/**` 下扩展名为 `.md` 的文件
+- `scripts/verify.mjs#VERIFY_STEPS` — 六段门禁的顺序与判据（`pnpm verify` 编排的唯一来源）

@@ -8,7 +8,9 @@
 |----|------|------|
 | 领域数据 | `src/roles/<role>/domain.ts` | 每个角色的 Skill 元数据与 persona |
 | 人设 | `src/roles/<role>/persona.ts`（dev 为 `src/roles/dev/persona/LEADER.md`） | 人设正文 |
-| 插件行为 | `src/host.ts` / `src/assets.ts` / `src/plugin.ts` | 宿主权限切换、preset 资产工厂、Skill 注册 |
+| 插件行为 | `src/host.ts` / `src/assets.ts` / `src/plugin.ts` | 宿主权限切换与工单链路装配、preset 资产工厂、Skill 注册 |
+| 工单配置与接线 | `src/config.ts` / `src/wiring.ts` / `src/im/feishu.ts` | `dev-domain` 的 patch 配置 schema 与校验（默认值、可读错误）；宿主侧装配（runtime / 调度器 / 审核决定器 / 卡片轮询 / Typert 服务各一个）；飞书出站客户端（自带超时） |
+| 跨卡集成用例 | `tests/integration/` | 双 preset 完整链路、飞书回调 mock、租约回收与重启恢复、改 `rolePreset` 后派发跟着变；宿主服务是假实现，不连网络 |
 | Skill 加载 | `src/firmware.ts` | SKILL.md 读取与 frontmatter 解析 |
 | Skill 正文 | `skills/<role>/<skill>/SKILL.md` | 唯一来源，只读 |
 | 存储 | `src/store/` | WorkItem 六张表的 schema、幂等迁移与 SQLite 连接（WAL + `BEGIN IMMEDIATE`）；`gate-decision-rows.ts` / `im-card-rows.ts` 是 gate_decisions / im_card 的行读写助手；为什么自管连接、迁移与事务口径见 `wiki/modules/store.md` |
@@ -47,6 +49,7 @@
 | `pnpm verify:install` | 93 项包内资产自检 + 客户端 / Typert 接线自检 |
 | `pnpm compat` | 安装准入 → patch 组合 → 冷启动探针 |
 | `pnpm lint:wiki` | 知识库结构校验四项（目录名 / 一级标题 / 锚点存活 / 索引与链接一致） |
+| `pnpm verify` | 六段门禁一条命令跑全（generate:typert → typecheck → test → build → verify:install → lint:wiki）并打结果清单（`scripts/verify.mjs`） |
 
 ## 规则
 

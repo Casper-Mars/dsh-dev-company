@@ -247,6 +247,12 @@ stateDiagram-v2
       doc_folder_token: ...
 ```
 
+- 配置键 / 默认值 / 单位 / 错误形状方案原本没写死，**由 dev09 落地时定下（本卡定，非人工拍板；实测落点 `src/config.ts` 与 `cordis.patch.yml` 的 `dev-domain.config`）**：
+  - 键名照上面 YAML（`rolePreset` / `lease_ttl` / `max_attempts` / `im` 七个字段），另加四个接线必需键：`files_dir`（默认 `.dev-company/files`）、`store_path`（默认 `.dev-company/dev-company.sqlite`，允许 `:memory:`）、`tick_interval`（调度 tick 周期，默认 30s）、`workspace_root`（缺省由接线层探：配置 → 宿主 `workspaceRegistry` → `process.cwd()`）；`files_dir` / `store_path` 的相对路径相对工作区根；
+  - 单位：`lease_ttl` / `tick_interval` / `im.poll_interval` 收带单位字符串（`ms` / `s` / `m` / `h`）或正整数毫秒，**不带单位的纯数字串一律拒**（`lease_ttl: 60` 读不出是毫秒还是秒）；`lease_ttl` 上界与 runtime 的 `MAX_LEASE_TTL_MS`（24h）同源；
+  - 默认值：`rolePreset` = cto / pm / uiux / dev → cto / pm / uiux / dev-leader；`lease_ttl` 60s；`max_attempts` 3；`im.enabled` false、`im.poll_interval` 30s、`im.max_cards` 10；每个字段缺省都取默认值，整段 `config` 不写也照跑；
+  - 校验错误形状：`DevCompanyConfigError.problems` 逐条「字段：哪里不对（收到什么）」，未知键、`im.enabled=true` 却缺 `app_id` / `app_secret` / `allowed_chat_ids` 都算错；宿主**只 warn 一行**（`[dsh-dev-company/config]` 前缀）且 WorkItem 接线不启用，权限切换照常——不静默跳过，也不让宿主启动即崩；
+  - 验证入口形态：`pnpm verify`（`scripts/verify.mjs`）一条命令串六段门禁并打结果清单；跨卡集成用例在 `tests/integration/`。
 - 沿用 echuan 的边界：卡片 30KB 上限；每材料最多 2 次文档导入；指纹驱动更新（不变不重发）；离开 `in_review` 才关单。
 - 只对审核发卡片；`to = human` 的待办在 Web 收件箱，不额外发飞书卡片。
 

@@ -75,6 +75,11 @@ export interface WorkitemToolDeps {
   now?: () => Date
   /** 工单 id 生成器；缺省 `w_<uuid>`（方案没规定 id 格式，先占这个）。 */
   nextId?: () => string
+  /**
+   * 新建工单的 `max_attempts`（方案 §5.2 的 `max_attempts` 配置）；缺省 `DEFAULT_MAX_ATTEMPTS`（3）。
+   * 只影响 **新落库** 的工单：已有的行是历史事实，不随配置回改。非正整数抛 `invalid_argument`（`field='max_attempts'`）。
+   */
+  maxAttempts?: number
 }
 
 /** `workitem_create` 入参（方案第六节）。 */
@@ -257,6 +262,14 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
   const { db } = deps
   const now = deps.now ?? ((): Date => new Date())
   const nextId = deps.nextId ?? ((): string => 'w_' + randomUUID())
+  const maxAttempts = deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
+  if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1) {
+    throw new WorkitemError(
+      'invalid_argument',
+      'maxAttempts 必须是正整数（每张工单的尝试上限），收到 ' + JSON.stringify(maxAttempts),
+      'max_attempts',
+    )
+  }
 
   const resolveFrom = (): string => {
     const raw = typeof deps.from === 'function' ? deps.from() : deps.from
@@ -311,7 +324,7 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
         lease_id: null,
         lease_until: null,
         attempt: 0,
-        max_attempts: DEFAULT_MAX_ATTEMPTS,
+        max_attempts: maxAttempts,
         reason: null,
         output_content: '',
         outputs: [],

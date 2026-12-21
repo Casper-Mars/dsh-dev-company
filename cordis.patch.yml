@@ -1,17 +1,47 @@
 # dsh-dev-company bundle patch —— 四角色合一：CTO / PM / Dev / UI/UX
 #
-# 结构：一次 insert 完成装配 —— dev-domain 宿主插件（dev 权限切换）、
+# 结构：一次 insert 完成装配 —— dev-domain 宿主插件（dev 权限切换 + WorkItem 接线）、
 # agent-preset-registry（default: cto）、7 个 agent preset；
 # 顶层保留 tool-subagent 覆盖（子 agent 兜底 dev-tester）。
 #
 # persona 与领域 Skill 由各 preset 的 assets 插件在 agent scope 注册：
 # cto-assets / pm-assets / uiux-assets / dev-assets-{leader,developer,tester,reviewer}。
 # 每个非 designer preset 都挂 compaction 组（dsh-web-app 已在宿主层关闭压缩）。
+#
+# dev-domain 的 config 就是 WorkItem 链路的配置（方案 §5.2，schema 与校验在 src/config.ts）：
+#   rolePreset       to（角色）→ preset；缺项的角色不派发
+#   lease_ttl        lease 时长（带单位字符串或毫秒整数），默认 60s
+#   max_attempts     每张工单的尝试上限，默认 3
+#   files_dir        文件根目录（相对工作区根），默认 .dev-company/files
+#   store_path       store 库文件（相对工作区根，或 :memory:），默认 .dev-company/dev-company.sqlite
+#   tick_interval    调度 tick 周期，默认 30s
+#   im               飞书审核卡片（enabled=false 时不建客户端 / 轮询器 / 回调）
+# 任何字段缺省都取默认值；写错（未知键 / 单位不对 / im.enabled=true 却缺凭据）时宿主 warn 一行、
+# WorkItem 接线不启用，不会静默跳过也不会启动即崩。
 - insert:
     - id: dev-domain
       name: "@casper-mars/dsh-dev-company"
       inject:
         - agents
+      config:
+        rolePreset:
+          cto: cto
+          pm: pm
+          uiux: uiux
+          dev: dev-leader
+        lease_ttl: 60s
+        max_attempts: 3
+        files_dir: .dev-company/files
+        store_path: .dev-company/dev-company.sqlite
+        tick_interval: 30s
+        im:
+          enabled: false
+          app_id: ""
+          app_secret: ""
+          allowed_chat_ids: []
+          poll_interval: 30s
+          max_cards: 10
+          doc_folder_token: ""
     - id: agent-preset-registry
       name: "@deepseek-ai/dsh-agent-preset-registry"
       config:

@@ -1,0 +1,49 @@
+# 模块：宿主接线（wiring）
+这页回答：整条工单链路在宿主里怎么装起来，为什么只有一份实例，配置错了会怎样
+
+## 回答什么
+
+- 谁把 runtime / 调度器 / 审核决定器 / 卡片轮询器 / Typert 服务装起来，各装几个
+- 五个派发触发钩子分别接在哪，tick 与卡片轮询的定时器怎么挂
+- `dev-domain` 的配置长什么样、默认值在哪、写错了会怎样
+- 为什么「一次性构造守卫」在接线层而不在 `createWorkitemRuntime`
+- 一条命令跑全部门禁是哪个、集成用例在哪里
+
+## 结论
+
+- **装配入口只有一处**：`src/host.ts` 的 `apply(ctx, config)` 先装权限切换（老职责），再调 `wireDevCompany(ctx, config, logger)` → `createDevCompanyWiring`（`src/wiring.ts`）。整 Host 只建**一个**：`createWorkitemRuntime`（写队列 + lease）、`createSessionDispatcher`（单飞派发链）、`createReviewDecider`（Web 收件箱与飞书卡片共用一份 `decide`）、`createReviewCardPoller` + `createCardActionHandler`（只在 `im.enabled=true` 时）、`DevCompanyRemoteService`（`ctx.plugin(...)` 挂上去的 Typert Remote 服务，十六个 `@Remote` 方法）、`createLocalFileService`（`filesDir`）。这些实例挂在 `ctx.devCompany`（`DevCompanyStack`）上，自测 / 运维拿它当入口（`tick()` / `pollCards()` / `settle()` / `dispose()`）。
+- **注入面**：`leaseTtlMs` / `maxAttempts` / `rolePreset` / `filesDir` / `storePath` 来自配置；`isSessionLive` 是 `createSessionLiveProbe({ agents, rolePreset })`（`agents.get(<project>--<preset>)` 命中即 live）；`ensureSession` 的依赖（`agents` / `sessionPersistence` / `agentPresets` / `agentDefaultModel`）**每次调用按当前 ctx 探**（服务可能晚于本插件就绪），`cwd` 是工作区根（`workspace_root` 配置 → 宿主 `workspaceRegistry` 同步可读时取会话数最多的那个 → `process.cwd()`）。宿主服务全是 `peekService`（不吃 inject），缺了只降级 + warn。
+- **五个触发钩子接在哪（方案 §2.3）**：`onWorkitemCreated` ← 写操作落库后返回的 `queued` 工单（`workitem_create` / `runWrite` 的结果判形，**Web 数据通道用自己的工具实例**，所以拦截点在 runtime 门面而不是工具上）；`onDependencyResolved` ← 工单落 `done` / `cancelled` 之后 + 审核通过（`wake.onDependencyResolved`）；`onReviewRejected` ← 审核打回（`wake.onReviewRejected`）；`onHostStartup` ← 接线末尾打一次（回收上一进程遗留 `working`）；`onTick` ← **一个** `setInterval`（`tick_interval`，缺省 30s）。卡片轮询另挂**一个** `setInterval`（`im.poll_interval`），`im.enabled=false` 时一个定时器都不挂。定时器都 `unref`，拆卸时 `clearInterval`。
+- **触发合并（`dispatch.ts` 留给接线层的那件事）**：在飞的一轮没结束时，新的触发只留**一条**待跑（`pending`），轮次结束再补跑——`setInterval` 与连续写操作不会把单飞链堆成长队。`settle()` 是 fire-and-forget 之后的对账点（自测与验收用它对齐时序）。
+- **唤醒的 3 秒预算**：`decide` 会 await 唤醒钩子（见 `modules/review`），接线层给的钩子是「等这次派发轮，最多 `WAKE_TIMEOUT_MS`（3s），超时 warn 一行就返回」，钩子失败只 warn（决定已落库，重试只会撞 `invalid_transition`）——飞书回调不会被一轮慢派发挂住。
+- **一次性构造守卫在接线层**：`activeWiring()` 非空时 `createDevCompanyWiring` 只 warn 并返回 `undefined`。为什么**不**塞进 `createWorkitemRuntime`：那条单测会刻意在同一个 `db` 对象上建两个 runtime（重启用例还换连接打开同一路径），构造处判会误伤；接线层才是「整 Host 一个实例」的落点。拆卸（`dispose`）会把守卫清掉，所以「同一库上再起一套」= Host 重启的重启恢复路径。
+- **配置**：`cordis.patch.yml` 的 `dev-domain.config`，schema 与解析**只在** `src/config.ts`（`parseDevCompanyConfig`）：`rolePreset`（默认 cto/pm/uiux/dev → cto/pm/uiux/dev-leader）、`lease_ttl`（默认 60s，上界与 runtime 的 `MAX_LEASE_TTL_MS` 同源）、`max_attempts`（默认 3）、`files_dir`（默认 `.dev-company/files`）、`store_path`（默认 `.dev-company/dev-company.sqlite`，允许 `:memory:`）、`tick_interval`（默认 30s）、`workspace_root`（缺省走探测）、`im` 七字段（`enabled` / `app_id` / `app_secret` / `allowed_chat_ids` / `poll_interval` / `max_cards` / `doc_folder_token`，默认关闭）。时长写法是带单位字符串或正整数毫秒（无单位的纯数字串一律拒）。**写错不静默也不崩**：`DevCompanyConfigError` 逐条列出「字段：哪里不对（收到什么）」，`wireDevCompany` 接住后 warn 一行、WorkItem 接线不启用，宿主照常启动、权限切换照常。未知配置键、`im.enabled=true` 却缺凭据 / 群列表都是错误。
+- **飞书出站**：`src/im/feishu.ts` 的 `createFeishuMessenger`（发卡 / patch 两个动作）**每次调用自带超时**（`AbortController` + 定时器，缺省 10s），token 按 `expire` 缓存；传输层 `fetchImpl` 可注入，单测不连真网络。**回调入口没有 Webhook 路由**：宿主没有公开的插件路由 seam，`createCardActionHandler` 挂在 `ctx.devCompany.cardActionHandler` 上，由外部把飞书事件翻成 `ImCardAction` 后调它（本卡的集成用例就是这么 mock 的）。
+- **验证入口**：`pnpm verify`（`scripts/verify.mjs`）一条命令跑六段门禁 generate:typert → typecheck → test → build → verify:install → lint:wiki，任一段非 0 就停并打结果清单（每段退出码 + 判据）。跨卡集成用例在 `tests/integration/`：双 preset 完整链路、飞书回调 mock、租约回收与重启恢复、改 `rolePreset` 后派发跟着变；另有 `tests/config.spec.ts`（配置 schema / 默认值 / patch 那份配置）与 `tests/im-feishu.spec.ts`（客户端超时与错误）。宿主服务是假实现（`tests/integration/harness.ts`），**不连真飞书、不连真网络、不用真 app_secret**。
+- **本卡没做的**：Webhook 路由注册（宿主无公开 seam）、文档导入（`doc_folder_token` / 每材料最多 2 次，只留配置位）、`workitem_*` 六个宿主工具面注册（工具层实现已在 `src/tools/`，挂给 agent 的工具面不在本卡）。
+
+## 锚点
+
+- `src/wiring.ts#createDevCompanyWiring` — 整条链路的装配入口：一个 runtime / 调度器 / 审核决定器 / 轮询器 / Typert 服务，含触发合并与定时器
+- `src/wiring.ts#DevCompanyStack` — 挂在 `ctx.devCompany` 上的栈：实例 + `tick` / `pollCards` / `settle` / `dispose`
+- `src/wiring.ts#wireDevCompany` — `host.ts` 调的那条：配置错误只 warn，不抛给宿主
+- `src/wiring.ts#activeWiring` — 一次性构造守卫的可判定出口（第二次建栈返回 `undefined`）
+- `src/wiring.ts#WAKE_TIMEOUT_MS` — 唤醒钩子的 3 秒预算
+- `src/wiring.ts#resolveWorkspaceRoot` — 工作区根的三级探测（配置 → workspaceRegistry → 进程目录）
+- `src/config.ts#parseDevCompanyConfig` — 配置唯一的归一化出口：默认值 + 字段校验 + 相对路径按工作区根 resolve
+- `src/config.ts#DevCompanyConfigError` — 可读错误的形状：`problems` 逐条列「字段：哪里不对（收到什么）」
+- `src/config.ts#DEFAULT_LEASE_TTL_MS` — 默认 60s（与方案 §5.2 同值）
+- `src/im/feishu.ts#createFeishuMessenger` — 飞书出站客户端：每次调用自带超时，token 缓存，传输层可注入
+- `src/host.ts#apply` — 宿主插件入口：权限切换 + `wireDevCompany`，配置错也不让宿主启动失败
+- `src/runtime/workitem-runtime.ts#WorkitemRuntimeDeps` — `leaseTtlMs` / `maxAttempts` / `isSessionLive` 三处从配置注入（构造处不含一次性守卫）
+- `cordis.patch.yml#insert[id=dev-domain].config` — 包内自带的配置（rolePreset / lease_ttl / max_attempts / files_dir / store_path / tick_interval / im）
+- `scripts/verify.mjs#VERIFY_STEPS` — 六段门禁的顺序与判据（`pnpm verify`）
+- `package.json#scripts.verify` — `pnpm verify` 的真身
+- `tests/integration/harness.ts#bootHost` — 集成用例怎么起真的宿主插件（真 Cordis Context + 假宿主服务）
+- `tests/integration/dispatch-chain.spec.ts` — 文件级：双 preset 完整链路（建工单 → 派发 → 提交 → 审核 → 唤醒）
+- `tests/integration/feishu-callback.spec.ts` — 文件级：飞书回调 mock（`decided_by = human:feishu:<open_id>` → gate_decisions → 唤醒）
+- `tests/integration/lease-recovery.spec.ts` — 文件级：`lease_ttl` 回收、`max_attempts` 到上限落 failed、Host 重启回收
+- `tests/integration/role-preset-change.spec.ts` — 文件级：改 `rolePreset` 后 preset 与会话号跟着变；没配的角色不派发
+- `tests/config.spec.ts#problemsOf` — 配置默认值与可读校验错误的机检落点
+- `tests/im-feishu.spec.ts#fakeFetch` — 飞书客户端超时 / 错误 / token 缓存的机检落点
+- `README.md` — 对外说明：配置段（键清单与默认值）与 `pnpm verify` 那条验证入口都在这里

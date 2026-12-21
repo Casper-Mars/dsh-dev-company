@@ -1,11 +1,17 @@
 /**
- * 宿主层插件 `dev-domain`：只做一件事 —— 把 dev 角色会话的权限预设切到
- * `danger-full-access`。persona 与 Skill 全部在 preset 层注册。
+ * 宿主层插件 `dev-domain` 做两件事：
  *
- * 权限是会话级状态、不是 preset 组合的一部分，所以必须留在宿主层。
+ * 1. **权限切换**：把 dev 角色会话的权限预设切到 `danger-full-access`（persona 与 Skill 全部在
+ *    preset 层注册；权限是会话级状态、不是 preset 组合的一部分，所以必须留在宿主层）；
+ * 2. **WorkItem 接线（dev09）**：读 `config`（方案 §5.2 的 `rolePreset` / `lease_ttl` /
+ *    `max_attempts` / `im` / 文件与 store 路径）、把 runtime / 调度器 / 审核决定器 / 卡片轮询器 /
+ *    Typert 服务各装**一个**实例（`src/wiring.ts` 的 `wireDevCompany`）。
+ *
+ * 配置有可读错误时**不静默跳过、也不让宿主启动失败**：warn 一行、WorkItem 接线不启用，权限切换照常。
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { createDomainLogger, peekService, readService, type DomainLogger } from './plugin.js'
+import { DEV_COMPANY_SERVICE_KEY, wireDevCompany, type DevCompanyStack } from './wiring.js'
 
 export const name = 'dev-domain'
 
@@ -152,7 +158,34 @@ class LeaderPermissionSwitcher {
   }
 }
 
-export function apply(ctx: Context): void {
+/** 把接线栈挂到 ctx 上：提供 `ctx.devCompany` 服务，并在插件卸载时拆卸（停定时器、关库、清守卫）。 */
+function installStack(ctx: Context, stack: DevCompanyStack, logger: DomainLogger): void {
+  const reflector = ctx as unknown as {
+    provide?: (name: string, value: unknown) => unknown
+    effect?: (execute: () => unknown, label?: string) => unknown
+  }
+  if (typeof reflector.provide === 'function') {
+    reflector.provide(DEV_COMPANY_SERVICE_KEY, stack)
+  }
+  if (typeof reflector.effect === 'function') {
+    reflector.effect(
+      () => () => {
+        void stack.dispose().catch((error: unknown) => {
+          logger.warn('拆卸 WorkItem 接线栈失败', error)
+        })
+      },
+      'dev-domain:workitem-wiring',
+    )
+  }
+}
+
+/**
+ * 宿主插件入口。
+ *
+ * @param ctx 宿主 Context。
+ * @param config `cordis.patch.yml` 里 `dev-domain` 那一行的 `config`（缺省按全默认；见 `src/config.ts`）。
+ */
+export function apply(ctx: Context, config?: unknown): void {
   const logger = createDomainLogger(readService(ctx, 'logger'), 'dev-domain')
   const switcher = new LeaderPermissionSwitcher(ctx, logger)
   const events = ctx as unknown as AgentEventContext
@@ -165,4 +198,8 @@ export function apply(ctx: Context): void {
   }, 'dev-domain:permission-preset')
 
   switcher.installExisting()
+
+  // WorkItem 接线（配置错误 / 装配失败都只 warn：宿主照常启动，权限切换不受影响）
+  const stack = wireDevCompany(ctx, config, logger)
+  if (stack !== undefined) installStack(ctx, stack, logger)
 }
