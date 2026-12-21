@@ -91,7 +91,7 @@ export interface WorkitemRuntimeDeps {
   /** lease 时长（毫秒）；缺省 60_000（方案 §5.2 的 `lease_ttl: 60s`），上界 24h（`MAX_LEASE_TTL_MS`），超界报 `invalid_argument` / `field = 'lease_ttl'`。 */
   leaseTtlMs?: number
   /**
-   * 新建工单的 `max_attempts`（方案 §5.2 的 `max_attempts: 3` 配置，由接线层注入）；缺省 3。
+   * 新建工单的 `max_attempts`（方案 §5.2 的 `max_attempts: 300` 配置，由接线层注入）；缺省 300。
    * 透传给 `createWorkitemTools`——回收 / 释放分支读的是工单行上的 `max_attempts`，只有**新落库**的工单吃这份配置。
    */
   maxAttempts?: number

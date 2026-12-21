@@ -12,7 +12,7 @@
  * （`rowsAffected` 判命中）——口径见 runtime 文件头，不在工具外另开写事务。
  *
  * 状态口径（方案 §2.5 / §3 / §6 + 人承接提交的裁定）：
- * - `workitem_create` 落 `queued`；`requires_review` 缺省 `true`（同 store 列默认值），`max_attempts` 缺省 3；
+ * - `workitem_create` 落 `queued`；`requires_review` 缺省 `true`（同 store 列默认值），`max_attempts` 缺省 300；
  * - `workitem_update` 允许 `queued`、`working`（非 human 需带匹配 `lease_id`）或 `in_review`（agent 审核中也可更新）；改 `blocked_by`
  *   且 `working` 时回到 `queued` 并清 lease；
  * - `workitem_submit`：人承接（`to` = `human` / `human:*`）可从 `queued` / `working` 提交，不带 `lease_id`
@@ -76,7 +76,7 @@ export interface WorkitemToolDeps {
   /** 工单 id 生成器；缺省 `w_<uuid>`（方案没规定 id 格式，先占这个）。 */
   nextId?: () => string
   /**
-   * 新建工单的 `max_attempts`（方案 §5.2 的 `max_attempts` 配置）；缺省 `DEFAULT_MAX_ATTEMPTS`（3）。
+   * 新建工单的 `max_attempts`（方案 §5.2 的 `max_attempts` 配置）；缺省 `DEFAULT_MAX_ATTEMPTS`（300）。
    * 只影响 **新落库** 的工单：已有的行是历史事实，不随配置回改。非正整数抛 `invalid_argument`（`field='max_attempts'`）。
    */
   maxAttempts?: number

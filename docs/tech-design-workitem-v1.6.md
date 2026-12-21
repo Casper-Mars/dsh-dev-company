@@ -19,7 +19,7 @@
 | `requires_review` | 是否人审 |
 | `blocked_by[]` | 前置依赖（`workitem_deps` 表） |
 | `lease_id` / `lease_until` | 派发租约（同 kit） |
-| `attempt` / `max_attempts` | 派发次数 / 上限（默认 3） |
+| `attempt` / `max_attempts` | 派发次数 / 上限（默认 300） |
 | `reason` | 最近一次驳回 / 失败原因 |
 | `output_content` | 交付内容（Markdown）：处理结果说明 |
 | `outputs` | 输出文件列表 |
@@ -232,7 +232,7 @@ stateDiagram-v2
 - id: dev-domain
   config:
     lease_ttl: 60s
-    max_attempts: 3
+    max_attempts: 300
     im:
       enabled: true
       app_id: ...
@@ -244,9 +244,9 @@ stateDiagram-v2
 ```
 
 - 配置键 / 默认值 / 单位 / 错误形状方案原本没写死，**由 dev09 落地时定下（本卡定，非人工拍板；实测落点 `src/config.ts` 与 `cordis.patch.yml` 的 `dev-domain.config`）**：
-  - 键名照上面 YAML（`lease_ttl` / `max_attempts` / `im` 七个字段），另加四个接线必需键：`files_dir`（默认 `.dev-company/files`）、`store_path`（默认 `.dev-company/dev-company.sqlite`，允许 `:memory:`）、`tick_interval`（调度 tick 周期，默认 30s）、`workspace_root`（缺省由接线层探：配置 → 宿主 `workspaceRegistry` → `process.cwd()`）；`files_dir` / `store_path` 的相对路径相对工作区根；
+  - 键名照上面 YAML（`lease_ttl` / `max_attempts` / `im` 七个字段），另加四个接线必需键：`files_dir`（默认 `.dev-company/files`）、`store_path`（默认 `.dev-company/dev-company.sqlite`，允许 `:memory:`）、`tick_interval`（调度 tick 周期，默认 3000s）、`workspace_root`（缺省由接线层探：配置 → 宿主 `workspaceRegistry` → `process.cwd()`）；`files_dir` / `store_path` 的相对路径相对工作区根；
   - 单位：`lease_ttl` / `tick_interval` / `im.poll_interval` **只收带单位的字符串**（`ms` / `s` / `m` / `h`）；**裸数字与无单位串一律拒**（`lease_ttl: 60` 读不出是 60 毫秒还是 60 秒，按毫秒放过会变成 60ms → 回收风暴 → attempt 猛涨 → 提前落 failed 且没有报错）；报错写明「必须带单位，例如 "60s"」；内部默认值与换算是毫秒数字，与用户配置入口分开。`lease_ttl` 上界与 runtime 的 `MAX_LEASE_TTL_MS`（24h）同源；
-  - 默认值：`lease_ttl` 60s；`max_attempts` 3；`im.enabled` false、`im.poll_interval` 30s、`im.max_cards` 10；每个字段缺省都取默认值，整段 `config` 不写也照跑；
+  - 默认值：`lease_ttl` 60s；`max_attempts` 300；`im.enabled` false、`im.poll_interval` 30s、`im.max_cards` 10；每个字段缺省都取默认值，整段 `config` 不写也照跑；
   - 校验错误形状：`DevCompanyConfigError.problems` 逐条「字段：哪里不对（收到什么）」，未知键、`im.enabled=true` 却缺 `app_id` / `app_secret` / `allowed_chat_ids` 都算错；宿主**只 warn 一行**（`[dsh-dev-company/config]` 前缀）且 WorkItem 接线不启用，权限切换照常——不静默跳过，也不让宿主启动即崩；
   - 验证入口形态：`pnpm verify`（`scripts/verify.mjs`）一条命令串六段门禁并打结果清单；跨卡集成用例在 `tests/integration/`。
 - 沿用 echuan 的边界：卡片 30KB 上限；每材料最多 2 次文档导入；指纹驱动更新（不变不重发）；离开 `in_review` 才关单。

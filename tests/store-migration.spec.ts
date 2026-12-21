@@ -279,7 +279,7 @@ describe('少表少字段的老库升级', () => {
     expect(legacyRow?.inputs).toBe('[]')
     expect(legacyRow?.outputs).toBe('[]')
     expect(legacyRow?.attempt).toBe(0)
-    expect(legacyRow?.max_attempts).toBe(3)
+    expect(legacyRow?.max_attempts).toBe(300)
     expect(legacyRow?.requires_review).toBe(1)
     expect(legacyRow?.lease_id).toBeNull()
     const legacyProject = db.prepare('SELECT * FROM projects WHERE project_id = ?').get('proj-legacy')

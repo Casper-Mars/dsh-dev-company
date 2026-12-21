@@ -109,6 +109,7 @@ beforeEach(() => {
     nextId: () => 'w' + ++idSeq,
     nextLeaseId: () => 'lease-' + ++leaseSeq,
     leaseTtlMs: LEASE_TTL_MS,
+    maxAttempts: 3,
     isSessionLive: (session) => probeBehavior(session),
   })
   dispatcher = makeDispatcher()
