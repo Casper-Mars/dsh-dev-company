@@ -17,7 +17,7 @@ dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一�
 
 - 默认 preset：`cto`。
 - 每个 preset 自带上下文压缩组（`compaction-basic` / `command-compact` / `tool-result-pruner`）。
-- `dev-domain` 宿主插件做两件事：把 dev 角色会话的权限预设切到 `danger-full-access`（它派生的子会话由 dsh 继承同一权限，不是只给子会话只读）；以及在插件激活处把工单链路（store / runtime / 调度器 / 审核决定器 / 飞书卡片轮询 / Web 数据通道）各装一个实例，并把六个 `workitem_*` 工具注册给 agent（`ctx.tools`）——否则 agent 拿不到工具，工单会一直续租停在 `working`。
+- `dev-domain` 宿主插件做两件事：把 dev 角色会话的权限预设切到 `danger-full-access`（它派生的子会话由 dsh 继承同一权限，不是只给子会话只读）；以及在插件激活处把工单链路（store / runtime / 调度器 / 审核决定器 / 飞书卡片轮询 / 飞书回调长连接 / 文档导入 / Web 数据通道）各装一个实例，并把六个 `workitem_*` 工具注册给 agent（`ctx.tools`）——否则 agent 拿不到工具，工单会一直续租停在 `working`。
 - 各 preset 的 persona 与 Skill 由对应的 assets 子路径插件在 preset scope 注册（`assets/cto`、`assets/pm`、`assets/uiux`、`assets/dev-*`）。
 
 ## 配置（`dev-domain` 的 patch 行）
@@ -39,17 +39,25 @@ dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一�
     files_dir: .dev-company/files          # 文件根目录（相对工作区根）
     store_path: .dev-company/dev-company.sqlite   # 本地库（相对工作区根，或 :memory:）
     tick_interval: 30s      # 调度 tick 周期（只挂一个定时器；同样必须带单位）
-    im:                     # 飞书评审卡片；enabled=false 时不建客户端 / 轮询器 / 回调
-      enabled: false
-      app_id: ""
-      app_secret: ""
-      allowed_chat_ids: []
-      poll_interval: 30s
-      max_cards: 10
-      doc_folder_token: ""
+    im:                     # 飞书接入（评审卡片 + 回调 + 文档导入）；enabled=false（默认）时不加载飞书 SDK、不连飞书
+      enabled: false        # true 时：启动飞书长连接收卡片回调 + 建出站客户端（发卡 / patch）与卡片轮询器
+      app_id: ""            # 飞书应用 app_id：enabled=true 时必填，且必须是 cli_ 开头 + 16 位十六进制（与飞书长连接 SDK 同口径）
+      app_secret: ""        # 飞书应用 app_secret：enabled=true 时必填（配置报错里不回显值）
+      allowed_chat_ids: []  # 允许发卡 / 回调的群 id 白名单：enabled=true 时至少一个，第一项是发卡群
+      poll_interval: 30s    # 卡片轮询周期（同样必须带单位：ms / s / m / h）
+      max_cards: 10         # 每轮最多打理的待审核工单数
+      doc_folder_token: ""  # 文档导入落盘的云文档目录 token；缺省则文档导入不启用，卡片产物链接回退文件名
 ```
 
-配置写错（未知键、单位不对、`im.enabled: true` 却缺 `app_id` / `app_secret` / `allowed_chat_ids`）时宿主**只 warn 一行可读错误**（`[dsh-dev-company/config]` 前缀），工单链路不启用、权限切换照常——不静默跳过，也不会启动即崩。
+飞书那段的语义（全部经官方 SDK `@larksuiteoapi/node-sdk`，不手写 HTTP）：
+
+- `im.enabled=false`（默认）：**不加载飞书 SDK、不连飞书**；卡片轮询器、回调处理器、长连接一个都不建。
+- `im.enabled=true`：启动**一条**飞书长连接（`WSClient` + `EventDispatcher`，只订阅 `card.action.trigger`）收卡片回调（通过 / 打回 → 审核决定 → toast；`decided_by` 记 `human:feishu:<open_id>`），并建出站客户端（`im.v1.message.create` / `patch` 发卡与改卡）与卡片轮询器（按 `poll_interval` / `max_cards` 把在审工单变卡）；长连接只要 `app_id` / `app_secret`，不需要 verification token / encrypt key。
+- `app_id` 必须是 `cli_` 开头 + 16 位十六进制（与飞书长连接 SDK 的校验同一正则）：**形状不对按配置错处理**——`dev-domain` 整段配置判错、工单链路不启用（宿主照常启动，权限切换照常），不会装出一个连不上的长连接。
+- `allowed_chat_ids` 是发卡与回调的群白名单：发卡给第一项；不在白名单的群回调只回 warning toast「无权操作这张卡片」。
+- `doc_folder_token`：配了就把产物 markdown 导入成飞书文档、链接进卡片（同一材料最多导入 2 次，失败 / 次数用尽回退文件名）；缺省则文档导入不启用、卡片产物链接一律回退文件名（只 warn 一行，不影响发卡与回调）。
+
+配置写错（未知键、单位不对、`im.enabled: true` 却缺 `app_id` / `app_secret` / `allowed_chat_ids`、`app_id` 形状不对）时宿主**只 warn 一行可读错误**（`[dsh-dev-company/config]` 前缀），工单链路不启用、权限切换照常——不静默跳过，也不会启动即崩。
 
 ## 安装
 
@@ -57,7 +65,7 @@ dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一�
 dsh plugin --profile web add @casper-mars/dsh-dev-company
 ```
 
-依赖 dsh `>=0.2.2-rc.5 <0.3.0`、Node >= 22.19.0、pnpm >= 11.7.0。
+依赖 dsh `>=0.2.2-rc.5 <0.3.0`、Node >= 22.19.0、pnpm >= 11.7.0。以 mount / 自装配方式挂载本包时，**需同时装 `@casper-mars/dsh-agent-base@0.5.0`**（`cordis.patch.yml` 里各 preset 的 `task-tools` 引用它的 `tools/task-leader` 与 `tools/task-readonly`）。
 
 ## 开发
 
@@ -76,7 +84,7 @@ pnpm compat
 pnpm verify      # generate:typert → typecheck → test → build → verify:install → lint:wiki
 ```
 
-它会打一张结果清单（每段退出码）；跨卡集成用例在 `tests/integration/`（双 preset 链路 / 飞书回调 mock / 租约回收与重启恢复 / 改 `rolePreset` 后派发跟着变），配置与飞书客户端的用例是 `tests/config.spec.ts` 与 `tests/im-feishu.spec.ts`。
+它会打一张结果清单（每段退出码）；跨卡集成用例在 `tests/integration/`（双 preset 链路 / 飞书回调 mock / 飞书长连接与文档导入 mock / 租约回收与重启恢复 / 改 `rolePreset` 后派发跟着变），配置与飞书接入的用例是 `tests/config.spec.ts`、`tests/im-feishu.spec.ts`、`tests/im-importer.spec.ts`、`tests/im-ws.spec.ts` 与 `tests/im-lark-sdk.spec.ts`。
 
 - `skills/<role>/<skill>/SKILL.md` 是 Skill 正文的唯一来源。
 - `cordis.patch.yml` 是装配的唯一来源：单个 insert + 顶层 `tool-subagent` 覆盖。

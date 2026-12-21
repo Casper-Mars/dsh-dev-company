@@ -29,7 +29,8 @@
  * 飞书客户端、配置、产物链接解析、项目名解析全部从外面注入（`ImCardMessenger` / `ImCardConfig` /
  * `resolveLinks` / `resolveProjectName`），本层不发网络请求、不读宿主服务，也不直接查表读项目（只认注入
  * 的形状）。`resolveLinks` 缺省把工单的 outputs 降级成文件名（没有文档链接）。
- * 文档导入（`doc_folder_token` / 每材料最多 2 次）与定时器接线都不在本卡：定时器归接线层，轮询只暴露 `tick`。
+ * 文档导入由接线层装配（`src/im/importer.ts` + `src/im/doc-links.ts`）后经 `resolveLinks` 注入：导入成功给链接，
+ * 失败 / 达到「每材料最多 2 次」上限回退文件名（`url: ''`）；定时器接线也归接线层，轮询只暴露 `tick`。
  */
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'

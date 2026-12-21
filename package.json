@@ -167,6 +167,7 @@
     "url": "git+https://github.com/Casper-Mars/dsh-dev-company.git"
   },
   "dependencies": {
+    "@larksuiteoapi/node-sdk": "1.78.0",
     "zod": "4.6.6"
   }
 }

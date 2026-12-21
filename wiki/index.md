@@ -32,7 +32,7 @@
 | [runtime](modules/runtime.md) | WorkItem 单写者串行队列、认领 CAS、租约续租 / 过期回收 / 重启回收与 lease_lost 的边界 | `src/runtime/workitem-runtime.ts#createWorkitemRuntime` |
 | [dispatch](modules/dispatch.md) | 调度器：候选筛选、一会话一条 working、会话确保（kit 三步）、派发失败回退与五种触发时机 | `src/runtime/dispatch.ts#createSessionDispatcher` |
 | [review](modules/review.md) | 审核决定：一份 decide、gate_decisions 同事务落库、reason 必填与决定后的会话唤醒 | `src/runtime/review.ts#createReviewDecider` |
-| [im-card](modules/im-card.md) | 飞书验收卡片：纯渲染、轮询 / 指纹 / 补丁 / 关单与回调转审核决定 | `src/im/poller.ts#createReviewCardPoller` |
+| [im-card](modules/im-card.md) | 飞书验收卡片：纯渲染、轮询 / 指纹 / 补丁 / 关单、回调转审核决定、长连接回调与文档导入 | `src/im/poller.ts#createReviewCardPoller` |
 | [files](modules/files.md) | 文件本体落盘、名单点归一与越界拒绝，files.list / read / upload 与元数据配合 | `src/files/file-service.ts#normalizeFilePath` |
 | [web-client](modules/web-client.md) | Web 管理面板：slot 挂载、五页与 hash 路由、四态与 15s 轮询、官方 Typert Remote 数据通道（Host @Remote 服务 + 生成产物 + Client $mount）与 lazy-CJS bundle（含 dev09 接线点） | `src/client/index.tsx#apply` |
 | [wiring](modules/wiring.md) | 宿主侧接线：一个 runtime / 调度器 / 审核决定器 / 卡片轮询 / Typert 服务、五个触发钩子、`dev-domain` 配置与 `pnpm verify` 验证入口 | `src/wiring.ts#createDevCompanyWiring` |

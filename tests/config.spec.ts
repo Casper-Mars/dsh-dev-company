@@ -18,6 +18,7 @@ import {
   DEFAULT_STORE_PATH,
   DEFAULT_TICK_INTERVAL_MS,
   DevCompanyConfigError,
+  FEISHU_APP_ID_PATTERN,
   MIN_TICK_INTERVAL_MS,
   parseDevCompanyConfig,
   parseDurationMs,
@@ -194,6 +195,25 @@ describe('可读校验错误（不静默跳过）', () => {
       // 值不回显：整段 config 给错形状是宿主的事，把值打进日志没意义
       expect(first).toContain('值不回显')
     }
+  })
+
+  it('im.app_id 形状不对（与 SDK 长连接同一正则）：可读错进 problems；合法形状放行；关着不校验', () => {
+    const bad = problemsOf({
+      im: { enabled: true, app_id: 'cli_x', app_secret: 's', allowed_chat_ids: ['oc_1'] },
+    })
+    const text = (bad ?? []).join('\n')
+    expect(text).toMatch(/im\.app_id：应是 cli_ 开头加 16 位十六进制/)
+    expect(text).toContain('"cli_x"')
+    // 合法形状（cli_ + 16 位十六进制）不报错
+    expect(
+      problemsOf({
+        im: { enabled: true, app_id: 'cli_0123456789abcdef', app_secret: 's', allowed_chat_ids: ['oc_1'] },
+      }),
+    ).toBeNull()
+    // 关着不校验形状（不会把 disabled 配置里的占位值也判红）
+    expect(problemsOf({ im: { enabled: false, app_id: 'whatever' } })).toBeNull()
+    expect(FEISHU_APP_ID_PATTERN.test('cli_0123456789abcdef')).toBe(true)
+    expect(FEISHU_APP_ID_PATTERN.test('cli_fake_app')).toBe(false)
   })
 
   it('app_secret 报错只报类型不报值（凭据不进日志）', () => {

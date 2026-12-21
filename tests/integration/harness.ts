@@ -14,6 +14,7 @@ import path from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { apply as applyHost } from '../../src/host.js'
 import { parseDevCompanyConfig, type ResolvedDevCompanyConfig, type ResolvedImConfig } from '../../src/config.js'
+import type { LarkSdkLike } from '../../src/im/lark-sdk.js'
 import type { ImCardMessenger } from '../../src/im/types.js'
 import { DEV_COMPANY_STACK_KEY, createDevCompanyWiring, type DevCompanyStack } from '../../src/wiring.js'
 
@@ -261,6 +262,8 @@ export async function bootHost(options: {
   now?: () => Date
   /** 飞书 messenger 注入（`im.enabled=true` 的用例用 fake，不连真网络）。 */
   createMessenger?: (im: ResolvedImConfig, warn: (message: string) => void) => ImCardMessenger
+  /** 官方飞书 SDK 注入（出站 Client / 文档导入 / 长连接同一份注入面；不连真飞书）。 */
+  larkSdk?: LarkSdkLike
   /** 收集接线层的 warn / info（断言「配置错了会报警」用）。 */
   logs?: { warn: string[]; info: string[] }
   /** 不提供 `ctx.tools`（模拟没有 dsh-tools 的 profile：六个工具注册不上，只 warn）。 */
@@ -289,6 +292,7 @@ export async function bootHost(options: {
       info: (message: string) => options.logs?.info.push(message),
       ...(options.now === undefined ? {} : { now: options.now }),
       ...(options.createMessenger === undefined ? {} : { createMessenger: options.createMessenger }),
+      ...(options.larkSdk === undefined ? {} : { larkSdk: options.larkSdk }),
     })
   }
   if (stack === undefined) throw new Error('接线没建起来（测试脚手架问题）')

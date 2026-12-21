@@ -59,6 +59,14 @@ export const DEFAULT_IM_POLL_INTERVAL_MS = 30_000
 /** 每轮最多打理的卡片数默认值（方案 §5.2 的 `im.max_cards: 10`）。 */
 export const DEFAULT_IM_MAX_CARDS = 10
 
+/**
+ * 飞书应用 app_id 的形状：`cli_` + 16 位十六进制。
+ *
+ * 与官方 SDK 的 `WSClient.start()` 内置校验同一正则——SDK 对不合形状的 app_id 只打 error 日志然后 return，
+ * 不抛错、连接永不建立；配置层先按同一口径拦下，报可读错（宁可不开 im，也别以为连上了其实没连）。
+ */
+export const FEISHU_APP_ID_PATTERN = /^cli_[0-9a-fA-F]{16}$/
+
 /** 文件根目录的默认相对路径（方案第一节：工作区下 `.dev-company/files/<workitem_id>/`）。 */
 export const DEFAULT_FILES_DIR = '.dev-company/files'
 
@@ -339,6 +347,11 @@ function readIm(input: Record<string, unknown>, problems: string[]): ResolvedImC
   for (const problem of local) problems.push('im.' + problem)
   if (enabled) {
     if (appId === '') problems.push('im.app_id：im.enabled=true 时必填（飞书应用的 app_id）')
+    else if (!FEISHU_APP_ID_PATTERN.test(appId)) {
+      problems.push(
+        'im.app_id：应是 cli_ 开头加 16 位十六进制（与飞书 SDK 长连接校验同一口径），收到 ' + received(appId),
+      )
+    }
     if (appSecret === '') problems.push('im.app_secret：im.enabled=true 时必填（飞书应用的 app_secret）')
     if (allowedChatIds.length === 0) {
       problems.push('im.allowed_chat_ids：im.enabled=true 时至少要有一个群 id（第一项是发卡群）')

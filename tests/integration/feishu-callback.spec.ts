@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { listGateDecisions } from '../../src/store/gate-decision-rows.js'
 import { listImCards } from '../../src/store/im-card-rows.js'
 import type { ImCardMessenger } from '../../src/im/types.js'
+import { createFakeLarkSdk } from '../im-fake-sdk.js'
 import { bootHost, makeWorkspace, type BootedHost } from './harness.js'
 
 const workspaces: Array<{ cleanup(): void }> = []
@@ -53,7 +54,7 @@ async function bootWithIm(options: { root: string; overrides?: Record<string, un
       max_attempts: 3,
       im: {
         enabled: true,
-        app_id: 'cli_fake_app',
+        app_id: 'cli_0123456789abcdef',
         app_secret: 'fake_secret_not_real',
         allowed_chat_ids: [CHAT],
         poll_interval: '30s',
@@ -63,6 +64,8 @@ async function bootWithIm(options: { root: string; overrides?: Record<string, un
       ...options.overrides,
     },
     ...(options.messenger === undefined ? {} : { createMessenger: () => options.messenger! }),
+    // 长连接入站用假 SDK：不连真飞书（本文件只验「回调处理器 → 审核决定」那条链，长连接另有用例）
+    larkSdk: createFakeLarkSdk().sdk,
   })
   boots.push(booted)
   await booted.settle()
