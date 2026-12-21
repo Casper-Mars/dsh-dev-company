@@ -83,7 +83,7 @@ describe('平台术语：Skill 与人设只用角色词', () => {
   it('扫描面非空，且每份文件都读到了内容', () => {
     expect(CORPUS.length, '扫描面为空，路径可能写错').toBeGreaterThan(100)
     expect(CORPUS.map((entry) => entry.rel)).toContain('skills/dev/dev-dispatch-contract/SKILL.md')
-    expect(CORPUS.map((entry) => entry.rel)).toContain('src/roles/cto/persona.ts')
+    expect(CORPUS.map((entry) => entry.rel)).toContain('src/roles/cto/persona.md')
     expect(CORPUS.map((entry) => entry.rel)).toContain('cordis.patch.yml')
     const empty = CORPUS.filter((entry) => entry.text.trim().length === 0).map((entry) => entry.rel)
     expect(empty, '有文件读成空串，断言会静默失效').toEqual([])

@@ -38,7 +38,7 @@ describe('交接来源与范围授权', () => {
   })
 
   it('cto 人设区分他说的与我说的', () => {
-    const persona = read('src/roles/cto/persona.ts')
+    const persona = read('src/roles/cto/persona.md')
     expect(persona).toContain('「他说的」和「我说的」')
     expect(persona).toContain('不冒充需求方口径')
   })
