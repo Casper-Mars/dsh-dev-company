@@ -39,7 +39,7 @@ export const SESSION_ID_SEPARATOR = '--'
  * 只对「两段都非空」做校验（为空抛 `TypeError`：调用方拿不到可用的会话号，不该继续往下走）。
  * **字符集本层不校验**：宿主把会话 id 当 per-record 存储的文件名（键要匹配 `^[a-zA-Z0-9_-]+$`），
  * 不合格的 id 由宿主在 create / stat 时拒（本层按降级处理：warn + `undefined`）。`project_id` 的格式
- * 约束在实体验证层（`product_project`），`preset` 来自配置（`rolePreset`）。
+ * 约束在实体验证层（`product_project`），`preset` 直接取工单的 `to`（角色名）。
  */
 export function composeSessionId(projectId: string, presetId: string): string {
   const project = projectId.trim()

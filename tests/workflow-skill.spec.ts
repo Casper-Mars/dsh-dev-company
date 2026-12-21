@@ -87,7 +87,7 @@ describe('dev-company-workflow Skill', () => {
       ['cto', CTO_DOMAIN.personaMarkdown],
       ['pm', PM_DOMAIN.personaMarkdown],
       ['uiux', UIUX_DOMAIN.personaMarkdown],
-      ['dev-leader', DEV_DOMAIN.personaMarkdown],
+      ['dev', DEV_DOMAIN.personaMarkdown],
     ] as const
     for (const [role, persona] of personas) {
       expect(persona, `${role} persona 缺少流程蓝图章节`).toContain('## 流程蓝图与交接对象')

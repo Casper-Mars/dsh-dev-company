@@ -209,8 +209,8 @@ describe('宿主插件 dev-domain 权限切换', () => {
     const { ctx, agent, switched, permissionPresets } = setup()
     const dispose = await applyHostInTest(ctx)
     try {
-      agent.session.header = { agentPreset: 'dev-leader' }
-      agent.ctx = new FakeCtx({ agentPresets: { composedPreset: () => 'dev-leader' }, permissionPresets })
+      agent.session.header = { agentPreset: 'dev' }
+      agent.ctx = new FakeCtx({ agentPresets: { composedPreset: () => 'dev' }, permissionPresets })
       ctx.emit('agent/created', { agent, source: 'test' })
       expect(switched).toHaveLength(1)
       expect(switched[0]?.name).toBe('danger-full-access')
@@ -236,9 +236,9 @@ describe('宿主插件 dev-domain 权限切换', () => {
     const { ctx, agent, switched } = setup()
     const dispose = await applyHostInTest(ctx)
     try {
-      agent.session.header = { agentPreset: 'dev-leader' }
+      agent.session.header = { agentPreset: 'dev' }
       agent.options = { subagentDepth: 1 }
-      agent.ctx = new FakeCtx({ agentPresets: { composedPreset: () => 'dev-leader' } })
+      agent.ctx = new FakeCtx({ agentPresets: { composedPreset: () => 'dev' } })
       ctx.emit('agent/created', { agent, source: 'test' })
       expect(switched).toHaveLength(0)
     } finally {

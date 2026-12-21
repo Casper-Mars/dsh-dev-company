@@ -55,7 +55,7 @@ describe('cordis.patch.yml 外层形状', () => {
       'preset-cto',
       'preset-pm',
       'preset-uiux',
-      'preset-dev-leader',
+      'preset-dev',
       'preset-dev-developer',
       'preset-dev-tester',
       'preset-dev-reviewer',
@@ -76,7 +76,7 @@ describe('cordis.patch.yml preset 注册', () => {
       ['preset-cto', 'cto', 10, 15],
       ['preset-pm', 'pm', 10, 14],
       ['preset-uiux', 'uiux', 10, 14],
-      ['preset-dev-leader', 'dev-leader', 10, 11],
+      ['preset-dev', 'dev', 10, 11],
       ['preset-dev-developer', 'dev-developer', 20, 8],
       ['preset-dev-tester', 'dev-tester', 30, 8],
       ['preset-dev-reviewer', 'dev-reviewer', 40, 8],
@@ -98,7 +98,7 @@ describe('cordis.patch.yml preset 注册', () => {
       cto: '@casper-mars/dsh-dev-company/assets/cto',
       pm: '@casper-mars/dsh-dev-company/assets/pm',
       uiux: '@casper-mars/dsh-dev-company/assets/uiux',
-      'dev-leader': '@casper-mars/dsh-dev-company/assets/dev-leader',
+      'dev': '@casper-mars/dsh-dev-company/assets/dev',
       'dev-developer': '@casper-mars/dsh-dev-company/assets/dev-developer',
       'dev-tester': '@casper-mars/dsh-dev-company/assets/dev-tester',
       'dev-reviewer': '@casper-mars/dsh-dev-company/assets/dev-reviewer',
@@ -110,7 +110,7 @@ describe('cordis.patch.yml preset 注册', () => {
   })
 
   it('每个 preset 都挂 compaction 组（3 个子插件）', () => {
-    for (const presetId of ['cto', 'pm', 'uiux', 'dev-leader', 'dev-developer', 'dev-tester', 'dev-reviewer']) {
+    for (const presetId of ['cto', 'pm', 'uiux', 'dev', 'dev-developer', 'dev-tester', 'dev-reviewer']) {
       const group = presetPlugins(presetId).find((item) => item.id === 'compaction')
       expect(group, `${presetId} 缺少 compaction`).toBeDefined()
       const config = group?.config as unknown
@@ -123,8 +123,8 @@ describe('cordis.patch.yml preset 注册', () => {
     }
   })
 
-  it('dev-leader 保留 tool-subagent，且 agentPreset 兜底 dev-tester', () => {
-    const plugins = presetPlugins('dev-leader')
+  it('dev 保留 tool-subagent，且 agentPreset 兜底 dev-tester', () => {
+    const plugins = presetPlugins('dev')
     const subagent = plugins.find((item) => item.id === 'tool-subagent')
     expect(subagent).toBeDefined()
     expect(subagent?.config?.agentPreset).toBe('dev-tester')
@@ -133,7 +133,7 @@ describe('cordis.patch.yml preset 注册', () => {
     // 浏览器工具由宿主层的 dsh-browser-native 提供，本包 preset 里不再挂
   })
 
-  it('顶层 tool-subagent 覆盖与 dev-leader 内一致', () => {
+  it('顶层 tool-subagent 覆盖与 dev 内一致', () => {
     const top = PARSED[1] as PatchEntry
     expect(top.config?.agentPreset).toBe('dev-tester')
     expect(top.config?.allowedAgentPresets).toEqual(['dev-developer', 'dev-reviewer', 'dev-tester'])

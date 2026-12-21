@@ -54,8 +54,7 @@ stateDiagram-v2
 ### 2.1 路由与会话
 
 - 路由键：`to`（承接方）+ `project_id`；`from` 只记录交办方，不参与路由。
-- `to` 是角色时，按配置里的 `rolePreset`（角色 → preset）映射解析；`to = human` 不建会话，WorkItem 进收件箱。
-  - **Leader 追认（2026-12-20，非人工拍板）**：`rolePreset` 里没有这个角色的映射时**不派发**——工单留在 `queued`，调度器写一条 warn 并把跳过原因记进这一轮的快照（`no_role_preset`），**不猜默认 preset**（映射表缺项是配置问题，猜一个会把活投给错的角色；补上配置后下一轮触发即派）。
+- `to` 是角色时，角色名就是 preset id（`to = human` 不建会话，WorkItem 进收件箱）；不再需要 rolePreset 映射配置。
 - **sessionId = `<project_id>--<preset_id>`**（与 kit 一致；分隔符 `--`，不能用 `:`）。
 - `ensureSession` 与 kit 一致，三步：
   1. `agents.get(id)` 命中 → 复用；
@@ -232,11 +231,6 @@ stateDiagram-v2
 ```yaml
 - id: dev-domain
   config:
-    rolePreset:          # to（角色）→ preset
-      cto: cto
-      pm: pm
-      uiux: uiux
-      dev: dev-leader
     lease_ttl: 60s
     max_attempts: 3
     im:
@@ -250,9 +244,9 @@ stateDiagram-v2
 ```
 
 - 配置键 / 默认值 / 单位 / 错误形状方案原本没写死，**由 dev09 落地时定下（本卡定，非人工拍板；实测落点 `src/config.ts` 与 `cordis.patch.yml` 的 `dev-domain.config`）**：
-  - 键名照上面 YAML（`rolePreset` / `lease_ttl` / `max_attempts` / `im` 七个字段），另加四个接线必需键：`files_dir`（默认 `.dev-company/files`）、`store_path`（默认 `.dev-company/dev-company.sqlite`，允许 `:memory:`）、`tick_interval`（调度 tick 周期，默认 30s）、`workspace_root`（缺省由接线层探：配置 → 宿主 `workspaceRegistry` → `process.cwd()`）；`files_dir` / `store_path` 的相对路径相对工作区根；
+  - 键名照上面 YAML（`lease_ttl` / `max_attempts` / `im` 七个字段），另加四个接线必需键：`files_dir`（默认 `.dev-company/files`）、`store_path`（默认 `.dev-company/dev-company.sqlite`，允许 `:memory:`）、`tick_interval`（调度 tick 周期，默认 30s）、`workspace_root`（缺省由接线层探：配置 → 宿主 `workspaceRegistry` → `process.cwd()`）；`files_dir` / `store_path` 的相对路径相对工作区根；
   - 单位：`lease_ttl` / `tick_interval` / `im.poll_interval` **只收带单位的字符串**（`ms` / `s` / `m` / `h`）；**裸数字与无单位串一律拒**（`lease_ttl: 60` 读不出是 60 毫秒还是 60 秒，按毫秒放过会变成 60ms → 回收风暴 → attempt 猛涨 → 提前落 failed 且没有报错）；报错写明「必须带单位，例如 "60s"」；内部默认值与换算是毫秒数字，与用户配置入口分开。`lease_ttl` 上界与 runtime 的 `MAX_LEASE_TTL_MS`（24h）同源；
-  - 默认值：`rolePreset` = cto / pm / uiux / dev → cto / pm / uiux / dev-leader；`lease_ttl` 60s；`max_attempts` 3；`im.enabled` false、`im.poll_interval` 30s、`im.max_cards` 10；每个字段缺省都取默认值，整段 `config` 不写也照跑；
+  - 默认值：`lease_ttl` 60s；`max_attempts` 3；`im.enabled` false、`im.poll_interval` 30s、`im.max_cards` 10；每个字段缺省都取默认值，整段 `config` 不写也照跑；
   - 校验错误形状：`DevCompanyConfigError.problems` 逐条「字段：哪里不对（收到什么）」，未知键、`im.enabled=true` 却缺 `app_id` / `app_secret` / `allowed_chat_ids` 都算错；宿主**只 warn 一行**（`[dsh-dev-company/config]` 前缀）且 WorkItem 接线不启用，权限切换照常——不静默跳过，也不让宿主启动即崩；
   - 验证入口形态：`pnpm verify`（`scripts/verify.mjs`）一条命令串六段门禁并打结果清单；跨卡集成用例在 `tests/integration/`。
 - 沿用 echuan 的边界：卡片 30KB 上限；每材料最多 2 次文档导入；指纹驱动更新（不变不重发）；离开 `in_review` 才关单。
@@ -302,7 +296,7 @@ stateDiagram-v2
 1. **M0**：`workitems` / `workitem_deps` + `workitem_create / list / get / update / submit` + 调度 + 租约 + 会话唤醒。
 2. **M1**：`in_review` + `gate_decisions` + 飞书审核卡片（通过 / 驳回）+ 唤醒。
 3. **M2**：Product / Project 字段、工具与页面接上；Web 页面（产品 / 项目 / 看板 / WorkItem 详情 / 收件箱）。
-4. **M3**：配置（`rolePreset` / `lease_ttl` / `max_attempts` / `im`）与宿主侧装配（一个 runtime / 调度器 / 审核决定器 / 卡片轮询 / Typert 服务；**六个 `workitem_*` 工具挂到 `ctx.tools`**，否则 agent 拿不到工具会一直续租停在 `working`）+ 文件本地存储；**本段遗留已销**（下一卡补齐）：飞书长连接回调与文档导入（见 §5.2 的遗留登记销项）。
+4. **M3**：配置（`lease_ttl` / `max_attempts` / `im`）与宿主侧装配（一个 runtime / 调度器 / 审核决定器 / 卡片轮询 / Typert 服务；**六个 `workitem_*` 工具挂到 `ctx.tools`**，否则 agent 拿不到工具会一直续租停在 `working`）+ 文件本地存储；**本段遗留已销**（下一卡补齐）：飞书长连接回调与文档导入（见 §5.2 的遗留登记销项）。
 
 ## 已确认
 

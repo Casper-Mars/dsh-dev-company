@@ -45,6 +45,6 @@
 - `tests/platform-terms.spec.ts#BANNED_TERMS` — 术语层反向断言的禁用词表（主锚点之一）
 - `AGENTS.md#规则` — 规则 8：术语用角色词，例外走白名单
 - `package.json#peerDependencies` — 依赖面只有 cordis 与四个 dsh 包，无平台包
-- `cordis.patch.yml#insert[id=preset-cto].config.plugins` — cto 面挂的平台工具插件是 leader 那套（dev-leader 同）
+- `cordis.patch.yml#insert[id=preset-cto].config.plugins` — cto 面挂的平台工具插件是 leader 那套（dev 同）
 - `cordis.patch.yml#insert[id=preset-pm].config.plugins` — pm 面挂的是 requester 那套（uiux 同）
 - `cordis.patch.yml#insert[id=preset-dev-developer].config.plugins` — dev 子 agent 面挂的是 readonly 那套（tester / reviewer 同）

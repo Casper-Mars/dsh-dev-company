@@ -9,7 +9,7 @@
 
 ## 结论
 
-- 宿主层插件 `dev-domain` 两件事：① 把 dev 四个 preset（`dev-leader` / `dev-developer` / `dev-tester` / `dev-reviewer`）的会话权限预设切到 `danger-full-access`（理由：权限是会话级状态、不是 preset 组合的一部分，所以必须留在宿主层）；② `apply(ctx, config)` 末尾调 `wireDevCompany`，把工单链路（一个 runtime / 调度器 / 审核决定器 / 卡片轮询 / Typert 服务）装起来——装配清单与配置口径见 `modules/wiring`。**配置写错时不静默跳过也不启动即崩**：warn 一行可读错误、WorkItem 接线不启用，权限切换照常。
+- 宿主层插件 `dev-domain` 两件事：① 把 dev 四个 preset（`dev` / `dev-developer` / `dev-tester` / `dev-reviewer`）的会话权限预设切到 `danger-full-access`（理由：权限是会话级状态、不是 preset 组合的一部分，所以必须留在宿主层）；② `apply(ctx, config)` 末尾调 `wireDevCompany`，把工单链路（一个 runtime / 调度器 / 审核决定器 / 卡片轮询 / Typert 服务）装起来——装配清单与配置口径见 `modules/wiring`。**配置写错时不静默跳过也不启动即崩**：warn 一行可读错误、WorkItem 接线不启用，权限切换照常。
 - 触发有两条路：在 `apply` 里订阅 `agent/created`，同时对已经存在的 agent 先扫一遍（同一套判定）。判定顺序是：子会话直接跳过（守卫只看运行时的 `options.subagentDepth`，大于 0 即跳过，不读 `session.header.delegationDepth`）；preset 先问 `agentPresets.composedPreset`，取不到才回落 `session.header.agentPreset`；不是 dev 四个 preset、没有 session、没有 `permissionPresets` 服务就静默返回；已经是目标值就不再重复设。失败只 warn，不阻断启动。
 - **子会话的权限不是这段切换给的**：dsh 在派生子会话时按父会话当前权限预设继承（`@deepseek-ai/dsh-subagent` 的 `captureDelegatedPolicyOverrides`，父是 `danger-full-access` 时子也是）。**所以 dev 子 agent 实际拿到的同样是 `danger-full-access`**——2026-12-16 已确认接受，不额外降级，见 `decisions` 的 ADR-7。守卫跳过子会话只是「不重复 set」，不等于子会话权限更低。
 - 已知缺口（未修）：守卫读不到 persisted 的 `session.header.delegationDepth`，冷恢复的子会话（`options.subagentDepth` 缺、header 里有深度）会被判成根会话，本插件会再 set 一次；同文件的 `delegationDepthOf` 已经实现正确取值，但守卫没调用它。

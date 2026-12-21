@@ -3,7 +3,7 @@
  *
  * 1. **权限切换**：把 dev 角色会话的权限预设切到 `danger-full-access`（persona 与 Skill 全部在
  *    preset 层注册；权限是会话级状态、不是 preset 组合的一部分，所以必须留在宿主层）；
- * 2. **WorkItem 接线（dev09）**：读 `config`（方案 §5.2 的 `rolePreset` / `lease_ttl` /
+ * 2. **WorkItem 接线（dev09）**：读 `config`（方案 §5.2 的 `lease_ttl` /
  *    `max_attempts` / `im` / 文件与 store 路径）、把 runtime / 调度器 / 审核决定器 / 卡片轮询器 /
  *    Typert 服务各装**一个**实例（`src/wiring.ts` 的 `wireDevCompany`）。
  *
@@ -19,7 +19,7 @@ export const inject: string[] = ['agents']
 
 const ROLE_PERMISSION_PRESET = 'danger-full-access'
 
-const DEV_PRESETS = new Set(['dev-leader', 'dev-developer', 'dev-tester', 'dev-reviewer'])
+const DEV_PRESETS = new Set(['dev', 'dev-developer', 'dev-tester', 'dev-reviewer'])
 
 interface PermissionPresetsLike {
   current(session: unknown): string

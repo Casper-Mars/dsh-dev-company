@@ -11,7 +11,7 @@
 
 ## 结论
 
-结论一：派发目标是三个子角色 preset：`dev-developer`（所有写操作都走它，纯文档 / 纯脚本改动也一样）、`dev-reviewer`（只读结构评审）、`dev-tester`（独立验收）。`dev-leader` 不能作为派发目标，漏传 `agent_preset` 时兜底落到 `dev-tester`，reviewer 必须显式传；`maxDepth: 1` 让子 agent 不能再往下派，多人协作由 Leader 串行拆成多次派发。
+结论一：派发目标是三个子角色 preset：`dev-developer`（所有写操作都走它，纯文档 / 纯脚本改动也一样）、`dev-reviewer`（只读结构评审）、`dev-tester`（独立验收）。`dev` 不能作为派发目标，漏传 `agent_preset` 时兜底落到 `dev-tester`，reviewer 必须显式传；`maxDepth: 1` 让子 agent 不能再往下派，多人协作由 Leader 串行拆成多次派发。
 
 结论二：卡片是 11 字段的上下文卡，直接作为 `subagent` 的 `prompt`，不落盘（只有同卡返工要引用上一版、会话中断需要恢复才写文件）；卡片自包含、不引用平台工具名，一次派发只装一个可独立验收的任务——两个不相关任务塞一张卡等于返工。卡片里不写按栈命令正文，门禁以仓库既有命令表指代，AC 写预期退出码与关键输出。
 
@@ -28,7 +28,7 @@
 - `skills/dev/dev-dispatch-contract/SKILL.md#2.2 切分任务规则` — 什么情况必须切分任务
 - `skills/dev/dev-dispatch-contract/SKILL.md#调度轨迹（一行，给外部系统读）` — 七字段轨迹行格式
 - `skills/dev/dev-dispatch-contract/SKILL.md#禁止项` — 派发红线（不写按栈命令正文、不点名验证手段、不塞多任务）
-- `cordis.patch.yml#insert[id=preset-dev-leader].config.plugins[id=tool-subagent].config.allowedAgentPresets` — 可派发的 preset 枚举
-- `cordis.patch.yml#insert[id=preset-dev-leader].config.plugins[id=tool-subagent].config.maxDepth` — 子 agent 不能再派
+- `cordis.patch.yml#insert[id=preset-dev].config.plugins[id=tool-subagent].config.allowedAgentPresets` — 可派发的 preset 枚举
+- `cordis.patch.yml#insert[id=preset-dev].config.plugins[id=tool-subagent].config.maxDepth` — 子 agent 不能再派
 - `tests/dispatch-tuning.spec.ts` — 轨迹七字段、能力目录、旧范式清零的机检
 - `tests/patch.spec.ts` — tool-subagent 配置与顶层覆盖一致的机检
