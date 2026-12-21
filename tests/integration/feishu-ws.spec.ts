@@ -55,13 +55,17 @@ function fakeMessenger(): ImCardMessenger & {
   }
 }
 
-/** 等条件成立（后台导入是异步的：真文件读 + SDK 假实现，轮询一小会儿；超时直接抛让用例红）。 */
-async function until(condition: () => boolean, attempts = 200): Promise<void> {
-  for (let index = 0; index < attempts; index += 1) {
+/**
+ * 等条件成立（后台导入是异步的：真文件读 + SDK 假实现，给**秒级**预算，不拿墙钟当断言）。
+ * 只是等一个事实成立（例如上传已发起）；超时直接抛让用例红。
+ */
+async function until(condition: () => boolean, budgetMs = 5000): Promise<void> {
+  const deadline = Date.now() + budgetMs
+  for (;;) {
     if (condition()) return
-    await new Promise((resolve) => setTimeout(resolve, 5))
+    if (Date.now() > deadline) throw new Error('等待条件超时（' + budgetMs + 'ms，测试注入）')
+    await new Promise((resolve) => setTimeout(resolve, 10))
   }
-  throw new Error('等待条件超时（测试注入）')
 }
 
 /** 一个可由测试控制何时完成的 promise（模拟卡住的导入）。 */
@@ -502,10 +506,9 @@ describe('文档导入（doc_folder_token / 每材料最多 2 次 / 失败回退
       output_content: '交付',
     })
 
-    // 第 1 轮：A 的后台导入卡住（gate 不 resolve），本轮照常结束并给两张都发卡
-    const startedAt = Date.now()
+    // 第 1 轮：A 的后台导入卡住（gate 不 resolve），本轮照常结束并给两张都发卡。
+    // 不看墙钟：若 tick 被导入挡住，await pollCards() 会一直挂着（用例直接红），能走到下一行就是证据。
     const tick1 = await booted.stack.pollCards()
-    expect(Date.now() - startedAt).toBeLessThan(2000)
     expect(tick1).toMatchObject({ sent: expect.arrayContaining([a.workitemId, created.id]) })
     expect(messenger.sent).toHaveLength(2)
     const cardA = messenger.sent.find((entry) => entry.body.includes('待验收的交付'))!
@@ -538,6 +541,61 @@ describe('文档导入（doc_folder_token / 每材料最多 2 次 / 失败回退
     gate.resolve({ file_token: 'ft_late' })
     await booted.stack.imDocLinks!.waitForImports()
     expect(booted.stack.imDocLinks!.pendingImports()).toBe(0)
+  })
+
+  it('导入期间关单：终态卡按文件名关单，后台成功后不再回写链接', async () => {
+    const ws = makeWorkspace()
+    workspaces.push(ws)
+    const gate = deferred<{ file_token: string }>()
+    const larkSdk = createFakeLarkSdk({
+      handlers: {
+        // 上传先挂着：导入在飞期间工单被通过 → 关单
+        uploadAll: () => gate.promise,
+      },
+    })
+    const messenger = fakeMessenger()
+    const booted = await bootWithIm({
+      root: ws.root,
+      imOptions: { docFolderToken: 'fld_fake' },
+      messenger,
+      larkSdk,
+    })
+    const { workitemId } = await seedInReview(booted, { outputPath: 'outputs/report.md' })
+
+    // 第 1 轮：卡按文件名发出去；导入在后台挂着（在飞）
+    await booted.stack.pollCards()
+    expect(messenger.sent).toHaveLength(1)
+    expect(messenger.sent[0]!.body).toContain('1. 交付说明')
+    expect(messenger.sent[0]!.body).not.toContain('](')
+    await until(() => larkSdk.client.calls.uploads.length === 1)
+    expect(booted.stack.imDocLinks!.pendingImports()).toBe(1)
+
+    // 导入还没完，工单被通过 → 离审 → 下一轮关单（按文件名关）
+    const messageId = listImCards(booted.stack.db)[0]!.message_id
+    const approved = await booted.stack.cardActionHandler!.handle({
+      messageId,
+      chatId: CHAT,
+      openId: 'ou_reviewer_1',
+      action: 'approve',
+    })
+    expect(approved).toEqual({ type: 'success', content: '已通过' })
+    const closedTick = await booted.stack.pollCards()
+    expect(closedTick).toMatchObject({ closed: [workitemId] })
+    expect(messenger.patched).toHaveLength(1)
+    expect(messenger.patched[0]!.messageId).toBe(messageId)
+    expect(messenger.patched[0]!.body).toContain('处理结果：已处理')
+    expect(messenger.patched[0]!.body).toContain('1. 交付说明')
+    expect(messenger.patched[0]!.body).not.toContain('](')
+    expect(listImCards(booted.stack.db)[0]!.closed_at).not.toBeNull()
+
+    // 放行后台导入：成功后只更新缓存，已关单的卡不再 patch（不回写链接）
+    gate.resolve({ file_token: 'ft_late' })
+    await booted.stack.imDocLinks!.waitForImports()
+    expect(booted.stack.imDocLinks!.pendingImports()).toBe(0)
+    const afterTick = await booted.stack.pollCards()
+    expect(afterTick).toMatchObject({ sent: [], patched: [], closed: [] })
+    expect(messenger.patched).toHaveLength(1)
+    expect(messenger.patched[0]!.body).not.toContain('](')
   })
 
   it('同一材料最多 2 次：导入失败两次后第 3 轮不再请求，卡片回退文件名', async () => {

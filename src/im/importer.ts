@@ -89,11 +89,18 @@ function failure(action: string, path: string, detail: string): FeishuImportErro
   return new FeishuImportError(TAG + ' ' + action + ' 失败（' + path + '）：' + detail)
 }
 
-/** 正整数选项的校验：缺省取默认值，非法就抛可读错。 */
-function positiveInt(value: number | undefined, fallback: number, name: string): number {
+/** 正整数选项的校验（带单位说明）：缺省取默认值，非法就抛可读错。 */
+function positiveInt(
+  value: number | undefined,
+  fallback: number,
+  name: string,
+  unit: '毫秒' | '字节',
+): number {
   const resolved = value ?? fallback
   if (!Number.isSafeInteger(resolved) || resolved <= 0) {
-    throw new FeishuImportError(TAG + ' ' + name + ' 必须是正整数，收到 ' + JSON.stringify(resolved))
+    throw new FeishuImportError(
+      TAG + ' ' + name + ' 必须是正整数（' + unit + '），收到 ' + JSON.stringify(resolved),
+    )
   }
   return resolved
 }
@@ -121,17 +128,24 @@ export function createDocImporter(options: DocImporterOptions): DocImporter {
         ' 缺少 doc_folder_token：文档导入不可用，卡片产物链接回退文件名（要链接请配 im.doc_folder_token）',
     )
   }
-  const timeoutMs = positiveInt(options.timeoutMs, DEFAULT_FEISHU_TIMEOUT_MS, 'timeoutMs')
+  const timeoutMs = positiveInt(options.timeoutMs, DEFAULT_FEISHU_TIMEOUT_MS, 'timeoutMs', '毫秒')
   const pollIntervalMs = positiveInt(
     options.pollIntervalMs,
     DEFAULT_IMPORT_POLL_INTERVAL_MS,
     'pollIntervalMs',
+    '毫秒',
   )
-  const waitTimeoutMs = positiveInt(options.waitTimeoutMs, DEFAULT_IMPORT_WAIT_TIMEOUT_MS, 'waitTimeoutMs')
+  const waitTimeoutMs = positiveInt(
+    options.waitTimeoutMs,
+    DEFAULT_IMPORT_WAIT_TIMEOUT_MS,
+    'waitTimeoutMs',
+    '毫秒',
+  )
   const maxUploadBytes = positiveInt(
     options.maxUploadBytes,
     DEFAULT_DOC_IMPORT_MAX_BYTES,
     'maxUploadBytes',
+    '字节',
   )
   const now = options.now ?? Date.now
   const sleep =
