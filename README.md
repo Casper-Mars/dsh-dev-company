@@ -17,7 +17,7 @@ dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一�
 
 - 默认 preset：`cto`。
 - 每个 preset 自带上下文压缩组（`compaction-basic` / `command-compact` / `tool-result-pruner`）。
-- `dev-domain` 宿主插件做两件事：把 dev 角色会话的权限预设切到 `danger-full-access`（它派生的子会话由 dsh 继承同一权限，不是只给子会话只读）；以及在插件激活处把工单链路（store / runtime / 调度器 / 审核决定器 / 飞书卡片轮询 / Web 数据通道）各装一个实例。
+- `dev-domain` 宿主插件做两件事：把 dev 角色会话的权限预设切到 `danger-full-access`（它派生的子会话由 dsh 继承同一权限，不是只给子会话只读）；以及在插件激活处把工单链路（store / runtime / 调度器 / 审核决定器 / 飞书卡片轮询 / Web 数据通道）各装一个实例，并把六个 `workitem_*` 工具注册给 agent（`ctx.tools`）——否则 agent 拿不到工具，工单会一直续租停在 `working`。
 - 各 preset 的 persona 与 Skill 由对应的 assets 子路径插件在 preset scope 注册（`assets/cto`、`assets/pm`、`assets/uiux`、`assets/dev-*`）。
 
 ## 配置（`dev-domain` 的 patch 行）
@@ -34,11 +34,11 @@ dsh 的研发公司角色包：把 CTO、PM、Dev、UI/UX 四个角色合成一�
       pm: pm
       uiux: uiux
       dev: dev-leader
-    lease_ttl: 60s          # 认领租约时长（带单位字符串或毫秒整数）
+    lease_ttl: 60s          # 认领租约时长（**必须带单位**：ms / s / m / h；裸数字一律拒）
     max_attempts: 3         # 每张工单的尝试上限
     files_dir: .dev-company/files          # 文件根目录（相对工作区根）
     store_path: .dev-company/dev-company.sqlite   # 本地库（相对工作区根，或 :memory:）
-    tick_interval: 30s      # 调度 tick 周期（只挂一个定时器）
+    tick_interval: 30s      # 调度 tick 周期（只挂一个定时器；同样必须带单位）
     im:                     # 飞书评审卡片；enabled=false 时不建客户端 / 轮询器 / 回调
       enabled: false
       app_id: ""

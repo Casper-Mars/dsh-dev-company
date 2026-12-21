@@ -56,8 +56,13 @@ declare module '@deepseek-ai/cordis' {
 /** 生成的客户端命名空间：`ctx.remote.devCompany.<method>()`。 */
 export const DEV_COMPANY_REMOTE_NAMESPACE = 'devCompany'
 
-/** Cordis 服务 key（与 `ctx.devCompanyRemote` 同名；namespace 默认取它，这里显式写成 `devCompany`）。 */
-export const DEV_COMPANY_SERVICE_KEY = 'devCompanyRemote'
+/**
+ * Cordis 服务 key（与 `ctx.devCompanyRemote` 同名；namespace 默认取它，这里显式写成 `devCompany`）。
+ *
+ * 名字与接线栈的 `DEV_COMPANY_STACK_KEY`（`devCompany`，`src/wiring.ts`）区分开：一个是数据通道的
+ * Remote 服务，一个是整条链路的接线栈，别混成同一个服务。
+ */
+export const DEV_COMPANY_REMOTE_KEY = 'devCompanyRemote'
 
 /** 领域错误码 → Remote 失败码的前缀（避免与宿主别的包的失败码撞）。 */
 const REMOTE_ERROR_PREFIX = 'dev-company/'

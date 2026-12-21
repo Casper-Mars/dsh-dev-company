@@ -164,8 +164,11 @@ describe('宿主插件 dev-domain 权限切换', () => {
    * 起宿主插件（带一份**最小** config：内存库，不开定时器 / 不落文件）并在用例结束时拆掉接线栈。
    * 不传 config 会走默认的 store 路径（工作区下的 `.dev-company/`），单测不该在仓里落文件。
    */
-  function applyHostInTest(ctx: FakeCtx): () => Promise<void> {
-    applyHost(ctx as never, {
+  async function applyHostInTest(ctx: FakeCtx): Promise<() => Promise<void>> {
+    // `workspace_root` 显式给（不去等宿主 workspaceRegistry——这组用例的 ctx 是替身，没有那个服务）；
+    // apply 返回 Promise（要等 workspaceRegistry 才解析工作区根），这里 await 到栈装好为止
+    await applyHost(ctx as never, {
+      workspace_root: process.cwd(),
       store_path: ':memory:',
       files_dir: '.dev-company/files',
       im: { enabled: false },
@@ -189,13 +192,21 @@ describe('宿主插件 dev-domain 权限切换', () => {
       current: () => 'workspace-write',
       set: (session: unknown, name: string) => switched.push({ session, name }),
     }
-    const ctx = new FakeCtx({ agents, permissionPresets })
-    return { ctx, agent, switched, permissionPresets }
+    // 工具注册表也给上（接线会往 ctx.tools 注册六个工单工具；缺了只 warn，这里不想多一条噪音）
+    const registered: string[] = []
+    const tools = {
+      register: (definition: { name: string }) => {
+        registered.push(definition.name)
+        return () => {}
+      },
+    }
+    const ctx = new FakeCtx({ agents, permissionPresets, tools })
+    return { ctx, agent, switched, permissionPresets, registered }
   }
 
   it('dev preset 根会话切到 danger-full-access', async () => {
     const { ctx, agent, switched, permissionPresets } = setup()
-    const dispose = applyHostInTest(ctx)
+    const dispose = await applyHostInTest(ctx)
     try {
       agent.session.header = { agentPreset: 'dev-leader' }
       agent.ctx = new FakeCtx({ agentPresets: { composedPreset: () => 'dev-leader' }, permissionPresets })
@@ -209,7 +220,7 @@ describe('宿主插件 dev-domain 权限切换', () => {
 
   it('非 dev preset（cto）不切权限', async () => {
     const { ctx, agent, switched, permissionPresets } = setup()
-    const dispose = applyHostInTest(ctx)
+    const dispose = await applyHostInTest(ctx)
     try {
       agent.session.header = { agentPreset: 'cto' }
       agent.ctx = new FakeCtx({ agentPresets: { composedPreset: () => 'cto' }, permissionPresets })
@@ -222,7 +233,7 @@ describe('宿主插件 dev-domain 权限切换', () => {
 
   it('子 agent（subagentDepth > 0）不由本插件切权限（继承由平台处理）', async () => {
     const { ctx, agent, switched } = setup()
-    const dispose = applyHostInTest(ctx)
+    const dispose = await applyHostInTest(ctx)
     try {
       agent.session.header = { agentPreset: 'dev-leader' }
       agent.options = { subagentDepth: 1 }

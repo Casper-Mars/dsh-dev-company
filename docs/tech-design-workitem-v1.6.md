@@ -249,12 +249,15 @@ stateDiagram-v2
 
 - 配置键 / 默认值 / 单位 / 错误形状方案原本没写死，**由 dev09 落地时定下（本卡定，非人工拍板；实测落点 `src/config.ts` 与 `cordis.patch.yml` 的 `dev-domain.config`）**：
   - 键名照上面 YAML（`rolePreset` / `lease_ttl` / `max_attempts` / `im` 七个字段），另加四个接线必需键：`files_dir`（默认 `.dev-company/files`）、`store_path`（默认 `.dev-company/dev-company.sqlite`，允许 `:memory:`）、`tick_interval`（调度 tick 周期，默认 30s）、`workspace_root`（缺省由接线层探：配置 → 宿主 `workspaceRegistry` → `process.cwd()`）；`files_dir` / `store_path` 的相对路径相对工作区根；
-  - 单位：`lease_ttl` / `tick_interval` / `im.poll_interval` 收带单位字符串（`ms` / `s` / `m` / `h`）或正整数毫秒，**不带单位的纯数字串一律拒**（`lease_ttl: 60` 读不出是毫秒还是秒）；`lease_ttl` 上界与 runtime 的 `MAX_LEASE_TTL_MS`（24h）同源；
+  - 单位：`lease_ttl` / `tick_interval` / `im.poll_interval` **只收带单位的字符串**（`ms` / `s` / `m` / `h`）；**裸数字与无单位串一律拒**（`lease_ttl: 60` 读不出是 60 毫秒还是 60 秒，按毫秒放过会变成 60ms → 回收风暴 → attempt 猛涨 → 提前落 failed 且没有报错）；报错写明「必须带单位，例如 "60s"」；内部默认值与换算是毫秒数字，与用户配置入口分开。`lease_ttl` 上界与 runtime 的 `MAX_LEASE_TTL_MS`（24h）同源；
   - 默认值：`rolePreset` = cto / pm / uiux / dev → cto / pm / uiux / dev-leader；`lease_ttl` 60s；`max_attempts` 3；`im.enabled` false、`im.poll_interval` 30s、`im.max_cards` 10；每个字段缺省都取默认值，整段 `config` 不写也照跑；
   - 校验错误形状：`DevCompanyConfigError.problems` 逐条「字段：哪里不对（收到什么）」，未知键、`im.enabled=true` 却缺 `app_id` / `app_secret` / `allowed_chat_ids` 都算错；宿主**只 warn 一行**（`[dsh-dev-company/config]` 前缀）且 WorkItem 接线不启用，权限切换照常——不静默跳过，也不让宿主启动即崩；
   - 验证入口形态：`pnpm verify`（`scripts/verify.mjs`）一条命令串六段门禁并打结果清单；跨卡集成用例在 `tests/integration/`。
 - 沿用 echuan 的边界：卡片 30KB 上限；每材料最多 2 次文档导入；指纹驱动更新（不变不重发）；离开 `in_review` 才关单。
 - 只对审核发卡片；`to = human` 的待办在 Web 收件箱，不额外发飞书卡片。
+- **遗留登记（dev09 装配时确认未做，随本方案走）**：
+  - **飞书 Webhook 路由接线**：宿主对插件**公开**了 `ctx.webServer.register({ kind: 'exact' | 'prefix', path, handler | resource })`（`@deepseek-ai/dsh-host-webserver`，官方 web 组合里已挂它），所以这不是「没有 seam」而是「本卡没接」——`dev09` 只交出出站客户端（`src/im/feishu.ts`，自带超时）与回调处理器（`createCardActionHandler`，挂在 `ctx.devCompany.cardActionHandler` 上），集成用例以 mock 方式覆盖「回调 → 审核决定 → 唤醒」；**路由注册 + 飞书事件解析归下一卡**；
+  - **文档导入**（`doc_folder_token` / 每材料最多 2 次）：`im` 段只留配置位（`doc_folder_token` 会被解析、校验，但还没接导入逻辑）；归下一卡。
 
 ### 5.3 人身份
 
@@ -296,7 +299,7 @@ stateDiagram-v2
 1. **M0**：`workitems` / `workitem_deps` + `workitem_create / list / get / update / submit` + 调度 + 租约 + 会话唤醒。
 2. **M1**：`in_review` + `gate_decisions` + 飞书审核卡片（通过 / 驳回）+ 唤醒。
 3. **M2**：Product / Project 字段、工具与页面接上；Web 页面（产品 / 项目 / 看板 / WorkItem 详情 / 收件箱）。
-4. **M3**：配置（`rolePreset` / `lease_ttl` / `im`）与文件本地存储接线。
+4. **M3**：配置（`rolePreset` / `lease_ttl` / `max_attempts` / `im`）与宿主侧装配（一个 runtime / 调度器 / 审核决定器 / 卡片轮询 / Typert 服务；**六个 `workitem_*` 工具挂到 `ctx.tools`**，否则 agent 拿不到工具会一直续租停在 `working`）+ 文件本地存储；**本段遗留**：飞书 Webhook 路由接线与文档导入（见 §5.2 的遗留登记，归下一卡）。
 
 ## 已确认
 

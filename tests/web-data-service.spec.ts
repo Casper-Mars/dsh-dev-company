@@ -42,7 +42,7 @@ import {
 } from '../src/web/data-service.js'
 import {
   DEV_COMPANY_REMOTE_NAMESPACE,
-  DEV_COMPANY_SERVICE_KEY,
+  DEV_COMPANY_REMOTE_KEY,
   DevCompanyRemoteService,
 } from '../src/web/typert-service.js'
 
@@ -472,7 +472,7 @@ async function mountRemoteService(
 describe('Typert Remote 服务（typert-service.ts）', () => {
   it('构造绑定：服务 key devCompanyRemote、namespace devCompany；十六个 @Remote 方法标注齐全', async () => {
     const { service } = await mountRemoteService()
-    expect(service.typertRemote.serviceKey).toBe(DEV_COMPANY_SERVICE_KEY)
+    expect(service.typertRemote.serviceKey).toBe(DEV_COMPANY_REMOTE_KEY)
     expect(service.typertRemote.serviceKey).toBe('devCompanyRemote')
     expect(service.typertRemote.namespace).toBe(DEV_COMPANY_REMOTE_NAMESPACE)
     expect(service.typertRemote.namespace).toBe('devCompany')

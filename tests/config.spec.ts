@@ -48,16 +48,28 @@ function problemsOf(raw: unknown): readonly string[] | null {
 }
 
 describe('时长解析', () => {
-  it('带单位字符串与正整数毫秒都认，非法形态返回 undefined', () => {
+  it('只认带单位字符串；裸数字 / 无单位串 / 非时长文本一律 undefined', () => {
     expect(parseDurationMs('500ms')).toBe(500)
     expect(parseDurationMs('60s')).toBe(60_000)
     expect(parseDurationMs('2m')).toBe(120_000)
     expect(parseDurationMs('1h')).toBe(3_600_000)
-    expect(parseDurationMs(1500)).toBe(1500)
-    // 无单位的纯数字串 / 0 / 负数 / 非时长文本一律不认（读不出是毫秒还是秒，宁可报错）
+    // 裸数字一律不认：`lease_ttl: 60` 读不出是 60 毫秒还是 60 秒，按毫秒放过会 60ms 回收风暴
+    expect(parseDurationMs(1500), '裸数字 1500 必须被拒').toBeUndefined()
+    expect(parseDurationMs(60)).toBeUndefined()
+    // 无单位的纯数字串 / 0 / 负数 / 非时长文本同样不认
     for (const value of ['60', 'abc', '', 0, -1, 1.5, null, undefined, {}, '60 s', 's']) {
       expect(parseDurationMs(value), JSON.stringify(value)).toBeUndefined()
     }
+  })
+
+  it('lease_ttl 写裸数字（60）被拒并给可读错：必须带单位；写成 "60s" 才通', () => {
+    const problems = problemsOf({ lease_ttl: 60 })
+    expect(problems).toHaveLength(1)
+    expect((problems as readonly string[])[0]).toContain('lease_ttl')
+    expect((problems as readonly string[])[0]).toContain('必须带单位')
+    expect((problems as readonly string[])[0]).toContain('收到 60')
+    // 同一份配置换成带单位字符串就通过，换算成 60000ms（不是 60ms）
+    expect(parseDevCompanyConfig({ lease_ttl: '60s' }, '/w').leaseTtlMs).toBe(60_000)
   })
 })
 
@@ -126,7 +138,7 @@ describe('默认值', () => {
 describe('可读校验错误（不静默跳过）', () => {
   it('错的地方逐条列出来，每条都带字段名与收到的值', () => {
     const problems = problemsOf({
-      lease_ttl: '60',
+      lease_ttl: 60,
       max_attempts: 0,
       tick_interval: '10ms',
       files_dir: '',
@@ -141,17 +153,17 @@ describe('可读校验错误（不静默跳过）', () => {
     })
     expect(problems).not.toBeNull()
     const text = (problems as readonly string[]).join('\n')
-    expect(text).toMatch(/lease_ttl：应为时长/)
+    expect(text).toMatch(/lease_ttl：必须带单位/)
     expect(text).toMatch(/max_attempts：应为正整数/)
     expect(text).toMatch(/tick_interval：不能小于/)
     expect(text).toMatch(/files_dir：不能是空字符串/)
     expect(text).toMatch(/im\.app_id：im\.enabled=true 时必填/)
     expect(text).toMatch(/im\.app_secret：im\.enabled=true 时必填/)
     expect(text).toMatch(/im\.allowed_chat_ids：im\.enabled=true 时至少要有一个群 id/)
-    expect(text).toMatch(/im\.poll_interval：应为时长/)
+    expect(text).toMatch(/im\.poll_interval：必须带单位/)
     expect(text).toMatch(/im\.max_cards：应为正整数/)
-    // 收到的值要能看见（"60" / 0 / soon），否则排障得回去翻配置
-    expect(text).toContain('"60"')
+    // 收到的值要能看见（60 / 0 / "soon"），否则排障得回去翻配置
+    expect(text).toContain('收到 60')
     expect(text).toContain('"soon"')
   })
 
@@ -163,19 +175,46 @@ describe('可读校验错误（不静默跳过）', () => {
   })
 
   it('lease_ttl 上界与 runtime 同源（> 24h 报错，不等到建 runtime 才炸）', () => {
-    expect(problemsOf({ lease_ttl: MAX_LEASE_TTL_MS + 1 }))?.toEqual([
+    expect(problemsOf({ lease_ttl: (MAX_LEASE_TTL_MS + 1) / 1000 + 's' }))?.toEqual([
       expect.stringMatching(/lease_ttl：不能大于/),
     ])
-    expect(parseDevCompanyConfig({ lease_ttl: MAX_LEASE_TTL_MS }, '/w').leaseTtlMs).toBe(MAX_LEASE_TTL_MS)
+    expect(parseDevCompanyConfig({ lease_ttl: MAX_LEASE_TTL_MS / 1000 + 's' }, '/w').leaseTtlMs).toBe(
+      MAX_LEASE_TTL_MS,
+    )
     expect(MIN_TICK_INTERVAL_MS).toBeLessThanOrEqual(DEFAULT_TICK_INTERVAL_MS)
   })
 
-  it('config 不是对象时报一条可读错（不是 TypeError 栈）', () => {
+  it('config 不是对象时报一条可读错（不是 TypeError 栈），且只报类型不回显值', () => {
     for (const raw of [42, 'x', [], true]) {
       const problems = problemsOf(raw)
       expect(problems, JSON.stringify(raw)).not.toBeNull()
-      expect((problems as readonly string[])[0]).toMatch(/config：应为对象/)
+      const first = (problems as readonly string[])[0] as string
+      expect(first).toMatch(/config：应为对象/)
+      expect(first).toContain('类型')
+      // 值不回显：整段 config 给错形状是宿主的事，把值打进日志没意义
+      expect(first).toContain('值不回显')
     }
+  })
+
+  it('app_secret 报错只报类型不报值（凭据不进日志）', () => {
+    const problems = problemsOf({ im: { enabled: true, app_id: 'cli_x', app_secret: 123456, allowed_chat_ids: ['oc_1'] } })
+    const text = (problems ?? []).join('\n')
+    expect(text).toMatch(/im\.app_secret：应为字符串/)
+    expect(text).toContain('值不回显')
+    expect(text, '凭据的值不该出现在报错里').not.toContain('123456')
+    // 对照：非凭据字段仍带收到的值（排障要看得出填了什么）
+    const other = problemsOf({ im: { enabled: true, app_id: 42, app_secret: 's', allowed_chat_ids: ['oc_1'] } })
+    expect((other ?? []).join('\n')).toMatch(/im\.app_id：应为字符串，收到 42/)
+  })
+
+  it('相对路径用 node:path 归一：\`..\` 段被消掉，不会原样带进落盘路径', () => {
+    const resolved = parseDevCompanyConfig(
+      { workspace_root: '/workspace/w', files_dir: 'data/../files', store_path: './state/../store/db.sqlite' },
+      '/tmp/ignored',
+    )
+    expect(resolved.workspaceRoot).toBe('/workspace/w')
+    expect(resolved.filesDir).toBe('/workspace/w/files')
+    expect(resolved.storePath).toBe('/workspace/w/store/db.sqlite')
   })
 
   it('错误对象带 problems 数组，message 以配置前缀开头并逐条列出', () => {

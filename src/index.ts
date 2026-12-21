@@ -22,16 +22,26 @@ export {
   type ResolvedImConfig,
 } from './config.js'
 export {
-  DEV_COMPANY_SERVICE_KEY,
+  DEV_COMPANY_STACK_KEY,
+  DISPOSE_SETTLE_TIMEOUT_MS,
   WAKE_TIMEOUT_MS,
   WIRING_TAG,
+  WORKSPACE_WAIT_MS,
   activeWiring,
   createDevCompanyWiring,
   resolveWorkspaceRoot,
   wireDevCompany,
   type DevCompanyStack,
   type DevCompanyWiringOptions,
+  type WireDevCompanyOptions,
+  type WorkspaceRootProbe,
 } from './wiring.js'
+export {
+  AGENT_ACTOR_PREFIX,
+  WORKITEM_TOOL_NAMES,
+  createWorkitemToolDefinitions,
+  currentToolActor,
+} from './tools/agent-tools.js'
 export { CTO_DOMAIN, type CTODomain, type CTOSkill } from './roles/cto/domain.js'
 export { CTO_PERSONA } from './roles/cto/persona.js'
 export { PM_DOMAIN, type PMDomain, type PMSkill } from './roles/pm/domain.js'

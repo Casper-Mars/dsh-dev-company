@@ -10,7 +10,7 @@
 #
 # dev-domain 的 config 就是 WorkItem 链路的配置（方案 §5.2，schema 与校验在 src/config.ts）：
 #   rolePreset       to（角色）→ preset；缺项的角色不派发
-#   lease_ttl        lease 时长（带单位字符串或毫秒整数），默认 60s
+#   lease_ttl        lease 时长（**必须带单位**：ms / s / m / h；裸数字一律拒），默认 60s
 #   max_attempts     每张工单的尝试上限，默认 3
 #   files_dir        文件根目录（相对工作区根），默认 .dev-company/files
 #   store_path       store 库文件（相对工作区根，或 :memory:），默认 .dev-company/dev-company.sqlite

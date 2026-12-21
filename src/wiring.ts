@@ -76,8 +76,15 @@ import {
   type WorkitemRuntime,
 } from './runtime/workitem-runtime.js'
 import { openStoreAndMigrate } from './store/migrate.js'
+import {
+  createWorkitemToolDefinitions,
+  currentToolActor,
+  WORKITEM_TOOL_NAMES,
+  type AgentToolDefinition,
+} from './tools/agent-tools.js'
 import { readProject } from './tools/product-project-rows.js'
 import { WEB_ACTOR } from './web/data-service.js'
+import type { DevCompanyDataServiceDeps } from './web/data-service.js'
 import { DevCompanyRemoteService } from './web/typert-service.js'
 
 /** 日志前缀。 */
@@ -90,8 +97,13 @@ export const WAKE_TIMEOUT_MS = 3000
 export const DISPOSE_SETTLE_TIMEOUT_MS = 1000
 
 
-/** 接线层提供的 Cordis 服务名（`ctx.get('devCompany')` 拿到的就是这份栈）。 */
-export const DEV_COMPANY_SERVICE_KEY = 'devCompany'
+/**
+ * 接线栈的 Cordis 服务名（`ctx.get('devCompany')` 拿到的就是这份栈）。
+ *
+ * 与 `src/web/typert-service.ts` 的 `DEV_COMPANY_REMOTE_KEY`（`devCompanyRemote`，数据通道那份）
+ * 不是一件事：两个常量名区分开，免得把「栈」和「Remote 服务」当成同一个服务。
+ */
+export const DEV_COMPANY_STACK_KEY = 'devCompany'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -126,7 +138,9 @@ export interface DevCompanyStack {
   readonly imPoller: ReviewCardPoller | undefined
   /** 卡片回调处理器；`im.enabled=false` 时是 `undefined`。 */
   readonly cardActionHandler: CardActionHandler | undefined
-  /** 手动打一轮调度 tick（定时器之外的自测 / 验收入口），跑完等触发轮次结束。 */
+  /** 已注册到 `ctx.tools` 的 agent 工具名（`ctx.tools` 不可用时是空数组，接线会 warn）。 */
+  readonly registeredTools: readonly string[]
+  /** 手动打一轮调度 tick（定时器之外的验收入口），跑完等触发轮次结束。 */
   tick(): Promise<void>
   /** 手动打一轮卡片轮询；没有轮询器时返回 `undefined`。 */
   pollCards(): Promise<unknown>
@@ -180,38 +194,111 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-/** 工作区根：显式配置 → 宿主 `workspaceRegistry`（同步可读时取会话数最多的那个）→ 进程目录。 */
-export function resolveWorkspaceRoot(ctx: unknown, rawConfig: unknown): string {
+/** `ctx.workspaceRegistry` 的最小结构替身（`list()` 可能同步也可能异步，两者都等）。 */
+interface WorkspaceRegistryLike {
+  list(): unknown
+}
+
+/** 探测结果：为什么用了这个根（写进 warn / info，排障时看得出是哪条分支）。 */
+export interface WorkspaceRootProbe {
+  /** 用的根（`resolve` 过的绝对路径）。 */
+  readonly root: string
+  /** 来源：配置写入 / 宿主工作区表 / 进程目录回落。 */
+  readonly source: 'config' | 'registry' | 'fallback'
+  /** 回落或异常时的说明（已含「服务在不在 / list 结果 / 异常原文」）；正常时是空串。 */
+  readonly detail: string
+}
+
+/** 等 host `workspaceRegistry` 就绪的预算（毫秒）：服务可能晚于本插件激活（`dsh-workspace` 的 init 是异步的）。 */
+export const WORKSPACE_WAIT_MS = 2000
+
+/** 把探测到的服务读成 `workspaceRegistry` 的最小形状（形状不对就是 `undefined`）。 */
+function asWorkspaceRegistry(service: unknown): WorkspaceRegistryLike | undefined {
+  if (!isObject(service)) return undefined
+  const candidate = service as Partial<WorkspaceRegistryLike>
+  return typeof candidate.list === 'function' ? (candidate as WorkspaceRegistryLike) : undefined
+}
+
+/** 取「已激活」的 `workspaceRegistry`（strict：未初始化的实例不算，避免拿半成品实例探出错误的根）。 */
+function activeWorkspaceRegistry(ctx: Context): WorkspaceRegistryLike | undefined {
+  return asWorkspaceRegistry(ctx.get('workspaceRegistry', true))
+}
+
+/**
+ * 工作区根：**先等 `workspaceRegistry` 就绪**（可选注入，不写进宿主插件的 `inject`——缺这个服务的
+ * profile 也要能接线、权限切换照常），再取会话数最多的那个工作区；等不到 / 读不出就回落 `process.cwd()`。
+ *
+ * 为什么要等：`dsh-workspace` 的初始化是异步的，`dev-domain` 只 inject `agents`。激活时直接
+ * `peekService` 会拿到未初始化实例，`list()` 抛错被吞掉就静默回落进程目录——`store_path` /
+ * `files_dir` / 新会话 cwd 三处落点就随激活顺序漂移。这里改成：
+ * - 已激活 → 直接用；
+ * - 未激活 → `ctx.inject(['workspaceRegistry'], ...)` 等它（最多 `WORKSPACE_WAIT_MS`）；
+ * - 等不到 / `list()` 抛错 / 列表为空 / 所有工作区都没有会话 → **warn 一行带探测结果**，回落进程目录。
+ *
+ * @param ctx 宿主 Context（带 `get` / `inject` 的真 Cordis Context）。
+ * @param rawConfig `dev-domain` 的 config（`workspace_root` 显式写了就不用探测）。
+ * @param options `waitMs` 等服务的预算（单测注入小值）、`warn` 记录回落原因。
+ * @returns 探测结果（根 + 来源 + 说明）。
+ */
+export async function resolveWorkspaceRoot(
+  ctx: Context,
+  rawConfig: unknown,
+  options: { waitMs?: number; warn?: (message: string) => void } = {},
+): Promise<WorkspaceRootProbe> {
   const raw = isObject(rawConfig) ? rawConfig : {}
   const declared = typeof raw.workspace_root === 'string' ? raw.workspace_root.trim() : ''
-  if (declared !== '') return resolve(declared)
-  if (ctx !== null && ctx !== undefined) {
-    const registry = peekService(ctx as Context, 'workspaceRegistry') as
-      | { list?: () => unknown }
-      | undefined
-    if (registry !== undefined && registry !== null && typeof registry.list === 'function') {
-      try {
-        const listed = registry.list()
-        // 只有同步给出数组时才用（异步列表不在启动路径上 await）；否则回落进程目录
-        if (Array.isArray(listed)) {
-          const candidates = listed.filter(
-            (item): item is { path: string; sessionIds?: readonly unknown[] } =>
-              isObject(item) && typeof item.path === 'string' && item.path.trim() !== '',
-          )
-          if (candidates.length > 0) {
-            const counts = candidates.map((item) =>
-              Array.isArray(item.sessionIds) ? item.sessionIds.length : 0,
-            )
-            const max = Math.max(...counts)
-            if (max > 0) return resolve(candidates[counts.indexOf(max)]!.path)
-          }
-        }
-      } catch {
-        // 探测失败按没配处理，回落进程目录
-      }
-    }
+  if (declared !== '') return { root: resolve(declared), source: 'config', detail: '' }
+
+  const warn = options.warn ?? ((): void => {})
+  const waitMs = options.waitMs ?? WORKSPACE_WAIT_MS
+  const fallback = (detail: string): WorkspaceRootProbe => {
+    warn(WIRING_TAG + ' 工作区根回落到进程目录 ' + process.cwd() + '：' + detail)
+    return { root: process.cwd(), source: 'fallback', detail }
   }
-  return process.cwd()
+
+  let registry = activeWorkspaceRegistry(ctx)
+  if (registry === undefined) {
+    // 未激活：可选注入等它（调用方没写进 inject，缺这个服务的 profile 不会因此不激活）
+    const arrived = new Promise<WorkspaceRegistryLike | undefined>((resolveArrived) => {
+      const fiber = ctx.inject(['workspaceRegistry'], () => {
+        // 回调里先读「已激活」的（strict）；读不到再退一步读服务本身（注入刚触发时的竞态）
+        resolveArrived(activeWorkspaceRegistry(ctx) ?? asWorkspaceRegistry(peekService(ctx, 'workspaceRegistry')))
+      })
+      void fiber
+    })
+    const TIMEOUT = Symbol('workspaceRegistry-timeout')
+    const raced = await Promise.race([arrived, delay(waitMs).then(() => TIMEOUT)])
+    if (raced === TIMEOUT) {
+      const pending = peekService(ctx, 'workspaceRegistry')
+      return fallback(
+        'ctx.workspaceRegistry 在 ' + waitMs + 'ms 内没有就绪（服务' +
+          (pending === undefined || pending === null ? '始终不存在（profile 里没有 dsh-workspace？）' : '已注册但初始化未完成') +
+          '）',
+      )
+    }
+    registry = raced as WorkspaceRegistryLike | undefined
+  }
+  if (registry === undefined) return fallback('ctx.workspaceRegistry 不可用（inject 回调里读不到服务）')
+
+  let listed: unknown
+  try {
+    listed = await registry.list()
+  } catch (error) {
+    return fallback('workspaceRegistry.list() 抛错：' + messageOf(error))
+  }
+  const candidates = (Array.isArray(listed) ? listed : []).filter(
+    (item): item is { path: string; sessionIds?: readonly unknown[] } =>
+      isObject(item) && typeof item.path === 'string' && item.path.trim() !== '',
+  )
+  if (candidates.length === 0) {
+    return fallback('workspaceRegistry 里没有可用工作区（list() 返回 ' + (Array.isArray(listed) ? '空数组' : typeof listed) + '）')
+  }
+  const counts = candidates.map((item) => (Array.isArray(item.sessionIds) ? item.sessionIds.length : 0))
+  const max = Math.max(...counts)
+  if (max === 0) {
+    return fallback('workspaceRegistry 里的工作区都没有会话记录（' + candidates.length + ' 个工作区，全是 0 会话）')
+  }
+  return { root: resolve(candidates[counts.indexOf(max)]!.path), source: 'registry', detail: '' }
 }
 
 /** 宿主服务的形状探测（缺失 / 形状不对就返回 `undefined`，调用方降级）。 */
@@ -248,6 +335,19 @@ function hostAgentDefaultModel(ctx: Context): EnsureAgentDefaultModelLike | unde
   return typeof candidate.currentSelection === 'function'
     ? (candidate as EnsureAgentDefaultModelLike)
     : undefined
+}
+
+/** `ctx.tools` 的最小形状（`@deepseek-ai/dsh-tools` 的 `ToolsService` 在宿主里提供；这里只用到 register）。 */
+interface HostToolsLike {
+  register(definition: AgentToolDefinition): () => void
+}
+
+/** 取宿主的工具注册表（缺失 → 调用方 warn 并降级，不阻断接线）。 */
+function hostTools(ctx: Context): HostToolsLike | undefined {
+  const service = peekService(ctx, 'tools')
+  if (!isObject(service)) return undefined
+  const candidate = service as Partial<HostToolsLike>
+  return typeof candidate.register === 'function' ? (candidate as HostToolsLike) : undefined
 }
 
 /** 把任意值读成工单行（只认顶层带 id / state / project_id 的形状；审核决定结果不是这种）。 */
@@ -312,367 +412,431 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
   if (config.storePath !== ':memory:') mkdirSync(dirname(config.storePath), { recursive: true })
   const db = openStoreAndMigrate(config.storePath)
 
-  // 2) 会话 live 探针：`agents.get(<project>--<preset>)` 命中即 live（与 ensureSession 同一出口）
-  const agentsPort: EnsureAgentsLike = {
-    get: (id) => hostAgents(ctx)?.get(id) ?? undefined,
-    create: (createOptions) => {
-      const service = hostAgents(ctx)
-      if (service === undefined) {
-        return Promise.reject(new Error('ctx.agents 不可用：无法新建会话'))
-      }
-      return service.create(createOptions)
-    },
-    resume: (resumeOptions) => {
-      const service = hostAgents(ctx)
-      if (service === undefined) {
-        return Promise.reject(new Error('ctx.agents 不可用：无法恢复会话'))
-      }
-      return service.resume(resumeOptions)
-    },
-  }
-  const isSessionLive = createSessionLiveProbe({ agents: agentsPort, rolePreset: config.rolePreset })
-
-  // 3) 唯一一个 runtime：lease_ttl / max_attempts / isSessionLive 都从配置与宿主探针注入
-  const runtime = createWorkitemRuntime({
-    db,
-    from: WEB_ACTOR,
-    now,
-    leaseTtlMs: config.leaseTtlMs,
-    maxAttempts: config.maxAttempts,
-    isSessionLive,
-  })
-
-  // 4) 触发合并 + 五个钩子的统一入口（fire-and-forget；在飞的一轮之后最多再补一条）
-  let running: Promise<void> | null = null
-  let pending: PassRequest | null = null
-  let dispatcher: SessionDispatcher | undefined
-
-  const runPass = (request: PassRequest): Promise<DispatchPass> => {
-    const current = dispatcher
-    if (current === undefined) {
-      return Promise.reject(new Error('调度器还没建好（接线顺序错）'))
-    }
-    switch (request.kind) {
-      case 'created':
-        return current.onWorkitemCreated(request.workitemId)
-      case 'rejected':
-        return current.onReviewRejected(request.workitemId)
-      case 'startup':
-        return current.onHostStartup()
-      case 'tick':
-        return current.onTick()
-      case 'dependency':
-        return request.workitemId === undefined
-          ? current.onDependencyResolved()
-          : current.onDependencyResolved(request.workitemId)
-    }
-  }
-
-  let disposed = false
-  const requestPass = (request: PassRequest): void => {
-    // 拆卸之后（库已关）不再起新一轮：迟到的回调（唤醒钩子 / 定时器尾巴）只跳过，不制造噪音
-    if (disposed) return
-    if (running !== null) {
-      // 在飞的一轮没结束：只留一条待跑（触发合并），不排长队
-      pending = pending ?? request
-      return
-    }
-    const started = runPass(request)
-    const tracked: Promise<void> = started.then(
-      (pass) => {
-        if (pass.skipped.length > 0) {
-          info(
-            WIRING_TAG +
-              ' 派发轮（' +
-              pass.trigger +
-              '）派发 ' +
-              pass.dispatched.length +
-              ' 条，跳过 ' +
-              pass.skipped.length +
-              ' 条',
-          )
+  // 从第 2 步起整段包一层 try：中途抛错先把库关掉再抛（不留半开的连接）
+  const build = (): DevCompanyStack => {
+    // 2) 会话 live 探针：`agents.get(<project>--<preset>)` 命中即 live（与 ensureSession 同一出口）
+    const agentsPort: EnsureAgentsLike = {
+      get: (id) => hostAgents(ctx)?.get(id) ?? undefined,
+      create: (createOptions) => {
+        const service = hostAgents(ctx)
+        if (service === undefined) {
+          return Promise.reject(new Error('ctx.agents 不可用：无法新建会话'))
         }
+        return service.create(createOptions)
       },
-      (error) => {
-        warn(WIRING_TAG + ' 派发轮（' + request.kind + '）失败：' + messageOf(error))
+      resume: (resumeOptions) => {
+        const service = hostAgents(ctx)
+        if (service === undefined) {
+          return Promise.reject(new Error('ctx.agents 不可用：无法恢复会话'))
+        }
+        return service.resume(resumeOptions)
       },
-    )
-    tracked.finally(() => {
-      if (running === tracked) running = null
-      if (pending !== null) {
-        const next = pending
-        pending = null
-        requestPass(next)
-      }
+    }
+    const isSessionLive = createSessionLiveProbe({ agents: agentsPort, rolePreset: config.rolePreset })
+
+    // 3) 唯一一个 runtime：lease_ttl / max_attempts / isSessionLive 都从配置与宿主探针注入；
+    //    from 按次解析——agent 经工具面建工单时是 agent:<会话 id>，其余（Web / 无身份）是 human:web
+    const runtime = createWorkitemRuntime({
+      db,
+      from: (): string => currentToolActor() ?? WEB_ACTOR,
+      now,
+      leaseTtlMs: config.leaseTtlMs,
+      maxAttempts: config.maxAttempts,
+      isSessionLive,
     })
-    running = tracked
-  }
 
-  const settle = async (): Promise<void> => {
-    // 链上可能有「刚补的那一条」，所以循环等：`running` 换人了就继续等
-    for (;;) {
-      const current = running
-      if (current === null) {
-        if (pending === null) return
-        const next = pending
-        pending = null
-        requestPass(next)
-        continue
+    // 4) 触发合并 + 五个钩子的统一入口（fire-and-forget；在飞的一轮之后最多再补一条）
+    let running: Promise<void> | null = null
+    let pending: PassRequest | null = null
+    let dispatcher: SessionDispatcher | undefined
+
+    const runPass = (request: PassRequest): Promise<DispatchPass> => {
+      const current = dispatcher
+      if (current === undefined) {
+        return Promise.reject(new Error('调度器还没建好（接线顺序错）'))
       }
-      await current.catch(() => undefined)
-      if (running === current && pending === null) return
+      switch (request.kind) {
+        case 'created':
+          return current.onWorkitemCreated(request.workitemId)
+        case 'rejected':
+          return current.onReviewRejected(request.workitemId)
+        case 'startup':
+          return current.onHostStartup()
+        case 'tick':
+          return current.onTick()
+        case 'dependency':
+          return request.workitemId === undefined
+            ? current.onDependencyResolved()
+            : current.onDependencyResolved(request.workitemId)
+      }
     }
-  }
 
-  // 5) 写操作落库后的触发（Web 数据通道用自己的工具实例，所以拦在 runtime 的门面上）
-  const afterWrite = (result: unknown): void => {
-    const record = asWorkitemRecord(result)
-    if (record === null) return
-    if (record.state === 'queued') requestPass({ kind: 'created', workitemId: record.id })
-    else if (record.state === 'done' || record.state === 'cancelled') {
-      requestPass({ kind: 'dependency', workitemId: record.id })
+    let disposed = false
+    const requestPass = (request: PassRequest): void => {
+      // 拆卸之后（库已关）不再起新一轮：迟到的回调（唤醒钩子 / 定时器尾巴）只跳过，不制造噪音
+      if (disposed) return
+      if (running !== null) {
+        // 在飞的一轮没结束：只留一条待跑（触发合并），不排长队
+        pending = pending ?? request
+        return
+      }
+      const started = runPass(request)
+      const tracked: Promise<void> = started.then(
+        (pass) => {
+          if (pass.skipped.length > 0) {
+            info(
+              WIRING_TAG +
+                ' 派发轮（' +
+                pass.trigger +
+                '）派发 ' +
+                pass.dispatched.length +
+                ' 条，跳过 ' +
+                pass.skipped.length +
+                ' 条',
+            )
+          }
+        },
+        (error) => {
+          warn(WIRING_TAG + ' 派发轮（' + request.kind + '）失败：' + messageOf(error))
+        },
+      )
+      tracked.finally(() => {
+        if (running === tracked) running = null
+        if (pending !== null) {
+          const next = pending
+          pending = null
+          requestPass(next)
+        }
+      })
+      running = tracked
     }
-  }
-  const triggeredRuntime: WorkitemRuntime = {
-    workitem_create: async (input) => {
-      const out = await runtime.workitem_create(input)
-      afterWrite(out)
-      return out
-    },
-    workitem_list: (input) => runtime.workitem_list(input),
-    workitem_get: (input) => runtime.workitem_get(input),
-    workitem_update: async (input) => {
-      const out = await runtime.workitem_update(input)
-      afterWrite(out)
-      return out
-    },
-    workitem_submit: async (input) => {
-      const out = await runtime.workitem_submit(input)
-      afterWrite(out)
-      return out
-    },
-    workitem_cancel: async (input) => {
-      const out = await runtime.workitem_cancel(input)
-      afterWrite(out)
-      return out
-    },
-    claim: (id) => runtime.claim(id),
-    renewLeases: () => runtime.renewLeases(),
-    releaseLease: (id, leaseId) => runtime.releaseLease(id, leaseId),
-    sweepExpiredLeases: () => runtime.sweepExpiredLeases(),
-    recoverOnStartup: () => runtime.recoverOnStartup(),
-    runWrite: async (operation) => {
-      const out = await runtime.runWrite(operation)
-      afterWrite(out)
-      return out
-    },
-  }
 
-  // 6) 唯一一个调度器：ensureSession 每次按当前 ctx 探服务（服务可能晚于本插件就绪）
-  const ensure = (target: SessionTarget): Promise<EnsureSessionResult | undefined> => {
-    const agents = hostAgents(ctx)
-    if (agents === undefined) {
-      warn(WIRING_TAG + ' ctx.agents 不可用：本次不能确保会话（project=' + target.project_id + '）')
-      return Promise.resolve(undefined)
+    const settle = async (): Promise<void> => {
+      // 链上可能有「刚补的那一条」，所以循环等：`running` 换人了就继续等
+      for (;;) {
+        const current = running
+        if (current === null) {
+          if (pending === null) return
+          const next = pending
+          pending = null
+          requestPass(next)
+          continue
+        }
+        await current.catch(() => undefined)
+        if (running === current && pending === null) return
+      }
     }
-    const sessionPersistence = hostSessionPersistence(ctx)
-    const agentPresets = hostAgentPresets(ctx)
-    const agentDefaultModel = hostAgentDefaultModel(ctx)
-    return ensureSession(target, {
-      agents,
-      ...(sessionPersistence === undefined ? {} : { sessionPersistence }),
-      ...(agentPresets === undefined ? {} : { agentPresets }),
-      ...(agentDefaultModel === undefined ? {} : { agentDefaultModel }),
-      cwd: config.workspaceRoot,
+
+    // 5) 写操作落库后的触发（Web 数据通道用自己的工具实例，所以拦在 runtime 的门面上）
+    const afterWrite = (result: unknown): void => {
+      const record = asWorkitemRecord(result)
+      if (record === null) return
+      if (record.state === 'queued') requestPass({ kind: 'created', workitemId: record.id })
+      else if (record.state === 'done' || record.state === 'cancelled') {
+        requestPass({ kind: 'dependency', workitemId: record.id })
+      }
+    }
+    const triggeredRuntime: WorkitemRuntime = {
+      workitem_create: async (input) => {
+        const out = await runtime.workitem_create(input)
+        afterWrite(out)
+        return out
+      },
+      workitem_list: (input) => runtime.workitem_list(input),
+      workitem_get: (input) => runtime.workitem_get(input),
+      workitem_update: async (input) => {
+        const out = await runtime.workitem_update(input)
+        afterWrite(out)
+        return out
+      },
+      workitem_submit: async (input) => {
+        const out = await runtime.workitem_submit(input)
+        afterWrite(out)
+        return out
+      },
+      workitem_cancel: async (input) => {
+        const out = await runtime.workitem_cancel(input)
+        afterWrite(out)
+        return out
+      },
+      claim: (id) => runtime.claim(id),
+      renewLeases: () => runtime.renewLeases(),
+      releaseLease: (id, leaseId) => runtime.releaseLease(id, leaseId),
+      sweepExpiredLeases: () => runtime.sweepExpiredLeases(),
+      recoverOnStartup: () => runtime.recoverOnStartup(),
+      runWrite: async (operation) => {
+        const out = await runtime.runWrite(operation)
+        afterWrite(out)
+        return out
+      },
+    }
+
+    // 6) 唯一一个调度器：ensureSession 每次按当前 ctx 探服务（服务可能晚于本插件就绪）
+    const ensure = (target: SessionTarget): Promise<EnsureSessionResult | undefined> => {
+      const agents = hostAgents(ctx)
+      if (agents === undefined) {
+        warn(WIRING_TAG + ' ctx.agents 不可用：本次不能确保会话（project=' + target.project_id + '）')
+        return Promise.resolve(undefined)
+      }
+      const sessionPersistence = hostSessionPersistence(ctx)
+      const agentPresets = hostAgentPresets(ctx)
+      const agentDefaultModel = hostAgentDefaultModel(ctx)
+      return ensureSession(target, {
+        agents,
+        ...(sessionPersistence === undefined ? {} : { sessionPersistence }),
+        ...(agentPresets === undefined ? {} : { agentPresets }),
+        ...(agentDefaultModel === undefined ? {} : { agentDefaultModel }),
+        cwd: config.workspaceRoot,
+        info,
+        warn,
+      })
+    }
+
+    dispatcher = createSessionDispatcher({
+      runtime: triggeredRuntime,
+      ensureSession: ensure,
+      rolePreset: config.rolePreset,
       info,
       warn,
     })
-  }
 
-  dispatcher = createSessionDispatcher({
-    runtime: triggeredRuntime,
-    ensureSession: ensure,
-    rolePreset: config.rolePreset,
-    info,
-    warn,
-  })
+    // 7) 唯一一个审核决定器：唤醒钩子等派发轮次，最多等 WAKE_TIMEOUT_MS（决定已落库，失败只 warn）
+    const wakeHook = (kind: 'rejected' | 'dependency') => (workitemId: string): Promise<void> =>
+      waitAtMost(
+        kind === 'rejected'
+          ? dispatcher.onReviewRejected(workitemId)
+          : dispatcher.onDependencyResolved(workitemId),
+        WAKE_TIMEOUT_MS,
+        '审核' + (kind === 'rejected' ? '打回' : '通过') + '后的唤醒（workitem=' + workitemId + '）',
+        warn,
+      )
 
-  // 7) 唯一一个审核决定器：唤醒钩子等派发轮次，最多等 WAKE_TIMEOUT_MS（决定已落库，失败只 warn）
-  const wakeHook = (kind: 'rejected' | 'dependency') => (workitemId: string): Promise<void> =>
-    waitAtMost(
-      kind === 'rejected'
-        ? dispatcher.onReviewRejected(workitemId)
-        : dispatcher.onDependencyResolved(workitemId),
-      WAKE_TIMEOUT_MS,
-      '审核' + (kind === 'rejected' ? '打回' : '通过') + '后的唤醒（workitem=' + workitemId + '）',
+    const reviewDecider = createReviewDecider({
+      runtime: triggeredRuntime,
+      db,
+      now,
+      wake: {
+        onReviewRejected: wakeHook('rejected'),
+        onDependencyResolved: wakeHook('dependency'),
+      },
       warn,
-    )
+    })
 
-  const reviewDecider = createReviewDecider({
-    runtime: triggeredRuntime,
-    db,
-    now,
-    wake: {
-      onReviewRejected: wakeHook('rejected'),
-      onDependencyResolved: wakeHook('dependency'),
-    },
-    warn,
-  })
+    // 8) 文件服务（`filesDir` 已按配置 / 工作区根 resolve）
+    const files = createLocalFileService({ filesDir: config.filesDir })
 
-  // 8) 文件服务（`filesDir` 已按配置 / 工作区根 resolve）
-  const files = createLocalFileService({ filesDir: config.filesDir })
-
-  // 9) Typert Remote 服务：数据通道与任务 / 调度共用同一份 db / runtime / 审核决定器
-  if (typeof (ctx as unknown as { plugin?: unknown }).plugin === 'function') {
-    ctx.plugin(DevCompanyRemoteService, {
+    // 9) Typert Remote 服务：数据通道与任务 / 调度共用同一份 db / runtime / 审核决定器
+    const remoteDeps: DevCompanyDataServiceDeps = {
       db,
       runtime: triggeredRuntime,
       reviewDecider,
       files,
       maxAttempts: config.maxAttempts,
       now,
-    } as never)
-  } else {
-    warn(WIRING_TAG + ' ctx.plugin 不可用：跳过 Typert Remote 服务注册（Web 数据通道不可达）')
-  }
+    }
+    ctx.plugin(DevCompanyRemoteService, remoteDeps)
 
-  // 10) 飞书卡片：只在 im.enabled 时建（客户端带超时、poller 单飞、回调共用 decide）
-  let imPoller: ReviewCardPoller | undefined
-  let cardActionHandler: CardActionHandler | undefined
-  if (config.im.enabled) {
-    try {
-      const messenger =
-        options.createMessenger?.(config.im, warn) ??
-        createFeishuMessenger({
-          appId: config.im.appId,
-          appSecret: config.im.appSecret,
-          timeoutMs: DEFAULT_FEISHU_TIMEOUT_MS,
-          ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+    // 9.5) 六个工单工具挂到 agent 工具面：execute 走同一个 runtime（不直调同步工具绕队列）
+    const tools = hostTools(ctx)
+    const toolDisposers: Array<() => void> = []
+    if (tools === undefined) {
+      warn(
+        WIRING_TAG +
+          ' ctx.tools 不可用：六个工单工具没注册，agent 拿不到工具（工单会被派发但无法提交，' +
+          '会一直续租留在 working）——检查 profile 里有没有 dsh-tools',
+      )
+    } else {
+      for (const definition of createWorkitemToolDefinitions({ runtime: triggeredRuntime })) {
+        toolDisposers.push(tools.register(definition))
+      }
+    }
+
+    // 10) 飞书卡片：只在 im.enabled 时建（客户端带超时、poller 单飞、回调共用 decide）
+    let imPoller: ReviewCardPoller | undefined
+    let cardActionHandler: CardActionHandler | undefined
+    if (config.im.enabled) {
+      try {
+        const messenger =
+          options.createMessenger?.(config.im, warn) ??
+          createFeishuMessenger({
+            appId: config.im.appId,
+            appSecret: config.im.appSecret,
+            timeoutMs: DEFAULT_FEISHU_TIMEOUT_MS,
+            ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+            warn,
+          })
+        imPoller = createReviewCardPoller({
+          runtime: triggeredRuntime,
+          db,
+          messenger,
+          config: { allowedChatIds: config.im.allowedChatIds, maxCards: config.im.maxCards },
+          now,
+          resolveProjectName: (projectId) => readProject(db, projectId)?.name,
+          info,
           warn,
         })
-      imPoller = createReviewCardPoller({
-        runtime: triggeredRuntime,
-        db,
-        messenger,
-        config: { allowedChatIds: config.im.allowedChatIds, maxCards: config.im.maxCards },
-        now,
-        resolveProjectName: (projectId) => readProject(db, projectId)?.name,
-        info,
-        warn,
-      })
-      cardActionHandler = createCardActionHandler({
-        db,
-        decide: reviewDecider.decide,
-        allowedChatIds: config.im.allowedChatIds,
-        info,
-        warn,
-      })
-    } catch (error) {
-      warn(WIRING_TAG + ' 飞书卡片装配失败（im 已配置但客户端建不起来）：' + messageOf(error))
-    }
-  } else {
-    info(WIRING_TAG + ' im.enabled=false：不建卡片轮询器与回调')
-  }
-
-  const pollCards = async (): Promise<unknown> => {
-    if (imPoller === undefined) return undefined
-    try {
-      const result = await imPoller.tick()
-      if (result.skipped.length > 0) {
-        warn(
-          WIRING_TAG +
-            ' 卡片轮询有 ' +
-            result.skipped.length +
-            ' 张单张失败（下一轮重试）：' +
-            result.skipped.map((item) => item.workitem_id + ':' + item.reason).join('、'),
-        )
+        cardActionHandler = createCardActionHandler({
+          db,
+          decide: reviewDecider.decide,
+          allowedChatIds: config.im.allowedChatIds,
+          info,
+          warn,
+        })
+      } catch (error) {
+        warn(WIRING_TAG + ' 飞书卡片装配失败（im 已配置但客户端建不起来）：' + messageOf(error))
       }
-      return result
-    } catch (error) {
-      // 读层失败整轮放弃（方案 §5.1）：由接线层告警，下一轮再试
-      warn(WIRING_TAG + ' 卡片轮询读层失败，整轮放弃（下一轮重试）：' + messageOf(error))
-      return undefined
+    } else {
+      info(WIRING_TAG + ' im.enabled=false：不建卡片轮询器与回调')
     }
-  }
 
-  // 11) 定时器：调度 tick 只挂一个，卡片轮询只挂一个（`timers=false` 时一个都不挂）
-  const timers: NodeJS.Timeout[] = []
-  if (options.timers !== false) {
-    const tickTimer = setInterval(() => requestPass({ kind: 'tick' }), config.tickIntervalMs)
-    tickTimer.unref?.()
-    timers.push(tickTimer)
-    if (imPoller !== undefined) {
-      const imTimer = setInterval(() => {
-        void pollCards()
-      }, config.im.pollIntervalMs)
-      imTimer.unref?.()
-      timers.push(imTimer)
+    const pollCards = async (): Promise<unknown> => {
+      if (imPoller === undefined) return undefined
+      try {
+        const result = await imPoller.tick()
+        if (result.skipped.length > 0) {
+          warn(
+            WIRING_TAG +
+              ' 卡片轮询有 ' +
+              result.skipped.length +
+              ' 张单张失败（下一轮重试）：' +
+              result.skipped.map((item) => item.workitem_id + ':' + item.reason).join('、'),
+          )
+        }
+        return result
+      } catch (error) {
+        // 读层失败整轮放弃（方案 §5.1）：由接线层告警，下一轮再试
+        warn(WIRING_TAG + ' 卡片轮询读层失败，整轮放弃（下一轮重试）：' + messageOf(error))
+        return undefined
+      }
     }
-  }
 
-  const dispose = async (): Promise<void> => {
-    if (disposed) return
-    disposed = true
-    for (const timer of timers) clearInterval(timer)
-    timers.length = 0
-    // 等在飞的轮次收尾，但**有上界**：一轮挂住时不能让拆卸跟着挂住（关库后剩下的轮次会自己失败并 warn）
-    await Promise.race([settle().catch(() => undefined), delay(DISPOSE_SETTLE_TIMEOUT_MS)])
-    if (activeStack === stack) activeStack = null
+    // 11) 定时器：调度 tick 只挂一个，卡片轮询只挂一个（`timers=false` 时一个都不挂）
+    const timers: NodeJS.Timeout[] = []
+    if (options.timers !== false) {
+      const tickTimer = setInterval(() => requestPass({ kind: 'tick' }), config.tickIntervalMs)
+      tickTimer.unref?.()
+      timers.push(tickTimer)
+      if (imPoller !== undefined) {
+        const imTimer = setInterval(() => {
+          void pollCards()
+        }, config.im.pollIntervalMs)
+        imTimer.unref?.()
+        timers.push(imTimer)
+      }
+    }
+
+    const dispose = async (): Promise<void> => {
+      if (disposed) return
+      disposed = true
+      for (const timer of timers) clearInterval(timer)
+      timers.length = 0
+      // 工具反注册（逆序；停掉之后 agent 再调就是 UNKNOWN_TOOL，不会打到已关的库上）
+      for (let index = toolDisposers.length - 1; index >= 0; index -= 1) {
+        try {
+          toolDisposers[index]?.()
+        } catch (error) {
+          warn(WIRING_TAG + ' 反注册 agent 工具失败：' + messageOf(error))
+        }
+      }
+      toolDisposers.length = 0
+      // 等在飞的轮次收尾，但**有上界**：一轮挂住时不能让拆卸跟着挂住（关库后剩下的轮次会自己失败并 warn）
+      await Promise.race([settle().catch(() => undefined), delay(DISPOSE_SETTLE_TIMEOUT_MS)])
+      if (activeStack === stack) activeStack = null
+      try {
+        db.close()
+      } catch (error) {
+        warn(WIRING_TAG + ' 关闭 store 连接失败：' + messageOf(error))
+      }
+    }
+
+    const stack: DevCompanyStack = {
+      config,
+      db,
+      runtime: triggeredRuntime,
+      dispatcher,
+      reviewDecider,
+      files,
+      imPoller,
+      cardActionHandler,
+      registeredTools: toolDisposers.length === 0 ? [] : [...WORKITEM_TOOL_NAMES],
+      tick: async (): Promise<void> => {
+        requestPass({ kind: 'tick' })
+        await settle()
+      },
+      pollCards,
+      settle,
+      dispose,
+    }
+    // 12) Host 启动：回收上一进程遗留的 working，再扫全部 queued（fire-and-forget，失败只 warn）
+    requestPass({ kind: 'startup' })
+
+    return stack
+  }
+  try {
+    // 守卫在整段建完之后才置位：建栈中途抛错时不留「已经有一个实例」的假状态
+    const stack = build()
+    activeStack = stack
+    return stack
+  } catch (error) {
     try {
       db.close()
-    } catch (error) {
-      warn(WIRING_TAG + ' 关闭 store 连接失败：' + messageOf(error))
+    } catch {
+      // 关不掉也要把原始错误带出去
     }
+    throw error
   }
-
-  const stack: DevCompanyStack = {
-    config,
-    db,
-    runtime: triggeredRuntime,
-    dispatcher,
-    reviewDecider,
-    files,
-    imPoller,
-    cardActionHandler,
-    tick: async (): Promise<void> => {
-      requestPass({ kind: 'tick' })
-      await settle()
-    },
-    pollCards,
-    settle,
-    dispose,
-  }
-  activeStack = stack
-
-  // 12) Host 启动：回收上一进程遗留的 working，再扫全部 queued（fire-and-forget，失败只 warn）
-  requestPass({ kind: 'startup' })
-
-  return stack
 }
 
-/** 读宿主配置 → 解析 → 建栈：`host.ts` 的 `apply` 走这条（配置错误只 warn，不抛给宿主）。 */
-export function wireDevCompany(
+/** `wireDevCompany` 的可注入选项（单测调小等 workspaceRegistry 的预算）。 */
+export interface WireDevCompanyOptions {
+  /** 等 `workspaceRegistry` 就绪的预算（毫秒）；缺省 {@link WORKSPACE_WAIT_MS}。 */
+  workspaceWaitMs?: number
+}
+
+/**
+ * 读宿主配置 → 等工作区根 → 解析 → 建栈：`host.ts` 的 `apply` 走这条。
+ *
+ * **顺序有意**：先按 `workspace_root`（或进程目录）**验一遍配置**——配置错要立刻报出来，不该先去等
+ * `workspaceRegistry`（那会把「配置写错」推迟两秒还变成另一条 warn）；验过之后才去等工作区根，
+ * 再按真实的根解析相对路径。
+ *
+ * **绝不 reject**：配置错 / 等不到工作区 / 建栈抛错都只 warn 并返回 `undefined`（宿主照常启动）。
+ *
+ * @param ctx 宿主 Context。
+ * @param rawConfig `dev-domain` 的 config。
+ * @param logger 宿主日志（warn）。
+ * @param options 见 {@link WireDevCompanyOptions}。
+ * @returns 接线栈；没启用时 `undefined`。
+ */
+export async function wireDevCompany(
   ctx: Context,
   rawConfig: unknown,
   logger: DomainLogger,
-): DevCompanyStack | undefined {
-  const root = resolveWorkspaceRoot(ctx, rawConfig)
-  let config: ResolvedDevCompanyConfig
+  options: WireDevCompanyOptions = {},
+): Promise<DevCompanyStack | undefined> {
+  const warn = (message: string): void => logger.warn(message)
   try {
-    config = parseDevCompanyConfig(rawConfig, root)
-  } catch (error) {
-    logger.warn(
-      'dev-domain 配置无效，WorkItem 接线未启用（宿主照常启动，权限切换不受影响）：' +
-        messageOf(error),
-    )
-    return undefined
-  }
-  const info = hostInfoLogger(ctx)
-  try {
+    // 1) 先验配置（不依赖工作区根：相对路径先按进程目录解析，只为把配置错当场报出来）
+    try {
+      parseDevCompanyConfig(rawConfig, process.cwd())
+    } catch (error) {
+      logger.warn(
+        'dev-domain 配置无效，WorkItem 接线未启用（宿主照常启动，权限切换不受影响）：' +
+          messageOf(error),
+      )
+      return undefined
+    }
+    // 2) 再等工作区根（workspaceRegistry 可能还没初始化完；等不到会 warn 一句并回落进程目录）
+    const probe = await resolveWorkspaceRoot(ctx, rawConfig, {
+      ...(options.workspaceWaitMs === undefined ? {} : { waitMs: options.workspaceWaitMs }),
+      warn,
+    })
+    const config = parseDevCompanyConfig(rawConfig, probe.root)
+    const info = hostInfoLogger(ctx)
     return createDevCompanyWiring({
       ctx,
       config,
-      warn: (message) => logger.warn(message),
+      warn,
       ...(info === undefined ? {} : { info }),
     })
   } catch (error) {

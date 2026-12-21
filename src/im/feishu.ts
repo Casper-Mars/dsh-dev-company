@@ -3,7 +3,12 @@
  *
  * 接线层（`src/wiring.ts`）在 `im.enabled=true` 时用它建 `createReviewCardPoller` 的 messenger；
  * 回调（`src/im/callback.ts` 的 `createCardActionHandler`）不经过这里，由宿主 / 网关把事件翻成
- * `ImCardAction` 之后直接调它（Webhook 路由不在本卡：宿主没有公开的插件路由 seam）。
+ * `ImCardAction` 之后直接调它。
+ *
+ * **Webhook 路由本卡没接**（登记为遗留，见方案 §5.2）：宿主对插件**公开**了
+ * `ctx.webServer.register({ kind: 'exact' | 'prefix', path, handler | resource })`（`@deepseek-ai/dsh-host-webserver`，
+ * 官方 web 组合里已挂 `dsh-host-webserver`），所以「没有路由 seam」不是理由——只是路由与飞书事件解析
+ * 归下一张卡，本卡只把出站客户端与回调处理器（`ctx.devCompany.cardActionHandler`）交出来。
  *
  * **自带超时**（卡片约束）：每次 HTTP 调用都带自己的 `AbortController` + 定时器（`timeoutMs` 缺省 10s），
  * 超时与网络失败都翻成可读的中文错误——poller 把单张失败记进 `skipped`、下一轮重试；

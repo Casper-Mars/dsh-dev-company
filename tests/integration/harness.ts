@@ -15,7 +15,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { apply as applyHost } from '../../src/host.js'
 import { parseDevCompanyConfig, type ResolvedDevCompanyConfig, type ResolvedImConfig } from '../../src/config.js'
 import type { ImCardMessenger } from '../../src/im/types.js'
-import { DEV_COMPANY_SERVICE_KEY, createDevCompanyWiring, type DevCompanyStack } from '../../src/wiring.js'
+import { DEV_COMPANY_STACK_KEY, createDevCompanyWiring, type DevCompanyStack } from '../../src/wiring.js'
 
 /** 假会话（宿主 Agent 的最小替身：只记录 followup 收到的文本）。 */
 export interface FakeAgent {
@@ -59,6 +59,12 @@ export interface FakeHost {
   readonly persisted: Set<string>
   /** 故意让 `create` 失败的会话号集合（验证派发失败分支）。 */
   readonly failCreate: Set<string>
+  /** 假工具注册表（`ctx.tools`）：记录注册进来的工具定义，`dispose` 时移除。 */
+  readonly tools: {
+    register(definition: { name: string }): () => void
+  }
+  /** 已注册的工具（`name → definition`）——断言「六工具挂上来了」用。 */
+  readonly toolDefinitions: Map<string, { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }>
 }
 
 /** 建一套假宿主服务。 */
@@ -109,11 +115,25 @@ export function createFakeHost(): FakeHost {
   }
   const lastMounts: string[] = []
 
+  const toolDefinitions = new Map<
+    string,
+    { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }
+  >()
+
   return {
     records,
     persisted,
     failCreate,
     hangCreate,
+    toolDefinitions,
+    tools: {
+      register(definition: { name: string }) {
+        toolDefinitions.set(definition.name, definition as never)
+        return () => {
+          toolDefinitions.delete(definition.name)
+        }
+      },
+    },
     dropAgent: (id: string) => {
       agentsById.delete(id)
     },
@@ -203,6 +223,8 @@ export interface BootedHost {
   readonly root: string
   /** 宿主 Context（`ctx.get('devCompanyRemote')` 拿 Web 数据通道的 Typert 服务）。 */
   readonly ctx: Context
+  /** 已在 `ctx.tools` 上注册的工单工具（`toolDefinitions` 的便捷读法）。 */
+  toolDefinitions: Map<string, { name: string; execute(args: unknown, exec: unknown): Promise<unknown> }>
   /** 手动打一轮调度 tick + 等触发轮次结束。 */
   tick(): Promise<void>
   /** 只等触发轮次结束（写操作后的 fire-and-forget 轮次）。 */
@@ -241,6 +263,8 @@ export async function bootHost(options: {
   createMessenger?: (im: ResolvedImConfig, warn: (message: string) => void) => ImCardMessenger
   /** 收集接线层的 warn / info（断言「配置错了会报警」用）。 */
   logs?: { warn: string[]; info: string[] }
+  /** 不提供 `ctx.tools`（模拟没有 dsh-tools 的 profile：六个工具注册不上，只 warn）。 */
+  withoutToolsService?: boolean
 }): Promise<BootedHost> {
   const host = options.host ?? createFakeHost()
   const config = parseDevCompanyConfig(options.config ?? defaultTestConfig(options.root), options.root)
@@ -249,11 +273,13 @@ export async function bootHost(options: {
   ctx.provide('sessionPersistence', host.sessionPersistence as never)
   ctx.provide('agentPresets', host.agentPresets as never)
   ctx.provide('agentDefaultModel', host.agentDefaultModel as never)
+  if (options.withoutToolsService !== true) ctx.provide('tools', host.tools as never)
 
   let stack: DevCompanyStack | undefined
   if (options.mode === 'plugin') {
-    applyHost(ctx as never, options.config ?? defaultTestConfig(options.root))
-    stack = ctx.get(DEV_COMPANY_SERVICE_KEY) as DevCompanyStack | undefined
+    // apply 现在返回 Promise（要等 workspaceRegistry 才解析工作区根，见 src/wiring.ts）
+    await applyHost(ctx as never, options.config ?? defaultTestConfig(options.root))
+    stack = ctx.get(DEV_COMPANY_STACK_KEY) as DevCompanyStack | undefined
   } else {
     stack = createDevCompanyWiring({
       ctx,
@@ -272,6 +298,7 @@ export async function bootHost(options: {
     host,
     root: options.root,
     ctx,
+    toolDefinitions: host.toolDefinitions,
     tick: () => stack.tick(),
     settle: () => stack.settle(),
     dispose: async () => {

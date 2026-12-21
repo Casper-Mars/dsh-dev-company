@@ -89,7 +89,7 @@ describe('宿主装配（单个实例 + 配置接线）', () => {
     expect(activeWiring()).toBeNull()
     const text = warnings.join('\n')
     expect(text).toContain('[dsh-dev-company/config]')
-    expect(text).toMatch(/lease_ttl：应为时长/)
+    expect(text).toMatch(/lease_ttl：必须带单位/)
     expect(text).toMatch(/im\.app_id：im\.enabled=true 时必填/)
     expect(text).toMatch(/配置无效，WorkItem 接线未启用/)
     await ctx.dispose?.()

@@ -11,7 +11,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { createDomainLogger, peekService, readService, type DomainLogger } from './plugin.js'
-import { DEV_COMPANY_SERVICE_KEY, wireDevCompany, type DevCompanyStack } from './wiring.js'
+import { DEV_COMPANY_STACK_KEY, wireDevCompany, type DevCompanyStack } from './wiring.js'
 
 export const name = 'dev-domain'
 
@@ -158,34 +158,36 @@ class LeaderPermissionSwitcher {
   }
 }
 
-/** 把接线栈挂到 ctx 上：提供 `ctx.devCompany` 服务，并在插件卸载时拆卸（停定时器、关库、清守卫）。 */
+/**
+ * 把接线栈挂到 ctx 上：提供 `ctx.devCompany` 服务，并在插件卸载时拆卸（停定时器、反注册工具、关库、清守卫）。
+ *
+ * `ctx.provide` / `ctx.effect` 都是 Cordis `Context` 的正式成员（类型见 `@deepseek-ai/cordis`），
+ * 这里直接用，不做鸭子类型探测——替身只留在测试里。
+ */
 function installStack(ctx: Context, stack: DevCompanyStack, logger: DomainLogger): void {
-  const reflector = ctx as unknown as {
-    provide?: (name: string, value: unknown) => unknown
-    effect?: (execute: () => unknown, label?: string) => unknown
-  }
-  if (typeof reflector.provide === 'function') {
-    reflector.provide(DEV_COMPANY_SERVICE_KEY, stack)
-  }
-  if (typeof reflector.effect === 'function') {
-    reflector.effect(
-      () => () => {
-        void stack.dispose().catch((error: unknown) => {
-          logger.warn('拆卸 WorkItem 接线栈失败', error)
-        })
-      },
-      'dev-domain:workitem-wiring',
-    )
-  }
+  ctx.provide(DEV_COMPANY_STACK_KEY, stack)
+  ctx.effect(
+    () => () => {
+      void stack.dispose().catch((error: unknown) => {
+        logger.warn('拆卸 WorkItem 接线栈失败', error)
+      })
+    },
+    'dev-domain:workitem-wiring',
+  )
 }
 
 /**
  * 宿主插件入口。
  *
+ * 权限切换那半段**同步**装好（不依赖任何异步服务）；WorkItem 接线那半段是 async 的——要等宿主
+ * `workspaceRegistry` 初始化为它才去解析工作区根（见 `src/wiring.ts#resolveWorkspaceRoot`）。
+ * 返回的 Promise **不 reject**：配置错 / 等不到工作区 / 装配失败都只 warn，宿主照常启动。
+ *
  * @param ctx 宿主 Context。
  * @param config `cordis.patch.yml` 里 `dev-domain` 那一行的 `config`（缺省按全默认；见 `src/config.ts`）。
+ * @returns 接线装好（或明确降级）后 resolve 的 Promise。
  */
-export function apply(ctx: Context, config?: unknown): void {
+export function apply(ctx: Context, config?: unknown): Promise<void> {
   const logger = createDomainLogger(readService(ctx, 'logger'), 'dev-domain')
   const switcher = new LeaderPermissionSwitcher(ctx, logger)
   const events = ctx as unknown as AgentEventContext
@@ -200,6 +202,12 @@ export function apply(ctx: Context, config?: unknown): void {
   switcher.installExisting()
 
   // WorkItem 接线（配置错误 / 装配失败都只 warn：宿主照常启动，权限切换不受影响）
-  const stack = wireDevCompany(ctx, config, logger)
-  if (stack !== undefined) installStack(ctx, stack, logger)
+  return wireDevCompany(ctx, config, logger).then(
+    (stack) => {
+      if (stack !== undefined) installStack(ctx, stack, logger)
+    },
+    (error: unknown) => {
+      logger.warn('WorkItem 接线失败，本次未启用', error)
+    },
+  )
 }

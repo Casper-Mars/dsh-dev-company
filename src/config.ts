@@ -24,17 +24,21 @@
  * ```
  *
  * 口径（配置键命名 / 单位 / 默认值 / 错误形状方案没写死，由本卡定，见交付说明的未覆盖项）：
- * - 每个字段都可缺省，缺省取 {@link DEV_COMPANY_CONFIG_DEFAULTS}；patch 里不写 `config` 整段也照跑；
+ * - 每个字段都可缺省，缺省取本文件的 `DEFAULT_*` 常量；patch 里不写 `config` 整段也照跑；
  * - **错误不静默、也不抛到启动**：`parseDevCompanyConfig` 把全部问题收集成一份可读清单抛
  *   `DevCompanyConfigError`，接线层（`src/wiring.ts`）接住后 warn 一行并**不启用** WorkItem 接线
  *   （宿主照常启动，权限切换那件事不受影响）；
- * - 时长写法是带单位的字符串（`ms` / `s` / `m` / `h`）或正整数毫秒，不带单位的纯数字串一律拒
- *   （`lease_ttl: 60` 想写 60 毫秒还是 60 秒读不出来，宁可报错）；
+ * - 时长**只收带单位的字符串**（`ms` / `s` / `m` / `h`）：`lease_ttl: 60` 这种裸数字一律拒
+ *   （读不出是 60 毫秒还是 60 秒；按毫秒放过会变成 60ms → 回收风暴 → attempt 猛涨 → 提前落 failed
+ *   且没有报错）。内部默认值与换算是毫秒数字，那是内部形态，和用户配置入口分开；
  * - `lease_ttl` 上界 = runtime 的 `MAX_LEASE_TTL_MS`（24h），校验同一份常量；
  * - `files_dir` / `store_path` 可写相对路径（相对 `workspace_root`），绝对路径原样用；
  *   `store_path` 允许 `:memory:`（单测用内存库）；
- * - 未知键一律当配置错误报出来（配置键拼错不该静默走默认值）。
+ * - 未知键一律当配置错误报出来（配置键拼错不该静默走默认值）；
+ * - 报错回显的分寸：普通字段带「收到什么值」（截断 + JSON 化），`app_secret` **只报类型不报值**
+ *   （凭据不进日志），整段 `config` 不是对象时也只报类型（那是宿主给错形状，不是用户填错）。
  */
+import { resolve as resolvePath } from 'node:path'
 import { MAX_LEASE_TTL_MS } from './runtime/workitem-runtime.js'
 
 /** 错误前缀（warn / 报错都用它，便于在日志里定位）。 */
@@ -122,6 +126,13 @@ export class DevCompanyConfigError extends Error {
   }
 }
 
+/** 值的人读类型名（报错里「收到 array / object」这种，不回显值）。 */
+function typeName(value: unknown): string {
+  if (value === null) return 'null'
+  if (Array.isArray(value)) return 'array'
+  return typeof value
+}
+
 /** 报错里显示收到什么值（截断 + JSON 化，避免把整段配置吐进日志）。 */
 function received(value: unknown): string {
   if (value === undefined) return 'undefined'
@@ -135,6 +146,14 @@ function received(value: unknown): string {
   return text.length > 80 ? text.slice(0, 77) + '…' : text
 }
 
+/**
+ * 报错里**只报类型不报值**：凭据类字段（`app_secret`）不能把值写进日志，
+ * 整段 config 不是对象时回显它自身的值也没意义（那是宿主给错形状，不是用户填错）。
+ */
+function receivedType(value: unknown): string {
+  return '类型 ' + typeName(value) + '（值不回显）'
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -142,14 +161,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 const DURATION_PATTERN = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/
 
 /**
- * 时长解析：带单位字符串（`500ms` / `60s` / `2m` / `1h`）或正整数毫秒。
+ * 时长解析：**只认带单位的字符串**（`500ms` / `60s` / `2m` / `1h`）。
+ *
+ * 裸数字一律拒（`lease_ttl: 60` 读不出是 60 毫秒还是 60 秒，按毫秒放过会变成 60ms → 回收风暴
+ * → attempt 猛涨 → 没到预期就落 failed，且没有任何报错）。内部默认值与换算都是毫秒数字，
+ * 那是**内部**形态，和用户配置入口分开——用户侧只走这个函数。
  *
  * @returns 毫秒数；解析不了返回 `undefined`（由调用方报问题，不在这里抛）。
  */
 export function parseDurationMs(value: unknown): number | undefined {
-  if (typeof value === 'number') {
-    return Number.isSafeInteger(value) && value > 0 ? value : undefined
-  }
   if (typeof value !== 'string') return undefined
   const match = DURATION_PATTERN.exec(value.trim())
   if (match === null) return undefined
@@ -174,7 +194,9 @@ function readDuration(
   const ms = parseDurationMs(raw)
   if (ms === undefined) {
     problems.push(
-      key + '：应为时长（带单位字符串如 "60s" / "500ms"，或正整数毫秒），收到 ' + received(raw),
+      key +
+        '：必须带单位，例如 "60s" / "500ms" / "2m" / "1h"（带单位的字符串才认；裸数字读不出是毫秒还是秒），收到 ' +
+        received(raw),
     )
     return fallback
   }
@@ -211,12 +233,14 @@ function readString(
   key: string,
   fallback: string,
   problems: string[],
-  options: { allowEmpty?: boolean } = {},
+  options: { allowEmpty?: boolean; secret?: boolean } = {},
 ): string {
   const raw = input[key]
   if (raw === undefined || raw === null) return fallback
   if (typeof raw !== 'string') {
-    problems.push(key + '：应为字符串，收到 ' + received(raw))
+    // 凭据类字段（`app_secret`）只报类型不报值：填错类型的值同样不能进日志
+    const echo = options.secret === true ? receivedType(raw) : received(raw)
+    problems.push(key + '：应为字符串，收到 ' + echo)
     return fallback
   }
   const value = raw.trim()
@@ -290,7 +314,8 @@ function readIm(input: Record<string, unknown>, problems: string[]): ResolvedImC
   const local: string[] = []
   const enabled = readBoolean(raw, 'enabled', false, local)
   const appId = readString(raw, 'app_id', '', local, { allowEmpty: true })
-  const appSecret = readString(raw, 'app_secret', '', local, { allowEmpty: true })
+  // app_secret 是凭据：报错只报类型，不回显值（见 receivedType）
+  const appSecret = readString(raw, 'app_secret', '', local, { allowEmpty: true, secret: true })
   const pollIntervalMs = readDuration(raw, 'poll_interval', DEFAULT_IM_POLL_INTERVAL_MS, local, {
     min: MIN_TICK_INTERVAL_MS,
   })
@@ -357,7 +382,7 @@ export function parseDevCompanyConfig(raw: unknown, base?: string): ResolvedDevC
   const problems: string[] = []
   if (raw !== undefined && raw !== null && !isPlainObject(raw)) {
     throw new DevCompanyConfigError([
-      'config：应为对象（dev-domain 那一行的 config），收到 ' + received(raw),
+      'config：应为对象（dev-domain 那一行的 config），收到 ' + receivedType(raw),
     ])
   }
   const input: Record<string, unknown> = (raw ?? {}) as Record<string, unknown>
@@ -406,15 +431,13 @@ export function parseDevCompanyConfig(raw: unknown, base?: string): ResolvedDevC
   }
 }
 
-/** 相对路径按 `base` 解析，绝对路径原样返回（`path.resolve` 的语义）。 */
+/**
+ * 相对路径按 `base` 解析，绝对路径原样返回。
+ *
+ * 用 `node:path` 的 `resolve`：`..` 段会被归一化掉（`data/../files` → `<base>/files`），
+ * 尾部斜杠与重复分隔符也一并归一——自己拼字符串会把 `..` 原样带进落盘路径。
+ */
 function resolveUnder(base: string, target: string): string {
-  return target.startsWith('/') || /^[A-Za-z]:[\\/]/.test(target) ? target : joinPath(base, target)
-}
-
-/** 拼路径（不引 `node:path`：本文件保持纯函数，测试好钉死）。 */
-function joinPath(base: string, relative: string): string {
-  const left = base.replace(/[\\/]+$/, '')
-  const right = relative.replace(/^\.\//, '').replace(/^[\\/]+/, '')
-  return left === '' ? right : left + '/' + right
+  return resolvePath(base, target)
 }
 
