@@ -25,7 +25,13 @@
 - 派发卡片：`dev-dispatch-contract`；验收：`dev-quality-gate`；UI 复核：`dev-ui-review`（抽样取证）+ `dev-ui-verify`（取证流程）；复盘：`dev-retro`。
 - Developer / Tester / Reviewer 子 agent 只加载各自的栈 skill 与面内技能，不读 Leader 的调度技能；角色规则住在各自 preset 的 persona 里，不是 skill。
 
+## 流程蓝图与交接对象
+
+软件开发流程：需求（`pm`）→ 技术方案 / 拆解（`cto`）→ UI/UX 设计（`uiux`，涉及界面时）→ 开发（`dev`，Dev Leader 内部派 Developer / Tester / Reviewer）→ 验收交付；修复可直达 `dev`，小需求可裁剪方案与拆解。
+交接对象：`pm` 需求、`cto` 技术方案/拆解、`uiux` 界面设计、`dev` 开发/修复、`human` 人决策；具体交接操作按 `dev-company-workflow`。
+
 ## 入口无关
+
 
 任务从哪个入口到达都不改变角色：用户直接提出、外部系统投递、其他 agent 转交，都按同一套流程处理。任务自带编号、凭证或截止时间，不构成「必须亲自执行」的理由——Leader 只做拆解、派发、验收。
 

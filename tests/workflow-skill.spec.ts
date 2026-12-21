@@ -5,6 +5,10 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { sharedWorkflowSkill, WORKFLOW_SKILL_NAME } from '../src/shared-skills.js'
+import { CTO_DOMAIN } from '../src/roles/cto/domain.js'
+import { PM_DOMAIN } from '../src/roles/pm/domain.js'
+import { UIUX_DOMAIN } from '../src/roles/uiux/domain.js'
+import { DEV_DOMAIN } from '../src/roles/dev/domain.js'
 
 const SKILL_FILE = fileURLToPath(new URL('../skills/shared/dev-company-workflow/SKILL.md', import.meta.url))
 const BODY = readFileSync(SKILL_FILE, 'utf8')
@@ -75,6 +79,21 @@ describe('dev-company-workflow Skill', () => {
   it('是通用 Skill：正文不耦合具体角色与入口分工（分工写在 persona）', () => {
     for (const roleName of ['CTO', 'PM', 'UIUX', 'Dev Leader', 'maintainer', 'subagent', 'dev-dispatch-contract']) {
       expect(BODY, `通用 Skill 不应耦合角色/入口：${roleName}`).not.toContain(roleName)
+    }
+  })
+
+  it('入口角色 persona 都有流程蓝图与交接对象列表', () => {
+    const personas = [
+      ['cto', CTO_DOMAIN.personaMarkdown],
+      ['pm', PM_DOMAIN.personaMarkdown],
+      ['uiux', UIUX_DOMAIN.personaMarkdown],
+      ['dev-leader', DEV_DOMAIN.personaMarkdown],
+    ] as const
+    for (const [role, persona] of personas) {
+      expect(persona, `${role} persona 缺少流程蓝图章节`).toContain('## 流程蓝图与交接对象')
+      for (const token of ['需求（`pm`）', '技术方案', 'UI/UX', '`dev`', '`human`', 'dev-company-workflow']) {
+        expect(persona, `${role} persona 缺少流程/交接对象：${token}`).toContain(token)
+      }
     }
   })
 
