@@ -5,7 +5,7 @@
  * 对应卡片行为清单：
  * ① 通过、打回两条路径各写一条 gate_decisions，字段齐全（workitem_id / decision / decided_by / reason / create_time）；
  * ② 打回不带 reason 被拒（没带 / 空串 / 纯空白 / 非字符串），库不动、不唤醒；
- * ④b 通过走 onDependencyResolved、打回走 onReviewRejected；钩子抛错不回滚已落库的决定；
+ * ④b 通过走 onReviewApproved、打回走 onReviewRejected；钩子抛错不回滚已落库的决定；
  * ⑤ 只有 in_review 且 requires_review=true 的工单可以审核（其余状态 / 免审工单拒），重复决定不会多写。
  *
  * 这里只用一张临时 SQLite 库 + runtime，不接调度器（唤醒钩子是 spy）；卡片回调那一半在
@@ -86,9 +86,9 @@ function defaultWakeHooks(): ReviewWakeHooks {
       wakes.push({ hook: 'onReviewRejected', workitem_id: workitemId })
       return wakeBehavior('onReviewRejected', workitemId)
     },
-    onDependencyResolved: (workitemId: string): unknown => {
-      wakes.push({ hook: 'onDependencyResolved', workitem_id: workitemId })
-      return wakeBehavior('onDependencyResolved', workitemId)
+    onReviewApproved: (workitemId: string): unknown => {
+      wakes.push({ hook: 'onReviewApproved', workitem_id: workitemId })
+      return wakeBehavior('onReviewApproved', workitemId)
     },
   }
 }
@@ -121,7 +121,7 @@ async function createInReview(overrides: Partial<WorkitemCreateArgs> = {}): Prom
 }
 
 describe('① 通过 / 打回写 gate_decisions', () => {
-  it('通过：工单落 done，写一条字段齐全的 gate_decisions，唤醒 onDependencyResolved', async () => {
+  it('通过：工单落 done，写一条字段齐全的 gate_decisions，唤醒 onReviewApproved', async () => {
     const item = await createInReview()
     expect(item.state).toBe('in_review')
     clockMs += 5_000
@@ -161,8 +161,8 @@ describe('① 通过 / 打回写 gate_decisions', () => {
     })
     expect(listGateDecisions(db, item.id)).toEqual([result.gate])
 
-    expect(result.wake).toEqual({ hook: 'onDependencyResolved' })
-    expect(wakes).toEqual([{ hook: 'onDependencyResolved', workitem_id: item.id }])
+    expect(result.wake).toEqual({ hook: 'onReviewApproved' })
+    expect(wakes).toEqual([{ hook: 'onReviewApproved', workitem_id: item.id }])
   })
 
   it('打回：工单回 queued 带 reason，写一条 gate_decisions（reason 去首尾空白），唤醒 onReviewRejected', async () => {
@@ -316,7 +316,7 @@ describe('④b 唤醒钩子', () => {
       decided_by: 'human:web',
     })
     expect(reentered).toBe('ok')
-    expect(result.wake).toEqual({ hook: 'onDependencyResolved' })
+    expect(result.wake).toEqual({ hook: 'onReviewApproved' })
   })
 })
 
@@ -359,7 +359,7 @@ describe('⑤ 状态门与幂等', () => {
       }),
     ).rejects.toMatchObject({ code: 'invalid_transition', field: 'state' })
     expect(listGateDecisions(db, item.id)).toHaveLength(1)
-    expect(wakes).toEqual([{ hook: 'onDependencyResolved', workitem_id: item.id }])
+    expect(wakes).toEqual([{ hook: 'onReviewApproved', workitem_id: item.id }])
   })
 
   it('打回后重新提交可以再审核：两次决定按序落库，唤醒各走各的钩子', async () => {
@@ -389,7 +389,7 @@ describe('⑤ 状态门与幂等', () => {
       'reject',
       'approve',
     ])
-    expect(wakes.map((wake) => wake.hook)).toEqual(['onReviewRejected', 'onDependencyResolved'])
+    expect(wakes.map((wake) => wake.hook)).toEqual(['onReviewRejected', 'onReviewApproved'])
   })
 
   it('requires_review=false 的工单不走审核（提交即 done，审核被拒）', async () => {

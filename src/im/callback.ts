@@ -17,7 +17,7 @@
  * 状态门兜底：第一次通过后工单是 `done`、第一次打回后是 `queued`，再点只会得到
  * `invalid_transition` 的 info toast，不会多写 `gate_decisions`，也不会再唤醒会话。
  *
- * 会话唤醒仍在审核决定里（`onReviewRejected` / `onDependencyResolved` 钩子从外面注入），本文件不直接
+ * 会话唤醒仍在审核决定里（`onReviewRejected` / `onReviewApproved` 钩子从外面注入），本文件不直接
  * 依赖调度器。
  */
 import type { DatabaseSync } from 'node:sqlite'

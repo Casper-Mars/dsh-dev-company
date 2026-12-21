@@ -314,7 +314,7 @@ export function createWorkitemToolDefinitions(
       name: 'workitem_update',
       description:
         '改工单字段（title / input_content / inputs / requires_review / blocked_by）。' +
-        '只允许 queued 的工单，或 working 且带上当前 lease_id（非 human 承接必带）；' +
+        '允许 queued、working（非 human 承接必带当前 lease_id）或 in_review；' +
         '改 blocked_by 时 working 会退回 queued。',
       parameters: {
         type: 'object',
