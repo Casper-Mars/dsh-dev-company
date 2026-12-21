@@ -23,7 +23,7 @@
 - **派发失败释放认领**：`releaseLease(id, leaseId)` 给调度器（dev04）在 ensureSession / followup 失败后用（方案 §2.2 / §2.5，Leader 追认 2026-12-20）。同样排队 + `BEGIN IMMEDIATE`：读现状 → 预检（必须 working；`lease_id` 必须等于当前那条）→ 按 `attempt / max_attempts` 分支出下一版 → 条件 UPDATE `WHERE id = ? AND state = ? AND lease_id = ?` → 读回。**两个分支**（与过期回收的同名分支同形）：`attempt < max_attempts` → 清 lease 回 `queued`（`attempt` / `started_at` 保留，下次认领再 +1）；`attempt >= max_attempts` → `failed` + `reason = 'dispatch_failed'`（`DISPATCH_FAILED_REASON`，与 `lease_expired` 区分）+ `finished_at` + 清 lease。返回 `{ released: true, state: 'queued' | 'failed', workitem }` 或 `{ released: false, reason }`（`not_found` / `not_working` / `lease_mismatch` / `conflict`），**不抛错**；状态门先于 lease 匹配（工单已回 queued 时报 `not_working`）。释放没命中时 lease 到期后仍由过期回收兜底，不会挂死在 working。调度策略（候选筛选、会话粒度、单飞 pass、五种触发）不在这页，见 `wiki/modules/dispatch.md`。
 - **`lease_lost` 在工具层判，不在 runtime 判**：非 human 承接的工单在 `working` 上 `workitem_submit` / `workitem_update` 时，`lease_id` 必填（缺了 `invalid_argument`），且必须等于当前行的 `lease_id`；不等抛 `WorkitemError('lease_lost')`（`field = 'lease_id'`，平台 409 语义，HTTP / 平台码映射归接线），整笔回滚、不落库。**状态门先于 lease 匹配**：agent 从非 working 提交仍报 `invalid_transition`（状态图那一条）；human 承接（`human` / `human:*`）不要求租约。租约过期回收 / 重新认领会清掉或换掉 `lease_id`，旧租约再来就是不匹配。**空串 / 纯空白 `lease_id` 先被 `optionalText` 当「没带」**（trim 后为空）：agent 承接在 `working` 上 submit / update 随即按缺失报 `invalid_argument`，不是 `lease_lost`；只有带上非空值且与当前 lease 不匹配才是 `lease_lost`。
 - **写入口分工**：业务写（create / update / submit / cancel）在 runtime 队列里调同步工具，工具内部仍只经 `writeWorkitem`；认领 / 续租 / 回收是方案 §2.2 / §2.5 明写的**条件 UPDATE**（`rowsAffected` 判命中，方案：串行队列是第一道保险，CAS 与唯一索引是第二道），在 runtime 自己开 `BEGIN IMMEDIATE`（回收复用 `readWorkitem` / `persistWorkitem` 与领域 `assertTransition`）。两处都不另开连接、不绕开领域状态机。
-- **方案没写死、本卡先定的口径（交付说明里列为待 Leader 裁定）**：`lease_lost` 的错误形状（上一条）；回收入口拆成 `sweepExpiredLeases()` / `recoverOnStartup()` 两个方法（tick 与 Host 启动分开，调用时机归 dev04）；探针入参 `{ project_id, to }` 且允许 async；`runWrite` 作为后续写操作共用队列的扩展口。**产品 / 项目写（`writeProduct` / `writeProject`）不在本卡队列内**——方案 §2.5 只约束 WorkItem 写，要纳入等接线卡决定。
+- **方案没写死、本卡先定的口径（交付说明里列为待 Leader 裁定）**：`lease_lost` 的错误形状（上一条）；回收入口拆成 `sweepExpiredLeases()` / `recoverOnStartup()` 两个方法（tick 与 Host 启动分开，调用时机归 dev04）；探针入参 `{ project_id, to }` 且允许 async；`runWrite` 作为后续写操作共用队列的扩展口。**审核决定（`src/runtime/review.ts`）已经走 `runWrite`**：`decide` 在队列回调里经 `writeWorkitem` 落库，决定后的会话唤醒在队列**外**调（钩子会再进 runtime，放回调里会撞队列重入），口径见 [review](review.md)。**产品 / 项目写（`writeProduct` / `writeProject`）不在本卡队列内**——方案 §2.5 只约束 WorkItem 写，要纳入等接线卡决定。
 - 事实源在 `src/runtime/`、`src/tools/workitem-tools.ts` 与 `tests/workitem-runtime.spec.ts` / `tests/serial-queue.spec.ts`；方案口径见 `docs/tech-design-workitem-v1.6.md` §2.2 / §2.3 / §2.5。
 
 ## 锚点
@@ -41,6 +41,7 @@
 - `src/runtime/workitem-runtime.ts#LEASE_EXPIRED_REASON` — 到上限落 failed 时的固定 reason（lease_expired）
 - `src/runtime/serial-queue.ts#SerialQueue` — FIFO 串行队列：前一个任务（含 await 段）结束才跑下一个
 - `src/runtime/serial-queue.ts#SerialQueueReentrancyError` — 队列任务里嵌套调同一个队列会被拒，避免死锁
+- `wiki/modules/review.md` — `runWrite` 的下一个使用者：审核决定（队列内落库、队列外唤醒）
 - `src/domain/workitem.ts#WorkitemError` — lease_lost 是 WorkItem 的错误码之一（409 语义，工具层抛；submit / update 共用同一报错形状；不锚定私有 helper `leaseLost`，免得改名时锚点腐化）
 - `docs/tech-design-workitem-v1.6.md#2.5 并发与租约` — 方案 §2.5：单写者 / 认领 CAS / 租约续租与回收 / 提交校验
 - `AGENTS.md#仓库结构` — 仓库结构表已挂 src/runtime/

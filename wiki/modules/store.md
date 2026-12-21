@@ -21,6 +21,7 @@
 - **连接参数**：`journal_mode=WAL`、`busy_timeout=5000`、`synchronous=NORMAL`、`foreign_keys=ON`（显式打开，不依赖驱动默认；`:memory:` 库上 WAL 不生效，验 WAL 要用文件库）。**外键真的生效**：写 `workitems` 前要有对应 `projects` 行、写 `projects` 前要有 `products` 行，否则撞 `FOREIGN KEY constraint failed`。**`"from"` / `"to"` 是 SQL 保留字**：schema 里所有标识符都加双引号，自己写 SQL 时也得写 `"to"`。
 - **时间列两套命名**沿用平台原表：`products` / `projects` / `gate_decisions` 用 `create_time` / `update_time`，`workitems` 用方案第一节的 `created_at` / `updated_at` / `started_at` / `finished_at`；不统一是为了字段名能按方案与原表字面查。
 - **`SCHEMA_VERSION`** 写进 `PRAGMA user_version`，只用来拒绝「库比代码新」（版本号更大就抛 `StoreMigrationError`）；要不要收敛、收不了算漂移，全靠声明与现状逐项比对，不看版本号。加表 / 加列 / 加索引或改约束时 +1。
+- 两张审核表各有一个行读写助手：`gate-decision-rows.ts`（`insertGateDecision` / `listGateDecisions`，写入必须和工单状态同事务，由 `src/runtime/review.ts` 保证）与 `im-card-rows.ts`（`upsertImCard` / `findImCardByMessageId` / `markImCardRendered` / `closeImCard`，一条语句一次写，不开事务）；都不改 schema、不动 `SCHEMA_VERSION`。
 - 事实源在 `src/store/` 与 `tests/store-*.spec.ts`；方案口径见 `docs/tech-design-workitem-v1.6.md` 第六节。
 
 ## 锚点
@@ -37,6 +38,8 @@
 - `src/store/connection.ts#openStore` — 四个连接参数
 - `src/store/connection.ts#withImmediateTransaction` — `BEGIN IMMEDIATE` 写事务与两道 async 拦截
 - `src/store/connection.ts#AsyncTransactionError` — 拿到它就该丢弃连接
+- `src/store/gate-decision-rows.ts#insertGateDecision` — gate_decisions 行助手：写入必须与工单状态同事务（`src/runtime/review.ts`）
+- `src/store/im-card-rows.ts#upsertImCard` — im_card 行助手：一工单一卡投影的整行 upsert
 - `docs/tech-design-workitem-v1.6.md#六、实现` — 方案第六节：表字段与存储偏离（确认人是本任务 Leader）
 - `tests/store-schema.spec.ts` — 文件级：表 / 列 / 唯一索引的期望清单
 - `tests/store-migration.spec.ts` — 文件级：幂等、老库升级、六类漂移、建索引失败
