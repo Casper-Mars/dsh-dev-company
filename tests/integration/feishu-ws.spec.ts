@@ -55,6 +55,24 @@ function fakeMessenger(): ImCardMessenger & {
   }
 }
 
+/** 等条件成立（后台导入是异步的：真文件读 + SDK 假实现，轮询一小会儿；超时直接抛让用例红）。 */
+async function until(condition: () => boolean, attempts = 200): Promise<void> {
+  for (let index = 0; index < attempts; index += 1) {
+    if (condition()) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw new Error('等待条件超时（测试注入）')
+}
+
+/** 一个可由测试控制何时完成的 promise（模拟卡住的导入）。 */
+function deferred<T = string>(): { promise: Promise<T>; resolve(value: T): void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
 /** 开了 im 的原始配置（每个用例一份，`doc_folder_token` 可覆盖）。 */
 function imConfig(root: string, options: { docFolderToken?: string } = {}): Record<string, unknown> {
   return {
@@ -63,7 +81,7 @@ function imConfig(root: string, options: { docFolderToken?: string } = {}): Reco
     max_attempts: 3,
     im: {
       enabled: true,
-      app_id: 'cli_fake_app',
+      app_id: 'cli_0123456789abcdef',
       app_secret: 'fake_secret_not_real',
       allowed_chat_ids: [CHAT],
       poll_interval: '30s',
@@ -178,11 +196,15 @@ describe('飞书长连接回调的装配与启停', () => {
     expect(booted.stack.imConnection, 'im.enabled=true 却没建长连接').toBeDefined()
     expect(larkSdk.clients).toHaveLength(1)
     expect(larkSdk.clients[0]).toMatchObject({
-      appId: 'cli_fake_app',
+      appId: 'cli_0123456789abcdef',
       appSecret: 'fake_secret_not_real',
       autoReconnect: true,
     })
+    // 首连超时也传进 SDK（适配层据 timeoutMs 配 httpInstance + handshakeTimeoutMs）
+    expect(larkSdk.clients[0]!.timeoutMs).toBe(10_000)
     expect(larkSdk.starts).toHaveLength(1)
+    // 「已启动」只在 onReady（首次握手成功）时打：假 SDK 的 start 成功后调 onReady
+    expect(logs.info.join('\n')).toContain('飞书长连接已启动并已就绪')
     expect([...larkSdk.handlers.keys()]).toEqual(['card.action.trigger'])
     expect(logs.info.join('\n')).toContain('飞书长连接已启动')
   })
@@ -237,6 +259,8 @@ describe('飞书长连接回调的装配与启停', () => {
     await new Promise((resolve) => setImmediate(resolve))
     expect(logs.warn.join('\n')).toContain('飞书长连接启动失败')
     expect(logs.warn.join('\n')).toContain('code=10003')
+    // 启动失败（onReady 没被调）不能打「已启动」的假信号
+    expect(logs.info.join('\n')).not.toContain('已启动')
     expect(booted.stack.imConnection).toBeDefined()
     expect(booted.stack.imPoller).toBeDefined()
     expect(booted.stack.cardActionHandler).toBeDefined()
@@ -367,8 +391,8 @@ describe('长连接回调 → 审核决定 → toast（mock 全链路）', () =>
   })
 })
 
-describe('文档导入（doc_folder_token / 每材料最多 2 次 / 失败回退文件名）', () => {
-  it('配了 doc_folder_token：上传 markdown → 建导入任务 → 等结果，链接进卡片；第二轮不再导入', async () => {
+describe('文档导入（doc_folder_token / 每材料最多 2 次 / 失败回退文件名 / 不阻塞发卡）', () => {
+  it('导入在后台跑：本轮先回退文件名发卡；完成后下一轮 patch 把链接补上（不重发卡片）', async () => {
     const ws = makeWorkspace()
     workspaces.push(ws)
     const larkSdk = createFakeLarkSdk({
@@ -389,14 +413,18 @@ describe('文档导入（doc_folder_token / 每材料最多 2 次 / 失败回退
       messenger,
       larkSdk,
     })
-    await seedInReview(booted, { outputPath: 'outputs/report.md' })
+    const { workitemId } = await seedInReview(booted, { outputPath: 'outputs/report.md' })
+    expect(booted.stack.imDocLinks, '配了 doc_folder_token 却没建链接解析器').toBeDefined()
 
-    const tick = await booted.stack.pollCards()
-    expect(tick).toMatchObject({ sent: [expect.any(String)] })
+    // 第 1 轮：不等导入，卡片先回退文件名发出去；后台导入已触发
+    const tick1 = await booted.stack.pollCards()
+    expect(tick1).toMatchObject({ sent: [workitemId] })
     expect(messenger.sent).toHaveLength(1)
-    const body = messenger.sent[0]!.body
-    expect(body).toContain('1. [交付说明](https://feishu.example/docx/doc-1)')
-    // 导入走官方 SDK 三步：上传 → 建任务（挂 doc_folder_token）→ 等结果
+    expect(messenger.sent[0]!.body).toContain('1. 交付说明')
+    expect(messenger.sent[0]!.body).not.toContain('](')
+    // 后台导入收尾（真文件读 + SDK 假实现）：上传 → 建任务（挂 doc_folder_token）→ 等结果
+    await booted.stack.imDocLinks!.waitForImports()
+    expect(booted.stack.imDocLinks!.pendingImports()).toBe(0)
     expect(larkSdk.client.calls.uploads).toHaveLength(1)
     expect(larkSdk.client.calls.uploads[0]!.data.file_name).toBe('交付说明.md')
     expect(Buffer.from(larkSdk.client.calls.uploads[0]!.data.file).toString('utf8')).toBe(
@@ -410,19 +438,106 @@ describe('文档导入（doc_folder_token / 每材料最多 2 次 / 失败回退
       file_name: '交付说明',
       point: { mount_type: 1, mount_key: 'fld_fake' },
     })
-    expect(larkSdk.client.calls.importPolls).toEqual([{ path: { ticket: 'tk_1' } }])
     expect(larkSdk.clientOptions[0]).toMatchObject({
-      appId: 'cli_fake_app',
+      appId: 'cli_0123456789abcdef',
       appSecret: 'fake_secret_not_real',
     })
+    const before = listImCards(booted.stack.db)[0]!
+    const messageId = before.message_id
 
-    // 第二轮：缓存命中（不再导入），链接不变 → 指纹不变 → 既不重发也不 patch
-    await booted.stack.pollCards()
+    // 指纹里的链接 url 变了 → 下一轮 patch 原卡补链接（不重发）
+    const tick2 = await booted.stack.pollCards()
+    expect(tick2).toMatchObject({ sent: [], patched: [workitemId], closed: [] })
+    expect(messenger.sent).toHaveLength(1)
+    expect(messenger.patched).toHaveLength(1)
+    expect(messenger.patched[0]!.messageId).toBe(messageId)
+    expect(messenger.patched[0]!.body).toContain(
+      '1. [交付说明](https://feishu.example/docx/doc-1)',
+    )
+    // 指纹跟着链接变了（指纹驱动补链接）
+    expect(listImCards(booted.stack.db)[0]!.fingerprint).not.toBe(before.fingerprint)
+    expect(larkSdk.client.calls.importPolls).toEqual([{ path: { ticket: 'tk_1' } }])
+
+    // 第 3 轮：缓存命中（不再导入），链接不变 → 指纹不变 → 既不重发也不 patch
+    const tick3 = await booted.stack.pollCards()
+    expect(tick3).toMatchObject({ sent: [], patched: [], unchanged: [workitemId] })
     expect(larkSdk.client.calls.uploads).toHaveLength(1)
     expect(larkSdk.client.calls.importTasks).toHaveLength(1)
     expect(larkSdk.client.calls.importPolls).toHaveLength(1)
-    expect(messenger.sent).toHaveLength(1)
-    expect(messenger.patched).toHaveLength(0)
+  })
+
+  it('一个材料导入卡住不阻塞同轮：其它工单照常发卡与关单（导入在后台挂着）', async () => {
+    const ws = makeWorkspace()
+    workspaces.push(ws)
+    const gate = deferred<{ file_token: string }>()
+    const larkSdk = createFakeLarkSdk({
+      handlers: {
+        // 上传一直挂着：模拟一个卡住的导入（真实上限是 45s 等结果 + 10s 调用超时）
+        uploadAll: () => gate.promise,
+      },
+    })
+    const messenger = fakeMessenger()
+    const booted = await bootWithIm({
+      root: ws.root,
+      imOptions: { docFolderToken: 'fld_fake' },
+      messenger,
+      larkSdk,
+    })
+    // 工单 A：带一份交付文件，导入会卡住
+    const a = await seedInReview(booted, { outputPath: 'outputs/report.md' })
+    // 工单 B：同一项目下另一个在审工单（无 outputs，不触发导入）
+    const remote = booted.ctx.get('devCompanyRemote') as any
+    const created = (await remote.createWorkitem({
+      project_id: a.projectId,
+      title: '另一张在审',
+      input_content: '## 背景\nx',
+      to: 'dev',
+      requires_review: true,
+    })) as { id: string }
+    await booted.settle()
+    const workingB = await remote.getWorkitem(created.id)
+    await booted.stack.runtime.workitem_submit({
+      id: created.id,
+      lease_id: workingB.lease_id as string,
+      output_content: '交付',
+    })
+
+    // 第 1 轮：A 的后台导入卡住（gate 不 resolve），本轮照常结束并给两张都发卡
+    const startedAt = Date.now()
+    const tick1 = await booted.stack.pollCards()
+    expect(Date.now() - startedAt).toBeLessThan(2000)
+    expect(tick1).toMatchObject({ sent: expect.arrayContaining([a.workitemId, created.id]) })
+    expect(messenger.sent).toHaveLength(2)
+    const cardA = messenger.sent.find((entry) => entry.body.includes('待验收的交付'))!
+    expect(cardA.body).toContain('1. 交付说明')
+    expect(cardA.body).not.toContain('](')
+    // 后台导入已经发起了上传（挂在 gate 上，不阻塞本轮）；在飞集合只挂着一个
+    await until(() => larkSdk.client.calls.uploads.length === 1)
+    expect(booted.stack.imDocLinks!.pendingImports()).toBe(1)
+
+    // B 通过 → 离开 in_review；下一轮（A 的导入仍挂着）B 的卡片照常关单（patch 终态）
+    const cards = listImCards(booted.stack.db)
+    const cardB = cards.find((card) => card.workitem_id === created.id)!
+    const approved = await booted.stack.cardActionHandler!.handle({
+      messageId: cardB.message_id,
+      chatId: CHAT,
+      openId: 'ou_reviewer_1',
+      action: 'approve',
+    })
+    expect(approved).toEqual({ type: 'success', content: '已通过' })
+    const tick2 = await booted.stack.pollCards()
+    expect(tick2).toMatchObject({ sent: [], closed: [created.id] })
+    expect(messenger.patched).toHaveLength(1)
+    expect(messenger.patched[0]!.messageId).toBe(cardB.message_id)
+    expect(messenger.patched[0]!.body).toContain('处理结果：已处理')
+    // A 的材料还在飞：不重复触发第二次导入（in-flight 去重）
+    expect(larkSdk.client.calls.uploads).toHaveLength(1)
+    expect(booted.stack.imDocLinks!.pendingImports()).toBe(1)
+
+    // 放行卡住的上传：后台导入收尾（A 的卡片下一轮会 patch 补链接）
+    gate.resolve({ file_token: 'ft_late' })
+    await booted.stack.imDocLinks!.waitForImports()
+    expect(booted.stack.imDocLinks!.pendingImports()).toBe(0)
   })
 
   it('同一材料最多 2 次：导入失败两次后第 3 轮不再请求，卡片回退文件名', async () => {
@@ -445,31 +560,37 @@ describe('文档导入（doc_folder_token / 每材料最多 2 次 / 失败回退
     })
     await seedInReview(booted, { outputPath: 'outputs/report.md' })
 
+    // 第 1 轮：触发第 1 次导入（后台）；卡片回退文件名
     await booted.stack.pollCards()
     expect(messenger.sent).toHaveLength(1)
-    // 卡片回退文件名（没有 markdown 链接语法）
     expect(messenger.sent[0]!.body).toContain('1. 交付说明')
     expect(messenger.sent[0]!.body).not.toContain('](')
-    expect(logs.warn.join('\n')).toContain('第 1/2 次')
+    await booted.stack.imDocLinks!.waitForImports()
     expect(larkSdk.client.calls.uploads).toHaveLength(1)
     expect(larkSdk.client.calls.importTasks).toHaveLength(1)
+    expect(logs.warn.join('\n')).toContain('第 1/2 次')
+    expect(logs.warn.join('\n')).toContain('下一轮重试')
 
+    // 第 2 轮：触发第 2 次（最后一次机会）
     await booted.stack.pollCards()
-    expect(logs.warn.join('\n')).toContain('第 2/2 次')
-    expect(logs.warn.join('\n')).toContain('不再重试')
+    await booted.stack.imDocLinks!.waitForImports()
     expect(larkSdk.client.calls.uploads).toHaveLength(2)
     expect(larkSdk.client.calls.importTasks).toHaveLength(2)
+    expect(logs.warn.join('\n')).toContain('第 2/2 次')
+    expect(logs.warn.join('\n')).toContain('不再重试')
 
-    // 第 3 轮：不再请求（导入次数上限），仍然回退文件名、指纹不变 → 不 patch
-    await booted.stack.pollCards()
+    // 第 3 轮：不再请求（导入次数上限），仍然回退文件名、指纹不变 → 不重发也不 patch
+    const tick3 = await booted.stack.pollCards()
+    await booted.stack.imDocLinks!.waitForImports()
     expect(larkSdk.client.calls.uploads).toHaveLength(2)
     expect(larkSdk.client.calls.importTasks).toHaveLength(2)
     expect(larkSdk.client.calls.importPolls).toHaveLength(0)
+    expect(tick3).toMatchObject({ sent: [], patched: [], unchanged: [expect.any(String)] })
     expect(messenger.sent).toHaveLength(1)
     expect(messenger.patched).toHaveLength(0)
   })
 
-  it('缺 doc_folder_token：可读 warn + 卡片链接回退文件名（不建 SDK Client）', async () => {
+  it('缺 doc_folder_token：可读 warn + 卡片链接回退文件名（不建 SDK Client、不建链接解析器）', async () => {
     const ws = makeWorkspace()
     workspaces.push(ws)
     const larkSdk = createFakeLarkSdk()
@@ -479,6 +600,7 @@ describe('文档导入（doc_folder_token / 每材料最多 2 次 / 失败回退
     await seedInReview(booted, { outputPath: 'outputs/report.md' })
 
     await booted.stack.pollCards()
+    expect(booted.stack.imDocLinks).toBeUndefined()
     expect(logs.warn.join('\n')).toContain('缺少 im.doc_folder_token')
     expect(logs.warn.join('\n')).toContain('回退文件名')
     expect(messenger.sent).toHaveLength(1)

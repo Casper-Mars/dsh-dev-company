@@ -21,6 +21,9 @@ import type { HttpInstance } from '@larksuiteoapi/node-sdk'
 /** 日志前缀。 */
 const TAG = '[dsh-dev-company/im]'
 
+/** 单次调用默认超时（毫秒）：卡片约束要求「客户端调用自带超时」，方案没写死数值，本卡定 10s。 */
+export const DEFAULT_FEISHU_TIMEOUT_MS = 10_000
+
 /** 飞书 SDK 的日志口（结构同 SDK 的 `Logger`；`info` / `debug` / `trace` 走 no-op，不刷屏）。 */
 export interface LarkLoggerLike {
   error(...args: unknown[]): void
@@ -162,6 +165,8 @@ export interface LarkWsClientOptions {
   appSecret: string
   autoReconnect: boolean
   logger: LarkLoggerLike
+  /** 首连握手与 HTTP 端点发现（pullConnectConfig）的单次超时（毫秒）；缺省无超时。 */
+  timeoutMs?: number
   onReady?: () => void
   onError?: (error: Error) => void
   onReconnecting?: () => void
@@ -173,6 +178,29 @@ export interface LarkSdkLike {
   createClient(options: LarkClientOptions): LarkClientLike
   createEventDispatcher(options: LarkEventDispatcherOptions): LarkEventDispatcherLike
   createWsClient(options: LarkWsClientOptions): LarkWsClientLike
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+export { messageOf }
+
+/**
+ * 判 SDK 的响应信封：`code === 0` 才算成功，否则把 code / msg 交给调用方的错误工厂翻成可读错。
+ * 两个调用方（出站 / 文档导入）共用这一份判定，错误类由调用方注入（`failure(detail)` 决定文案与类型）。
+ */
+export function expectLarkOk<T extends LarkApiResponse>(
+  response: T | null | undefined,
+  failure: (detail: string) => Error,
+): T {
+  if (response === undefined || response === null) throw failure('响应为空')
+  if (response.code !== 0) {
+    throw failure(
+      'code=' + String(response.code ?? '（缺）') + ' msg=' + String(response.msg ?? '（空）'),
+    )
+  }
+  return response
 }
 
 /** 把 SDK 日志转进接线层 warn 的日志口（error / warn → warn，其余静默）。 */
@@ -220,7 +248,27 @@ export async function loadLarkSdk(): Promise<LarkSdkLike> {
     },
     createEventDispatcher: (options) =>
       new EventDispatcher(options) as unknown as LarkEventDispatcherLike,
-    createWsClient: (options) => new WSClient(options) as unknown as LarkWsClientLike,
+    createWsClient: (options) => {
+      // 长连接的首连（pullConnectConfig 的 HTTP 端点发现 + WebSocket 握手）也要有超时：
+      // 同一份 httpInstance 包装（axios timeout）与 handshakeTimeoutMs 一起传进去
+      const httpInstance =
+        options.timeoutMs === undefined
+          ? (defaultHttp as unknown as HttpInstance)
+          : (withRequestTimeout(defaultHttp, options.timeoutMs) as unknown as HttpInstance)
+      const ws = new WSClient({
+        appId: options.appId,
+        appSecret: options.appSecret,
+        autoReconnect: options.autoReconnect,
+        logger: options.logger,
+        httpInstance,
+        ...(options.timeoutMs === undefined ? {} : { handshakeTimeoutMs: options.timeoutMs }),
+        ...(options.onReady === undefined ? {} : { onReady: options.onReady }),
+        ...(options.onError === undefined ? {} : { onError: options.onError }),
+        ...(options.onReconnecting === undefined ? {} : { onReconnecting: options.onReconnecting }),
+        ...(options.onReconnected === undefined ? {} : { onReconnected: options.onReconnected }),
+      })
+      return ws as unknown as LarkWsClientLike
+    },
   }
 }
 
@@ -274,4 +322,44 @@ export function withDeadline<T>(
   return Promise.race([pending, timeout]).finally(() => {
     if (timer !== undefined) clearTimeout(timer)
   })
+}
+
+/** 一次带超时的 SDK 调用的依赖（出站 / 文档导入共用；错误类由 `failure` 注入）。 */
+export interface LarkCallDeps {
+  /** 取 SDK Client（惰性建；建不起来抛出的原始错会被翻成「客户端建不起来」）。 */
+  client: () => Promise<LarkClientLike>
+  timeoutMs: number
+  /** 调用方的错误工厂：`(动作, 路径, 细节) => 可读 Error`。 */
+  failure: (action: string, path: string, detail: string) => Error
+}
+
+/**
+ * 建一个「带超时的 SDK 调用」函数：懒建客户端 → 等调用最多 `timeoutMs` 毫秒 → 超时 / 传输 / 客户端错误
+ * 都由注入的 `failure` 翻成调用方可读错（错误类型统一由调用方决定）。
+ *
+ * 出站（`feishu.ts`）与文档导入（`importer.ts`）共用这一份，不再各写一遍 `call`。
+ */
+export function createLarkCall(deps: LarkCallDeps): <T>(
+  action: string,
+  path: string,
+  run: (client: LarkClientLike) => Promise<T>,
+) => Promise<T> {
+  return async <T>(action: string, path: string, run: (client: LarkClientLike) => Promise<T>): Promise<T> => {
+    let resolved: LarkClientLike
+    try {
+      resolved = await deps.client()
+    } catch (error) {
+      throw deps.failure(action, path, '客户端建不起来：' + messageOf(error))
+    }
+    let timedOut = false
+    try {
+      return await withDeadline(run(resolved), deps.timeoutMs, () => {
+        timedOut = true
+        return new Error('lark call timed out')
+      })
+    } catch (error) {
+      if (timedOut) throw deps.failure(action, path, '超过 ' + deps.timeoutMs + 'ms 未返回')
+      throw deps.failure(action, path, messageOf(error))
+    }
+  }
 }

@@ -12,7 +12,7 @@
  * | 卡片轮询器 | `createReviewCardPoller({ runtime, db, messenger, config, resolveProjectName, resolveLinks })` | 只在 `im.enabled` 时建 |
  * | 审核回调 | `createCardActionHandler({ db, decide, allowedChatIds })` | 只在 `im.enabled` 时建 |
  * | 长连接回调 | `createCardActionConnection({ appId, appSecret, handler, sdk })` | 只在 `im.enabled` 时建并 `start()`；只订阅 `card.action.trigger` |
- * | 文档导入 | `createDocImporter` + `createDocLinkResolver` | 只在 `im.enabled` 且配了 `doc_folder_token` 时建；注入 poller 的 `resolveLinks` |
+ * | 文档导入 | `createDocImporter` + `createDocLinkResolver` | 只在 `im.enabled` 且配了 `doc_folder_token` 时建；注入 poller 的 `resolveLinks`（同步返回、导入在后台跑，完成后下一轮指纹变化 → patch 补链接；栈上留 `imDocLinks` 供对账） |
  * | Typert 服务 | `ctx.plugin(DevCompanyRemoteService, deps)` | 浏览器数据通道（十六个 `@Remote` 方法） |
  * | 文件服务 | `createLocalFileService({ filesDir })` | `files.*` 处理器与数据服务 |
  * | agent 工具面 | `createWorkitemToolDefinitions({ runtime })` → `ctx.tools.register(...)` | **六个 `workitem_*` 工具**（create / list / get / update / submit / cancel）；execute 走同一个 `triggeredRuntime`（写排串行队列、读透传），`ctx.tools` 缺失只 warn 不阻断接线 |
@@ -29,7 +29,9 @@
  * 卡片回调走飞书**长连接**（`src/im/ws.ts`）：`im.enabled=true` 时建**一条**连接（整 Host 一条，守卫在一次性
  * 构造层），`dispose` 时 `stop()`；启动失败只 warn（`start()` 永不 reject），不阻断宿主。
  * 文档导入（`doc_folder_token` / 每材料最多 2 次）在接线层装配并注入 poller 的 `resolveLinks`；
- * 缺 `doc_folder_token` 只 warn、卡片产物链接回退文件名（poller 的缺省降级）。
+ * 缺 `doc_folder_token` 只 warn、卡片产物链接回退文件名（poller 的缺省降级）。**导入不在发卡关键路径上**：
+ * `resolveLinks` 同步回退文件名并在后台触发导入（不 await、同一材料 in-flight 去重），导入完成后下一轮
+ * 指纹（含链接 url）变化 → patch 原卡补链接；一轮 `tick` 不会被一个卡住的导入拖住。
  * **飞书三处（出站发卡 / 文档导入 / 回调长连接）统一走官方 SDK**（适配层 `src/im/lark-sdk.ts`，按需懒加载）：
  * 接线层用同一份 `larkSdk` 注入面把它们接进 `im` 的三件实例（单测注入假 SDK，不连真飞书）。
  *
@@ -60,10 +62,10 @@ import {
 } from './config.js'
 import { createLocalFileService, type LocalFileService } from './files/file-service.js'
 import { createCardActionHandler, type CardActionHandler } from './im/callback.js'
-import { createDocLinkResolver } from './im/doc-links.js'
-import { createFeishuMessenger, DEFAULT_FEISHU_TIMEOUT_MS } from './im/feishu.js'
+import { createDocLinkResolver, type DocLinkResolver } from './im/doc-links.js'
+import { createFeishuMessenger } from './im/feishu.js'
 import { createDocImporter } from './im/importer.js'
-import type { LarkSdkLike } from './im/lark-sdk.js'
+import { DEFAULT_FEISHU_TIMEOUT_MS, type LarkSdkLike } from './im/lark-sdk.js'
 import {
   createReviewCardPoller,
   type ReviewCardPoller,
@@ -157,6 +159,11 @@ export interface DevCompanyStack {
   readonly cardActionHandler: CardActionHandler | undefined
   /** 卡片回调的长连接（`im.enabled=true` 时建，`dispose` 时 stop）；关着 / 装配失败时是 `undefined`。 */
   readonly imConnection: CardActionConnection | undefined
+  /**
+   * 产物链接解析器（文档导入，`im.enabled=true` 且配了 `doc_folder_token` 时建）；`resolveLinks` 同步返回，
+   * 导入在后台跑（`waitForImports()` 是自测 / 验收的对账点）；关着 / 缺 token 时是 `undefined`。
+   */
+  readonly imDocLinks: DocLinkResolver | undefined
   /** 已注册到 `ctx.tools` 的 agent 工具名（`ctx.tools` 不可用时是空数组，接线会 warn）。 */
   readonly registeredTools: readonly string[]
   /** 手动打一轮调度 tick（定时器之外的验收入口），跑完等触发轮次结束。 */
@@ -698,6 +705,7 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
     let imPoller: ReviewCardPoller | undefined
     let cardActionHandler: CardActionHandler | undefined
     let imConnection: CardActionConnection | undefined
+    let imDocLinks: DocLinkResolver | undefined
     if (config.im.enabled) {
       try {
         const messenger =
@@ -726,7 +734,8 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
               ...(options.larkSdk === undefined ? {} : { sdk: options.larkSdk }),
               warn,
             })
-            resolveLinks = createDocLinkResolver({ importer, files, info, warn })
+            imDocLinks = createDocLinkResolver({ importer, files, info, warn })
+            resolveLinks = imDocLinks
           } catch (error) {
             warn(WIRING_TAG + ' 文档导入装配失败（卡片产物链接回退文件名）：' + messageOf(error))
           }
@@ -838,6 +847,7 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
       imPoller,
       cardActionHandler,
       imConnection,
+      imDocLinks,
       registeredTools: toolDisposers.length === 0 ? [] : [...WORKITEM_TOOL_NAMES],
       tick: async (): Promise<void> => {
         requestPass({ kind: 'tick' })

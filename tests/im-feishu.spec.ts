@@ -7,11 +7,8 @@
  * 真实 SDK 与请求形状的对照在 `tests/im-lark-sdk.spec.ts`（假传输层 + 真 Client）。
  */
 import { describe, expect, it } from 'vitest'
-import {
-  DEFAULT_FEISHU_TIMEOUT_MS,
-  FeishuClientError,
-  createFeishuMessenger,
-} from '../src/im/feishu.js'
+import { FeishuClientError, createFeishuMessenger } from '../src/im/feishu.js'
+import { DEFAULT_FEISHU_TIMEOUT_MS } from '../src/im/lark-sdk.js'
 import { createFakeLarkClient, createFakeLarkSdk } from './im-fake-sdk.js'
 
 describe('飞书卡片客户端（官方 SDK Client）', () => {

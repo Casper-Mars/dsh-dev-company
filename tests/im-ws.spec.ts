@@ -64,6 +64,9 @@ function fakeSdk(options: { start?: () => Promise<void>; failCreate?: boolean } 
         async start(started) {
           starts.push(started)
           if (options.start !== undefined) await options.start()
+          // 成功启动才算首次握手成功：调 onReady（「已启动并已就绪」的日志只在这里打）
+          const onReady = params.onReady
+          if (typeof onReady === 'function') onReady()
         },
         close() {
           closes += 1
@@ -220,6 +223,8 @@ describe('长连接回调入口（createCardActionConnection）', () => {
     const { sdk, info } = await started({ handler })
     expect(sdk.clients).toHaveLength(1)
     expect(sdk.clients[0]).toMatchObject({ appId: 'cli_fake_app', appSecret: 'fake_secret_not_real' })
+    // 首连也要有超时：timeoutMs 传进 createWsClient（适配层据此配 httpInstance 与 handshakeTimeoutMs）
+    expect(sdk.clients[0]!.timeoutMs).toBe(10_000)
     expect(sdk.registerCalls()).toBe(1)
     expect([...sdk.handlers.keys()]).toEqual(['card.action.trigger'])
     expect(sdk.starts).toHaveLength(1)
@@ -240,7 +245,8 @@ describe('长连接回调入口（createCardActionConnection）', () => {
       },
     ])
     expect(response).toEqual({ toast: { type: 'success', content: '已打回' } })
-    expect(info.join('\n')).toContain('飞书长连接已启动')
+    // 「已启动」只在 onReady（首次握手成功）时打
+    expect(info.join('\n')).toContain('飞书长连接已启动并已就绪')
   })
 
   it('start 幂等：同一实例调两次只建一个连接；stop 关一次、再 stop 不再关、stop 后 start 不建连接', async () => {
@@ -302,10 +308,13 @@ describe('长连接回调入口（createCardActionConnection）', () => {
   it('启动失败只 warn、不 reject（宿主不受影响）；SDK 构造抛错同样只 warn', async () => {
     const failing = fakeSdk({ start: async () => Promise.reject(new Error('pullConnectConfig failed: code=10003')) })
     const warn: string[] = []
-    const { connection } = await started({ sdk: failing, warn })
+    const info: string[] = []
+    const { connection } = await started({ sdk: failing, warn, info })
     await expect(connection.start()).resolves.toBeUndefined()
     expect(warn.join('\n')).toContain('飞书长连接启动失败')
     expect(warn.join('\n')).toContain('code=10003')
+    // 启动失败（onReady 没被调）不能打「已启动」的假信号
+    expect(info.join('\n')).not.toContain('已启动')
 
     const broken = fakeSdk({ failCreate: true })
     const brokenWarn: string[] = []
@@ -344,11 +353,11 @@ describe('长连接回调入口（createCardActionConnection）', () => {
       onError?: (error: Error) => void
     }
     expect(params.autoReconnect).toBe(true)
-    params.onReady?.()
+    // onReady 在 start 成功时已自动调过一次（首次握手成功）
+    expect(info.join('\n')).toContain('飞书长连接已启动并已就绪')
     params.onReconnecting?.()
     params.onReconnected?.()
     params.onError?.(new Error('handshake timeout'))
-    expect(info.join('\n')).toContain('飞书长连接已就绪')
     expect(info.join('\n')).toContain('飞书长连接已重连')
     expect(warn.join('\n')).toContain('飞书长连接断开，SDK 正在重连')
     expect(warn.join('\n')).toContain('handshake timeout')

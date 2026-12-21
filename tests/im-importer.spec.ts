@@ -8,8 +8,9 @@
  * 时钟 / 等待也注入（不真等）。
  */
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_FEISHU_TIMEOUT_MS } from '../src/im/feishu.js'
+import { DEFAULT_FEISHU_TIMEOUT_MS } from '../src/im/lark-sdk.js'
 import {
+  DEFAULT_DOC_IMPORT_MAX_BYTES,
   DEFAULT_IMPORT_POLL_INTERVAL_MS,
   DEFAULT_IMPORT_WAIT_TIMEOUT_MS,
   FeishuImportError,
@@ -18,10 +19,12 @@ import {
 } from '../src/im/importer.js'
 import {
   DOC_IMPORT_MAX_ATTEMPTS,
+  DOC_LINK_CACHE_MAX_ENTRIES,
   createDocLinkResolver,
   type DocLinkFilesLike,
+  type DocLinkResolver,
 } from '../src/im/doc-links.js'
-import type { WorkItem } from '../src/domain/workitem.js'
+import { WorkitemError, type WorkItem } from '../src/domain/workitem.js'
 import { createFakeLarkSdk } from './im-fake-sdk.js'
 
 describe('飞书文档导入客户端（官方 SDK Client）', () => {
@@ -282,8 +285,8 @@ describe('飞书文档导入客户端（官方 SDK Client）', () => {
   })
 })
 
-/** 一份带 outputs 的工单（链接解析只读 id / outputs）。 */
-function workitem(outputs: WorkItem['outputs']): WorkItem {
+/** 一份带 outputs 的工单（链接解析只读 id / outputs / state / requires_review）；可覆盖字段。 */
+function workitem(outputs: WorkItem['outputs'], overrides: Partial<WorkItem> = {}): WorkItem {
   return {
     id: 'wi-1',
     project_id: 'p-1',
@@ -306,6 +309,7 @@ function workitem(outputs: WorkItem['outputs']): WorkItem {
     updated_at: '2026-01-01T00:00:00.000Z',
     started_at: null,
     finished_at: null,
+    ...overrides,
   }
 }
 
@@ -324,8 +328,8 @@ function fakeFiles(options: { content?: string; fail?: boolean } = {}): DocLinkF
   }
 }
 
-/** 假的导入器：记下每次 (name, content)，按序列返回结果（Error 就抛）。 */
-function fakeImporter(results: Array<string | Error>): DocImporter & {
+/** 假导入器：记下每次 (name, content)，按序列返回结果（Error 就抛、Promise 原样交回、字符串当 url）。 */
+function fakeImporter(results: Array<string | Error | Promise<string>>): DocImporter & {
   readonly calls: Array<{ name: string; content: Uint8Array | string }>
 } {
   const calls: Array<{ name: string; content: Uint8Array | string }> = []
@@ -335,74 +339,151 @@ function fakeImporter(results: Array<string | Error>): DocImporter & {
       calls.push({ name, content })
       const next = results[Math.min(calls.length - 1, results.length - 1)]
       if (next instanceof Error) throw next
+      if (next instanceof Promise) return next
       return next ?? 'https://feishu.example/docx/default'
     },
   }
 }
 
-describe('产物链接解析（createDocLinkResolver）', () => {
-  it('导入成功给链接（shape 不变：{title, url}），同一材料第二次解析不再请求', async () => {
-    const importer = fakeImporter(['https://feishu.example/docx/a', 'https://feishu.example/docx/b'])
+/** 一个可由测试控制何时完成的 promise（模拟卡住的导入）。 */
+function deferred<T = string>(): {
+  promise: Promise<T>
+  resolve(value: T): void
+  reject(error: unknown): void
+} {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+describe('文档导入大小上限（maxUploadBytes）', () => {
+  it('超上限：构造后导入前就抛可读错（不发上传请求）；等于上限放行；缺省 20MB；非法上限构造期报', async () => {
+    const lark = createFakeLarkSdk()
+    const importer = createDocImporter({
+      appId: 'cli_fake',
+      appSecret: 'secret_fake',
+      folderToken: 'fld_fake',
+      maxUploadBytes: 8,
+      sdk: lark.sdk,
+    })
+    await expect(importer.importMarkdown('大文档', '# 超过八个字节的正文')).rejects.toThrow(
+      FeishuImportError,
+    )
+    await expect(importer.importMarkdown('大文档', '# 超过八个字节的正文')).rejects.toThrow(
+      /文档太大.*超过上传上限 8 字节/,
+    )
+    expect(lark.client.calls.uploads, '超上限不该发上传请求').toHaveLength(0)
+
+    // 边界：正好等于上限放行
+    expect(await importer.importMarkdown('小文档', '12345678')).toBe('https://feishu.example/docx/abc')
+    expect(lark.client.calls.uploads).toHaveLength(1)
+    expect(lark.client.calls.uploads[0]!.data.size).toBe(8)
+
+    expect(DEFAULT_DOC_IMPORT_MAX_BYTES).toBe(20 * 1024 * 1024)
+    expect(() =>
+      createDocImporter({
+        appId: 'cli_fake',
+        appSecret: 'secret_fake',
+        folderToken: 'fld_fake',
+        maxUploadBytes: 0,
+      }),
+    ).toThrowError(/maxUploadBytes/)
+  })
+})
+
+describe('产物链接解析（createDocLinkResolver）：导入不阻塞发卡，后台完成后下一轮补链接', () => {
+  it('无缓存：同步回退文件名并触发后台导入（不 await）；完成后返回缓存链接，不再读文件 / 不再导入', async () => {
+    const importer = fakeImporter(['https://feishu.example/docx/a'])
     const files = fakeFiles()
     const info: string[] = []
     const warn: string[] = []
-    const resolveLinks = createDocLinkResolver({
+    const resolver = createDocLinkResolver({
       importer,
       files,
       info: (message) => info.push(message),
       warn: (message) => warn.push(message),
     })
-    const subject = workitem([
-      { id: 'out-1', title: '交付说明', kind: 'md', path: 'outputs/report.md' },
-      { id: 'out-2', title: '测试报告', kind: 'md', path: 'outputs/test.md' },
-    ])
-    const first = await resolveLinks(subject)
-    expect(first).toEqual([
-      { title: '交付说明', url: 'https://feishu.example/docx/a' },
-      { title: '测试报告', url: 'https://feishu.example/docx/b' },
-    ])
-    expect(importer.calls.map((call) => call.name)).toEqual(['交付说明', '测试报告'])
-    expect(files.reads).toEqual([
-      { workitemId: 'wi-1', path: 'outputs/report.md' },
-      { workitemId: 'wi-1', path: 'outputs/test.md' },
-    ])
-    // shape 检查：每项只有 title / url 两个键（resolveLinks 注入的形状不变）
-    expect(Object.keys(first[0]!).sort()).toEqual(['title', 'url'])
-    expect(info).toHaveLength(2)
-    expect(warn).toEqual([])
+    const subject = workitem([{ id: 'out-1', title: '交付说明', kind: 'md', path: 'outputs/report.md' }])
 
-    const second = await resolveLinks(subject)
-    expect(second).toEqual(first)
-    // 缓存命中：不再导入、也不再读文件
-    expect(importer.calls).toHaveLength(2)
-    expect(files.reads).toHaveLength(2)
+    const first = resolver(subject)
+    // 同步返回（不是 Promise）：这一轮不等导入，先回退文件名
+    expect(first instanceof Promise).toBe(false)
+    expect(first).toEqual([{ title: '交付说明', url: '' }])
+    // 后台导入已经触发（同步挂进在飞集合；本轮回退文件名、不等它）
+    expect(resolver.pendingImports()).toBe(1)
+    await resolver.waitForImports()
+    expect(resolver.pendingImports()).toBe(0)
+    expect(importer.calls).toHaveLength(1)
+
+    const second = resolver(subject)
+    expect(second).toEqual([{ title: '交付说明', url: 'https://feishu.example/docx/a' }])
+    // 缓存命中：不再读文件、不再导入
+    expect(importer.calls).toHaveLength(1)
+    expect(files.reads).toHaveLength(1)
+    expect(info.join('\n')).toContain('文档已导入')
+    expect(info.join('\n')).toContain('下一轮卡片补链接')
+    expect(warn).toEqual([])
+    // shape 检查：每项只有 title / url 两个键（resolveLinks 注入的形状不变）
+    expect(Object.keys((second as Array<Record<string, string>>)[0]!).sort()).toEqual(['title', 'url'])
   })
 
-  it('同一材料最多 2 次：失败两次后第三次不再请求，回退文件名（url 为空）', async () => {
+  it('in-flight 去重：同一材料连调两次只导一次；完成后返回链接', async () => {
+    const gate = deferred<string>()
+    const importer = fakeImporter([gate.promise])
+    const resolver = createDocLinkResolver({ importer, files: fakeFiles() })
+    const subject = workitem([{ id: 'out-1', title: '交付说明', kind: 'md', path: 'outputs/report.md' }])
+
+    expect(resolver(subject)).toEqual([{ title: '交付说明', url: '' }])
+    expect(resolver(subject)).toEqual([{ title: '交付说明', url: '' }])
+    // 在飞期间重复调用不重复起导入（在飞集合只挂了一个）
+    expect(resolver.pendingImports()).toBe(1)
+
+    gate.resolve('https://feishu.example/docx/late')
+    await resolver.waitForImports()
+    expect(resolver.pendingImports()).toBe(0)
+    expect(resolver(subject)).toEqual([{ title: '交付说明', url: 'https://feishu.example/docx/late' }])
+    // 只导过一次（去重）
+    expect(importer.calls).toHaveLength(1)
+  })
+
+  it('同一材料最多 2 次：失败计次、下一轮再试一次；2 次后不再请求（第 3 轮起仍回退文件名）', async () => {
     const importer = fakeImporter([new Error('导入失败（测试注入）')])
-    const files = fakeFiles()
     const warn: string[] = []
-    const resolveLinks = createDocLinkResolver({
+    const resolver = createDocLinkResolver({
       importer,
-      files,
+      files: fakeFiles(),
       warn: (message) => warn.push(message),
     })
     const subject = workitem([{ id: 'out-1', title: '交付说明', kind: 'md', path: 'outputs/report.md' }])
 
-    expect(await resolveLinks(subject)).toEqual([{ title: '交付说明', url: '' }])
+    // 第 1 轮：触发第 1 次导入（后台），本轮回退文件名
+    expect(resolver(subject)).toEqual([{ title: '交付说明', url: '' }])
+    expect(resolver.pendingImports()).toBe(1)
+    await resolver.waitForImports()
+    expect(importer.calls).toHaveLength(1)
     expect(warn.join('\n')).toContain('第 1/2 次')
     expect(warn.join('\n')).toContain('下一轮重试')
 
-    expect(await resolveLinks(subject)).toEqual([{ title: '交付说明', url: '' }])
+    // 第 2 轮：触发第 2 次导入（最后一次机会）
+    expect(resolver(subject)).toEqual([{ title: '交付说明', url: '' }])
+    expect(resolver.pendingImports()).toBe(1)
+    await resolver.waitForImports()
+    expect(importer.calls).toHaveLength(2)
     expect(warn.join('\n')).toContain('第 2/2 次')
     expect(warn.join('\n')).toContain('不再重试')
-    const warnLinesAfterTwo = warn.length
+    const warnsAfterTwo = warn.length
 
-    // 第 3 次：不再请求（导入器 / 文件服务都不被再调），仍然回退文件名
-    expect(await resolveLinks(subject)).toEqual([{ title: '交付说明', url: '' }])
+    // 第 3 轮起：不再请求（导入器 / 文件服务都不被再调），仍回退文件名、也不再 warn
+    for (let round = 0; round < 3; round += 1) {
+      expect(resolver(subject)).toEqual([{ title: '交付说明', url: '' }])
+    }
+    await resolver.waitForImports()
     expect(importer.calls).toHaveLength(DOC_IMPORT_MAX_ATTEMPTS)
-    expect(files.reads).toHaveLength(DOC_IMPORT_MAX_ATTEMPTS)
-    expect(warn).toHaveLength(warnLinesAfterTwo)
+    expect(warn).toHaveLength(warnsAfterTwo)
     expect(DOC_IMPORT_MAX_ATTEMPTS).toBe(2)
   })
 
@@ -410,14 +491,15 @@ describe('产物链接解析（createDocLinkResolver）', () => {
     const importer = fakeImporter(['https://feishu.example/docx/a'])
     const files = fakeFiles({ fail: true })
     const warn: string[] = []
-    const resolveLinks = createDocLinkResolver({
+    const resolver = createDocLinkResolver({
       importer,
       files,
       warn: (message) => warn.push(message),
     })
     const subject = workitem([{ id: 'out-1', title: '交付说明', kind: 'md', path: 'outputs/report.md' }])
     for (let round = 0; round < 4; round += 1) {
-      expect(await resolveLinks(subject)).toEqual([{ title: '交付说明', url: '' }])
+      expect(resolver(subject)).toEqual([{ title: '交付说明', url: '' }])
+      await resolver.waitForImports()
     }
     expect(importer.calls).toHaveLength(0)
     expect(files.reads).toHaveLength(2)
@@ -425,38 +507,87 @@ describe('产物链接解析（createDocLinkResolver）', () => {
     expect(warn.join('\n')).toContain('不再重试')
   })
 
-  it('第一次失败、第二次成功：返回链接（用满 2 次里的一次重试）', async () => {
-    const importer = fakeImporter([new Error('第一次失败（测试注入）'), 'https://feishu.example/docx/retry'])
-    const files = fakeFiles()
+  it('第一次失败、第二次成功：两次后返回链接（用满 2 次里的一次重试）', async () => {
+    const importer = fakeImporter([
+      new Error('第一次失败（测试注入）'),
+      'https://feishu.example/docx/retry',
+    ])
     const warn: string[] = []
-    const resolveLinks = createDocLinkResolver({
+    const resolver = createDocLinkResolver({
       importer,
-      files,
+      files: fakeFiles(),
       warn: (message) => warn.push(message),
     })
     const subject = workitem([{ id: 'out-1', title: '交付说明', kind: 'md', path: 'outputs/report.md' }])
-    expect(await resolveLinks(subject)).toEqual([{ title: '交付说明', url: '' }])
-    expect(await resolveLinks(subject)).toEqual([
+    expect(resolver(subject)).toEqual([{ title: '交付说明', url: '' }])
+    await resolver.waitForImports()
+    expect(warn.join('\n')).toContain('第 1/2 次')
+    expect(resolver(subject)).toEqual([{ title: '交付说明', url: '' }])
+    await resolver.waitForImports()
+    expect(resolver(subject)).toEqual([
       { title: '交付说明', url: 'https://feishu.example/docx/retry' },
     ])
     // 成功后再解析：复用缓存 url，不再请求
-    expect(await resolveLinks(subject)).toEqual([
+    expect(resolver(subject)).toEqual([
       { title: '交付说明', url: 'https://feishu.example/docx/retry' },
     ])
     expect(importer.calls).toHaveLength(2)
     expect(warn).toHaveLength(1)
   })
 
-  it('不同工单 / 不同材料各自计次；空标题退回 path 的文件名；空 outputs 给空数组', async () => {
+  it('工单离开 in_review / 关单后不再触发新导入（成功缓存仍给链接，供终态卡带上）；空 outputs 给空数组；空标题退回文件名', async () => {
     const importer = fakeImporter(['https://feishu.example/docx/a'])
     const files = fakeFiles()
-    const resolveLinks = createDocLinkResolver({ importer, files })
-    expect(await resolveLinks(workitem([]))).toEqual([])
+    const resolver = createDocLinkResolver({ importer, files })
 
+    // 已离审（关单循环里的调用）：没有缓存 → 回退文件名，且不触发导入
+    const closed = workitem([{ id: 'out-1', title: '交付说明', kind: 'md', path: 'outputs/report.md' }], {
+      state: 'done',
+    })
+    expect(resolver(closed)).toEqual([{ title: '交付说明', url: '' }])
+    expect(importer.calls).toHaveLength(0)
+    expect(files.reads).toHaveLength(0)
+    await resolver.waitForImports()
+
+    expect(resolver(workitem([]))).toEqual([])
+
+    // 在审 + 空标题：导入用 path 的文件名；成功后再离审仍给缓存链接
     const emptyTitle = workitem([{ id: 'out-1', title: '  ', kind: 'md', path: 'outputs/report.md' }])
-    expect(await resolveLinks(emptyTitle)).toEqual([
+    expect(resolver(emptyTitle)).toEqual([{ title: '  ', url: '' }])
+    await resolver.waitForImports()
+    expect(importer.calls[0]!.name).toBe('report.md')
+    expect(resolver(emptyTitle)).toEqual([{ title: '  ', url: 'https://feishu.example/docx/a' }])
+    expect(resolver({ ...emptyTitle, state: 'done' })).toEqual([
       { title: '  ', url: 'https://feishu.example/docx/a' },
     ])
-    expect(importer.calls[0]!.name).toBe('report.md')
+  })
+
+  it('LRU 容量：超过上限淘汰最久未用（被淘汰的材料重新计次）；非法 maxEntries 构造期报 invalid_argument', async () => {
+    const importer = fakeImporter(['https://feishu.example/docx/x'])
+    const resolver = createDocLinkResolver({ importer, files: fakeFiles(), maxEntries: 2 })
+    const subjectOf = (id: string): WorkItem =>
+      workitem([{ id: 'out-1', title: '交付说明', kind: 'md', path: 'outputs/report.md' }], { id })
+    const url = 'https://feishu.example/docx/x'
+
+    // wi-1 / wi-2 依次导入成功；wi-3 入表时淘汰最久未用的 wi-1
+    for (const id of ['wi-1', 'wi-2', 'wi-3']) {
+      resolver(subjectOf(id))
+      await resolver.waitForImports()
+    }
+    expect(importer.calls).toHaveLength(3)
+    // wi-2 仍命中（成功缓存直接给链接，不触发导入）
+    expect(resolver(subjectOf('wi-2'))).toEqual([{ title: '交付说明', url }])
+    expect(importer.calls).toHaveLength(3)
+    // wi-1 已被淘汰：重新触发一次导入（后台）
+    expect(resolver(subjectOf('wi-1'))).toEqual([{ title: '交付说明', url: '' }])
+    expect(resolver.pendingImports()).toBe(1)
+    await resolver.waitForImports()
+    expect(importer.calls).toHaveLength(4)
+    expect(resolver(subjectOf('wi-1'))).toEqual([{ title: '交付说明', url }])
+
+    expect(DOC_LINK_CACHE_MAX_ENTRIES).toBe(500)
+    expect(() =>
+      createDocLinkResolver({ importer, files: fakeFiles(), maxEntries: 0 }),
+    ).toThrowError(WorkitemError)
   })
 })

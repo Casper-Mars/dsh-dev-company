@@ -206,10 +206,12 @@ describe('官方 SDK 适配层（真 Client + 假传输层）', () => {
       logger,
     })
     expect(typeof dispatcher.register).toBe('function')
+    // 带 timeoutMs：适配层把 httpInstance（axios timeout）与 handshakeTimeoutMs 一起塞给 WSClient
     const ws = real.createWsClient({
       appId: 'cli_0123456789abcdef',
       appSecret: 'fake_secret_not_real',
       autoReconnect: true,
+      timeoutMs: 5000,
       logger,
     })
     expect(typeof ws.start).toBe('function')

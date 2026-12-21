@@ -13,28 +13,27 @@
  * web 路由），把事件翻成 `ImCardAction` 后交给 `src/im/callback.ts` 的 `createCardActionHandler`。
  *
  * **每次调用自带超时**：SDK 的 axios 实例没有默认超时——适配层按 `timeoutMs`（缺省 10s）给每次 HTTP 请求配
- * axios `timeout`（真中止），这里再用 `withDeadline` 兜一层可读超时（`超过 Nms 未返回`）；poller 把单张失败记进
- * `skipped`、下一轮重试，接口上就靠这条保证「单飞的一轮不会被一个慢请求顶住整条链」。
+ * axios `timeout`（真中止），这里再用 `createLarkCall`（内部 `withDeadline`）兜一层可读超时
+ * （`超过 Nms 未返回`）；poller 把单张失败记进 `skipped`、下一轮重试，接口上就靠这条保证
+ * 「单飞的一轮不会被一个慢请求顶住整条链」。
  *
  * 错误口径不变：SDK 的业务错误（`code !== 0`）与传输错误都翻成可读中文 `FeishuClientError`（带动作、路径、
- * code / msg）；SDK 的客户端从外面注入（`sdk`，单测用假 SDK），**不连真网络、不使用真实 app_secret**。
+ * code / msg）；超时与响应信封判定共用 `src/im/lark-sdk.ts` 的那一份（`createLarkCall` / `expectLarkOk`）。
+ * SDK 的客户端从外面注入（`sdk`，单测用假 SDK），**不连真网络、不使用真实 app_secret**。
  * 不读环境变量、不写磁盘、不打印凭据（`app_secret` 只进 SDK 的 Client 构造参数）。
  */
 import {
+  DEFAULT_FEISHU_TIMEOUT_MS,
+  createLarkCall,
   createLazyLarkClient,
   createSdkLogger,
-  withDeadline,
-  type LarkApiResponse,
-  type LarkClientLike,
+  expectLarkOk,
   type LarkSdkLike,
 } from './lark-sdk.js'
 import type { ImCardMessenger } from './types.js'
 
 /** 日志前缀。 */
 const TAG = '[dsh-dev-company/im]'
-
-/** 单次调用默认超时（毫秒）：卡片约束要求「客户端调用自带超时」，方案没写死数值，本卡定 10s。 */
-export const DEFAULT_FEISHU_TIMEOUT_MS = 10_000
 
 /** 构造飞书客户端的选项（`appId` / `appSecret` 来自 patch 的 `im` 段）。 */
 export interface FeishuMessengerOptions {
@@ -61,27 +60,6 @@ function failure(action: string, path: string, detail: string): FeishuClientErro
   return new FeishuClientError(TAG + ' ' + action + ' 失败（' + path + '）：' + detail)
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-/** 判 SDK 的响应信封：`code === 0` 才算成功，否则把 code / msg 翻成可读错。 */
-function ok<T extends LarkApiResponse>(
-  action: string,
-  path: string,
-  response: T | null | undefined,
-): T {
-  if (response === undefined || response === null) throw failure(action, path, '响应为空')
-  if (response.code !== 0) {
-    throw failure(
-      action,
-      path,
-      'code=' + String(response.code ?? '（缺）') + ' msg=' + String(response.msg ?? '（空）'),
-    )
-  }
-  return response
-}
-
 /**
  * 建飞书卡片客户端：`sendCard` / `patchCard` 两个动作，**每次调用自带超时**。
  *
@@ -105,42 +83,20 @@ export function createFeishuMessenger(options: FeishuMessengerOptions): ImCardMe
     logger: createSdkLogger(warn),
     ...(options.sdk === undefined ? {} : { sdk: options.sdk }),
   })
-
-  /** 一次 SDK 调用：懒建客户端 → 带可读超时的等待 → 把 SDK / 传输错误翻成 `FeishuClientError`。 */
-  const call = async <T>(
-    action: string,
-    path: string,
-    run: (client: LarkClientLike) => Promise<T>,
-  ): Promise<T> => {
-    let resolved: LarkClientLike
-    try {
-      resolved = await client()
-    } catch (error) {
-      throw failure(action, path, '客户端建不起来：' + messageOf(error))
-    }
-    try {
-      return await withDeadline(run(resolved), timeoutMs, () =>
-        failure(action, path, '超过 ' + timeoutMs + 'ms 未返回'),
-      )
-    } catch (error) {
-      if (error instanceof FeishuClientError) throw error
-      throw failure(action, path, messageOf(error))
-    }
-  }
+  const call = createLarkCall({ client, timeoutMs, failure })
 
   return {
     async sendCard(chatId: string, cardJson: string): Promise<string> {
       const action = '发卡'
       const path = '/open-apis/im/v1/messages?receive_id_type=chat_id'
-      const response = ok(
-        action,
-        path,
+      const response = expectLarkOk(
         await call(action, path, (resolved) =>
           resolved.im.v1.message.create({
             params: { receive_id_type: 'chat_id' },
             data: { receive_id: chatId, msg_type: 'interactive', content: cardJson },
           }),
         ),
+        (detail) => failure(action, path, detail),
       )
       const messageId = response.data?.message_id
       if (typeof messageId !== 'string' || messageId.trim() === '') {
@@ -151,12 +107,11 @@ export function createFeishuMessenger(options: FeishuMessengerOptions): ImCardMe
     async patchCard(messageId: string, cardJson: string): Promise<void> {
       const action = 'patch 卡片'
       const path = '/open-apis/im/v1/messages/' + encodeURIComponent(messageId)
-      ok(
-        action,
-        path,
+      expectLarkOk(
         await call(action, path, (resolved) =>
           resolved.im.v1.message.patch({ path: { message_id: messageId }, data: { content: cardJson } }),
         ),
+        (detail) => failure(action, path, detail),
       )
     },
   }

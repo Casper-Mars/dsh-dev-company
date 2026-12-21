@@ -134,10 +134,18 @@ export interface FakeLarkSdk {
 
 /**
  * 建假 SDK：`createClient` 回同一个假 Client（记录构造参数），`createEventDispatcher` 把 handler 记进
- * `handlers`，`createWsClient` 的 `start` 记进 `starts`（`options.start` 可让启动失败）、`close` 计数。
+ * `handlers`，`createWsClient` 的 `start` 记进 `starts`（`options.start` 可让启动失败；成功后按
+ * `options.ready`（默认 true）调 `onReady`，模拟首次握手成功）、`close` 计数。
  */
 export function createFakeLarkSdk(
-  options: { start?: () => Promise<void>; client?: FakeLarkClient; handlers?: FakeClientHandlers } = {},
+  options: {
+    /** 让 `WSClient.start()` 失败（默认成功）。 */
+    start?: () => Promise<void>
+    /** 成功启动后是否调 `onReady`（默认调：模拟首次握手成功，「已启动」日志才会出现）。 */
+    ready?: boolean
+    client?: FakeLarkClient
+    handlers?: FakeClientHandlers
+  } = {},
 ): FakeLarkSdk {
   const client = options.client ?? createFakeLarkClient(options.handlers)
   const handlers = new Map<string, (data: unknown) => unknown>()
@@ -166,6 +174,8 @@ export function createFakeLarkSdk(
         async start(started) {
           starts.push(started)
           if (options.start !== undefined) await options.start()
+          // 启动成功（start 没抛）才算首次握手成功：调 onReady（「已启动并已就绪」的日志只在这里打）
+          if (options.ready !== false) params.onReady?.()
         },
         close() {
           closes += 1

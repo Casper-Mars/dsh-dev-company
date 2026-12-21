@@ -54,7 +54,7 @@ async function bootWithIm(options: { root: string; overrides?: Record<string, un
       max_attempts: 3,
       im: {
         enabled: true,
-        app_id: 'cli_fake_app',
+        app_id: 'cli_0123456789abcdef',
         app_secret: 'fake_secret_not_real',
         allowed_chat_ids: [CHAT],
         poll_interval: '30s',

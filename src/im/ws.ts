@@ -20,8 +20,10 @@
  */
 import type { CardActionHandler } from './callback.js'
 import {
+  DEFAULT_FEISHU_TIMEOUT_MS,
   createSdkLogger,
   loadLarkSdk,
+  messageOf,
   type LarkEventDispatcherLike,
   type LarkSdkLike,
   type LarkWsClientLike,
@@ -108,14 +110,12 @@ export interface CardActionConnectionDeps {
   handler: CardActionHandler
   /** 官方 SDK 注入（单测用假实现，不连真网络）；缺省懒加载 `@larksuiteoapi/node-sdk`。 */
   sdk?: LarkSdkLike
+  /** 首连握手与端点发现的单次超时（毫秒）；缺省 {@link DEFAULT_FEISHU_TIMEOUT_MS}。 */
+  timeoutMs?: number
   /** info 日志（连接就绪 / 启动成功 / 停止）。 */
   info?: (message: string) => void
   /** warn 日志（启动失败 / 断线重连 / SDK 错误）。 */
   warn?: (message: string) => void
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /**
@@ -136,6 +136,12 @@ export function createCardActionConnection(deps: CardActionConnectionDeps): Card
   }
   const info = deps.info ?? ((message: string): void => {})
   const warn = deps.warn ?? ((message: string): void => console.warn(message))
+  const timeoutMs = deps.timeoutMs ?? DEFAULT_FEISHU_TIMEOUT_MS
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
+    throw new ImConnectionError(
+      TAG + ' timeoutMs 必须是正整数（毫秒），收到 ' + JSON.stringify(timeoutMs),
+    )
+  }
   // SDK 自己的日志：error / warn 转进接线层的 warn，其余静默（连接就绪与失败由 onReady / onError 报）
   const sdkLogger = createSdkLogger(warn)
 
@@ -170,8 +176,12 @@ export function createCardActionConnection(deps: CardActionConnectionDeps): Card
         appId,
         appSecret,
         autoReconnect: true,
+        timeoutMs,
         logger: sdkLogger,
-        onReady: () => info(TAG + ' 飞书长连接已就绪（卡片回调可用了）'),
+        // 「已启动」只在 onReady（首次握手成功）时打：SDK 的 start() 不等连上就返回，而且对不合形状的
+        // app_id 只打日志不抛错——提前报「已启动」会变成假信号
+        onReady: () =>
+          info(TAG + ' 飞书长连接已启动并已就绪（卡片回调走 ' + CARD_ACTION_EVENT_KEY + ' 长连接）'),
         onReconnecting: () => warn(TAG + ' 飞书长连接断开，SDK 正在重连'),
         onReconnected: () => info(TAG + ' 飞书长连接已重连'),
         onError: (error) => warn(TAG + ' 飞书长连接错误（SDK 重试仍失败）：' + messageOf(error)),
@@ -188,9 +198,7 @@ export function createCardActionConnection(deps: CardActionConnectionDeps): Card
             // 收尾失败不影响结论（连接本来就要停）
           }
         }
-        return
       }
-      info(TAG + ' 飞书长连接已启动（卡片回调走 ' + CARD_ACTION_EVENT_KEY + ' 长连接）')
     } catch (error) {
       // 已经 stop 过（拆卸期间启动失败）就不再报，避免拆卸尾巴上的噪音
       if (stopped) return
