@@ -1,166 +1,153 @@
 /**
- * 飞书出站客户端（`src/im/feishu.ts`）：发卡 / patch 两个动作，**每次调用自带超时**。
+ * 飞书出站客户端（`src/im/feishu.ts`）：发卡 / patch 两个动作走**官方 SDK** 的 `Client`
+ * （`im.v1.message.create` / `im.v1.message.patch`），**每次调用自带超时**。
  *
- * 传输层注入假 `fetch`（不连真网络、不用真实凭据）：验请求形状（token → 发卡 / patch）、
- * 业务错误翻可读错、超时中止、凭据缺失构造期就报。
+ * SDK 从外面注入（`createFakeLarkSdk` 的假 Client）：验「调了哪个 SDK 方法、带什么入参」、业务错误
+ * 翻可读错、缺 message_id、超时、客户端建不起来，**不连真网络、不用真实 app_secret**。
+ * 真实 SDK 与请求形状的对照在 `tests/im-lark-sdk.spec.ts`（假传输层 + 真 Client）。
  */
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_FEISHU_TIMEOUT_MS,
-  FEISHU_BASE_URL,
   FeishuClientError,
   createFeishuMessenger,
 } from '../src/im/feishu.js'
+import { createFakeLarkClient, createFakeLarkSdk } from './im-fake-sdk.js'
 
-interface RecordedRequest {
-  readonly url: string
-  readonly method: string
-  readonly body: unknown
-  readonly headers: Record<string, string>
-}
-
-/** 假 fetch：按 URL 前缀回放预设响应，并记录每次请求。 */
-function fakeFetch(
-  handler: (url: string, method: string) => { status?: number; json: unknown },
-  requests: RecordedRequest[],
-): (input: string, init?: RequestInit) => Promise<Response> {
-  return async (input, init) => {
-    const method = init?.method ?? 'GET'
-    requests.push({
-      url: input,
-      method,
-      body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
-      headers: (init?.headers ?? {}) as Record<string, string>,
-    })
-    const reply = handler(input, method)
-    const text = JSON.stringify(reply.json)
-    return {
-      status: reply.status ?? 200,
-      async text() {
-        return text
-      },
-    } as unknown as Response
-  }
-}
-
-describe('飞书卡片客户端', () => {
-  it('sendCard：先取 tenant_access_token，再按 chat_id 发 interactive 卡，返回 message_id', async () => {
-    const requests: RecordedRequest[] = []
+describe('飞书卡片客户端（官方 SDK Client）', () => {
+  it('sendCard：调 SDK 的 im.v1.message.create（receive_id_type=chat_id），返回 message_id；patch 调 im.v1.message.patch', async () => {
+    const lark = createFakeLarkSdk()
     const messenger = createFeishuMessenger({
       appId: 'cli_fake',
       appSecret: 'secret_fake',
-      fetchImpl: fakeFetch((url) => {
-        if (url.includes('tenant_access_token')) {
-          return { json: { code: 0, msg: 'ok', tenant_access_token: 't-fake', expire: 7200 } }
-        }
-        return { json: { code: 0, msg: 'ok', data: { message_id: 'om_1' } } }
-      }, requests),
+      sdk: lark.sdk,
     })
     const messageId = await messenger.sendCard('oc_chat', '{"header":{}}')
     expect(messageId).toBe('om_1')
-    expect(requests).toHaveLength(2)
-    expect(requests[0]!.url).toBe(FEISHU_BASE_URL + '/open-apis/auth/v3/tenant_access_token/internal')
-    expect(requests[0]!.method).toBe('POST')
-    expect(requests[0]!.body).toEqual({ app_id: 'cli_fake', app_secret: 'secret_fake' })
-    expect(requests[1]!.url).toBe(FEISHU_BASE_URL + '/open-apis/im/v1/messages?receive_id_type=chat_id')
-    expect(requests[1]!.method).toBe('POST')
-    expect(requests[1]!.headers.authorization).toBe('Bearer t-fake')
-    expect(requests[1]!.body).toEqual({
-      receive_id: 'oc_chat',
-      msg_type: 'interactive',
-      content: '{"header":{}}',
+    expect(lark.client.calls.messages).toEqual([
+      {
+        params: { receive_id_type: 'chat_id' },
+        data: { receive_id: 'oc_chat', msg_type: 'interactive', content: '{"header":{}}' },
+      },
+    ])
+    expect(lark.clientOptions).toHaveLength(1)
+    expect(lark.clientOptions[0]).toMatchObject({
+      appId: 'cli_fake',
+      appSecret: 'secret_fake',
+      timeoutMs: DEFAULT_FEISHU_TIMEOUT_MS,
     })
 
-    // 第二次动作复用 token（token 没过期不重取）
     await messenger.patchCard('om_1', '{"header":{"template":"grey"}}')
-    expect(requests).toHaveLength(3)
-    expect(requests[2]!.method).toBe('PATCH')
-    expect(requests[2]!.url).toBe(FEISHU_BASE_URL + '/open-apis/im/v1/messages/om_1')
-    expect(requests[2]!.body).toEqual({ content: '{"header":{"template":"grey"}}' })
+    expect(lark.client.calls.patches).toEqual([
+      { path: { message_id: 'om_1' }, data: { content: '{"header":{"template":"grey"}}' } },
+    ])
+    // SDK Client 只建一个（同一 messenger 复用；SDK 的 token 缓存在这个 Client 上）
+    expect(lark.clientOptions).toHaveLength(1)
   })
 
-  it('业务错误（code != 0）翻成可读错：带动作、路径、code 与 msg', async () => {
+  it('业务错误（code !== 0）翻成可读错：带动作、路径、code 与 msg', async () => {
+    const lark = createFakeLarkSdk({
+      handlers: { createMessage: () => ({ code: 230002, msg: 'bot not in chat' }) },
+    })
     const messenger = createFeishuMessenger({
       appId: 'cli_fake',
       appSecret: 'secret_fake',
-      fetchImpl: fakeFetch((url) => {
-        if (url.includes('tenant_access_token')) {
-          return { json: { code: 0, msg: 'ok', tenant_access_token: 't-fake', expire: 7200 } }
-        }
-        return { json: { code: 230002, msg: 'bot not in chat' } }
-      }, []),
+      sdk: lark.sdk,
     })
     await expect(messenger.sendCard('oc_chat', '{}')).rejects.toSatisfy((error: unknown) => {
       expect(error).toBeInstanceOf(FeishuClientError)
       const message = (error as Error).message
       expect(message).toContain('发卡 失败')
+      expect(message).toContain('/open-apis/im/v1/messages?receive_id_type=chat_id')
       expect(message).toContain('code=230002')
       expect(message).toContain('bot not in chat')
       return true
     })
   })
 
-  it('发卡响应缺 data.message_id：报可读错（不把空 id 记进 im_card 投影）', async () => {
+  it('patch 的业务错误同样翻可读错（动作是「patch 卡片」，路径带 message_id）', async () => {
+    const lark = createFakeLarkSdk({
+      handlers: { patchMessage: () => ({ code: 230020, msg: 'message not found' }) },
+    })
     const messenger = createFeishuMessenger({
       appId: 'cli_fake',
       appSecret: 'secret_fake',
-      fetchImpl: fakeFetch((url) => {
-        if (url.includes('tenant_access_token')) {
-          return { json: { code: 0, tenant_access_token: 't-fake', expire: 7200 } }
-        }
-        return { json: { code: 0, data: {} } }
-      }, []),
+      sdk: lark.sdk,
+    })
+    await expect(messenger.patchCard('om_9', '{}')).rejects.toThrow(/patch 卡片 失败.*code=230020/)
+  })
+
+  it('发卡响应缺 data.message_id：报可读错（不把空 id 记进 im_card 投影）', async () => {
+    const lark = createFakeLarkSdk({ handlers: { createMessage: () => ({ code: 0, data: {} }) } })
+    const messenger = createFeishuMessenger({
+      appId: 'cli_fake',
+      appSecret: 'secret_fake',
+      sdk: lark.sdk,
     })
     await expect(messenger.sendCard('oc_chat', '{}')).rejects.toThrow(/data\.message_id/)
   })
 
-  it('每次调用自带超时：超过 timeoutMs 中止并报可读错（不会把一轮轮询挂住）', async () => {
+  it('每次调用自带超时：SDK 调用超过 timeoutMs 未返回就报可读错（不会把一轮轮询挂住）', async () => {
+    const lark = createFakeLarkSdk({
+      handlers: { createMessage: () => new Promise<never>(() => {}) },
+    })
     const messenger = createFeishuMessenger({
       appId: 'cli_fake',
       appSecret: 'secret_fake',
       timeoutMs: 20,
-      fetchImpl: (_input, init) =>
-        new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => {
-            reject(new Error('aborted'))
-          })
-        }),
+      sdk: lark.sdk,
     })
     const started = Date.now()
     await expect(messenger.sendCard('oc_chat', '{}')).rejects.toThrow(/超过 20ms 未返回/)
     expect(Date.now() - started).toBeLessThan(1000)
   })
 
-  it('传输层抛错（网络失败）：报可读错并带原始原因', async () => {
+  it('SDK 调用抛错（传输层失败）：报可读错并带原始原因', async () => {
+    const lark = createFakeLarkSdk({
+      handlers: {
+        createMessage: () => {
+          throw new Error('ECONNREFUSED')
+        },
+      },
+    })
     const messenger = createFeishuMessenger({
       appId: 'cli_fake',
       appSecret: 'secret_fake',
-      fetchImpl: async () => {
-        throw new Error('ECONNREFUSED')
-      },
+      sdk: lark.sdk,
     })
     await expect(messenger.sendCard('oc_chat', '{}')).rejects.toThrow(/ECONNREFUSED/)
   })
 
-  it('凭据缺失 / 非法超时：构造期就报（不等到第一次发卡）', () => {
-    expect(() => createFeishuMessenger({ appId: ' ', appSecret: 'x' })).toThrow(/app_id/)
-    expect(() => createFeishuMessenger({ appId: 'x', appSecret: '' })).toThrow(/app_secret/)
-    expect(() => createFeishuMessenger({ appId: 'x', appSecret: 'y', timeoutMs: 0 })).toThrow(/timeoutMs/)
-    expect(DEFAULT_FEISHU_TIMEOUT_MS).toBe(10_000)
-  })
-
-  it('响应不是 JSON：报可读错（不把解析异常原样抛出去）', async () => {
+  it('SDK 客户端建不起来：第一次调用报可读错、不缓存失败（下一次调用重建并成功）', async () => {
+    const fake = createFakeLarkClient()
+    let attempts = 0
+    const lark = createFakeLarkSdk({ client: fake })
+    const flaky = {
+      ...lark.sdk,
+      createClient: (options: Parameters<typeof lark.sdk.createClient>[0]) => {
+        attempts += 1
+        if (attempts === 1) throw new Error('SDK 加载失败（测试注入）')
+        return lark.sdk.createClient(options)
+      },
+    }
     const messenger = createFeishuMessenger({
       appId: 'cli_fake',
       appSecret: 'secret_fake',
-      fetchImpl: async () =>
-        ({
-          status: 502,
-          async text() {
-            return '<html>bad gateway</html>'
-          },
-        }) as unknown as Response,
+      sdk: flaky,
     })
-    await expect(messenger.sendCard('oc_chat', '{}')).rejects.toThrow(/响应不是 JSON/)
+    await expect(messenger.sendCard('oc_chat', '{}')).rejects.toThrow(/客户端建不起来.*SDK 加载失败/)
+    expect(await messenger.sendCard('oc_chat', '{}')).toBe('om_1')
+    expect(attempts).toBe(2)
+    expect(fake.calls.messages).toHaveLength(1)
+  })
+
+  it('凭据缺失 / 非法超时：构造期就报（不等到第一次发卡）', () => {
+    const lark = createFakeLarkSdk()
+    expect(() => createFeishuMessenger({ appId: ' ', appSecret: 'x', sdk: lark.sdk })).toThrow(/app_id/)
+    expect(() => createFeishuMessenger({ appId: 'x', appSecret: '', sdk: lark.sdk })).toThrow(/app_secret/)
+    expect(() =>
+      createFeishuMessenger({ appId: 'x', appSecret: 'y', timeoutMs: 0, sdk: lark.sdk }),
+    ).toThrow(/timeoutMs/)
+    expect(DEFAULT_FEISHU_TIMEOUT_MS).toBe(10_000)
   })
 })

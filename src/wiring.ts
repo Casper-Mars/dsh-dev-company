@@ -9,8 +9,10 @@
  * | runtime | `createWorkitemRuntime({ db, from, leaseTtlMs, maxAttempts, isSessionLive })` | 调度器、审核决定器、Web 数据通道、工具层 |
  * | 调度器 | `createSessionDispatcher({ runtime, ensureSession, rolePreset })` | 五个钩子（见下） |
  * | 审核决定器 | `createReviewDecider({ runtime, db, wake })` | Web 收件箱与飞书卡片共用一份 `decide` |
- * | 卡片轮询器 | `createReviewCardPoller({ runtime, db, messenger, config, resolveProjectName })` | 只在 `im.enabled` 时建 |
+ * | 卡片轮询器 | `createReviewCardPoller({ runtime, db, messenger, config, resolveProjectName, resolveLinks })` | 只在 `im.enabled` 时建 |
  * | 审核回调 | `createCardActionHandler({ db, decide, allowedChatIds })` | 只在 `im.enabled` 时建 |
+ * | 长连接回调 | `createCardActionConnection({ appId, appSecret, handler, sdk })` | 只在 `im.enabled` 时建并 `start()`；只订阅 `card.action.trigger` |
+ * | 文档导入 | `createDocImporter` + `createDocLinkResolver` | 只在 `im.enabled` 且配了 `doc_folder_token` 时建；注入 poller 的 `resolveLinks` |
  * | Typert 服务 | `ctx.plugin(DevCompanyRemoteService, deps)` | 浏览器数据通道（十六个 `@Remote` 方法） |
  * | 文件服务 | `createLocalFileService({ filesDir })` | `files.*` 处理器与数据服务 |
  * | agent 工具面 | `createWorkitemToolDefinitions({ runtime })` → `ctx.tools.register(...)` | **六个 `workitem_*` 工具**（create / list / get / update / submit / cancel）；execute 走同一个 `triggeredRuntime`（写排串行队列、读透传），`ctx.tools` 缺失只 warn 不阻断接线 |
@@ -24,6 +26,12 @@
  * - `onHostStartup`：接线末尾打一次（回收上一进程遗留的 `working`，再扫全部 `queued`）；
  * - `onTick`：**一个** `setInterval`（`config.tick_interval`，缺省 30s），**不叠加**。
  * 卡片轮询同样**一个** `setInterval`（`config.im.poll_interval`），且 `im.enabled=false` 时不建定时器。
+ * 卡片回调走飞书**长连接**（`src/im/ws.ts`）：`im.enabled=true` 时建**一条**连接（整 Host 一条，守卫在一次性
+ * 构造层），`dispose` 时 `stop()`；启动失败只 warn（`start()` 永不 reject），不阻断宿主。
+ * 文档导入（`doc_folder_token` / 每材料最多 2 次）在接线层装配并注入 poller 的 `resolveLinks`；
+ * 缺 `doc_folder_token` 只 warn、卡片产物链接回退文件名（poller 的缺省降级）。
+ * **飞书三处（出站发卡 / 文档导入 / 回调长连接）统一走官方 SDK**（适配层 `src/im/lark-sdk.ts`，按需懒加载）：
+ * 接线层用同一份 `larkSdk` 注入面把它们接进 `im` 的三件实例（单测注入假 SDK，不连真飞书）。
  *
  * **触发合并（in-flight 合并，`dispatch.ts` 留给接线层那件事）**：同一时间只跑一轮派发（调度器内部
  * 单飞），接线层再加一层「在飞的一轮没结束时，新的触发只留一条待跑」——`setInterval` 与连续写操作不会
@@ -52,9 +60,17 @@ import {
 } from './config.js'
 import { createLocalFileService, type LocalFileService } from './files/file-service.js'
 import { createCardActionHandler, type CardActionHandler } from './im/callback.js'
-import { createFeishuMessenger, DEFAULT_FEISHU_TIMEOUT_MS, type FeishuFetchLike } from './im/feishu.js'
-import { createReviewCardPoller, type ReviewCardPoller } from './im/poller.js'
+import { createDocLinkResolver } from './im/doc-links.js'
+import { createFeishuMessenger, DEFAULT_FEISHU_TIMEOUT_MS } from './im/feishu.js'
+import { createDocImporter } from './im/importer.js'
+import type { LarkSdkLike } from './im/lark-sdk.js'
+import {
+  createReviewCardPoller,
+  type ReviewCardPoller,
+  type ReviewLinksResolver,
+} from './im/poller.js'
 import type { ImCardMessenger } from './im/types.js'
+import { createCardActionConnection, type CardActionConnection } from './im/ws.js'
 import { peekService, readService, type DomainLogger } from './plugin.js'
 import {
   createSessionDispatcher,
@@ -139,6 +155,8 @@ export interface DevCompanyStack {
   readonly imPoller: ReviewCardPoller | undefined
   /** 卡片回调处理器；`im.enabled=false` 时是 `undefined`。 */
   readonly cardActionHandler: CardActionHandler | undefined
+  /** 卡片回调的长连接（`im.enabled=true` 时建，`dispose` 时 stop）；关着 / 装配失败时是 `undefined`。 */
+  readonly imConnection: CardActionConnection | undefined
   /** 已注册到 `ctx.tools` 的 agent 工具名（`ctx.tools` 不可用时是空数组，接线会 warn）。 */
   readonly registeredTools: readonly string[]
   /** 手动打一轮调度 tick（定时器之外的验收入口），跑完等触发轮次结束。 */
@@ -163,12 +181,15 @@ export interface DevCompanyWiringOptions {
   info?: (message: string) => void
   /** 时钟（毫秒级 date）；缺省 `() => new Date()`。 */
   now?: () => Date
-  /** 飞书客户端的传输实现（单测注入假 `fetch`，不连真网络）。 */
-  fetchImpl?: FeishuFetchLike
   /** 是否挂定时器（默认挂；自测传 `false` 走 `tick()` 手动打）。 */
   timers?: boolean
   /** 飞书 messenger 注入（自测用 fake；缺省在 `im.enabled` 时建真实客户端）。 */
   createMessenger?: (im: ResolvedImConfig, warn: (message: string) => void) => ImCardMessenger
+  /**
+   * 官方飞书 SDK 注入（出站 Client / 文档导入 Client / 长连接 WSClient 走的都是同一份注入面）：
+   * 自测用假 SDK，不连真飞书；缺省由各模块按需懒加载 `@larksuiteoapi/node-sdk`。
+   */
+  larkSdk?: LarkSdkLike
 }
 
 /** 当前生效的接线栈（一次性构造守卫；`dispose` 后清空）。 */
@@ -673,9 +694,10 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
       }
     }
 
-    // 10) 飞书卡片：只在 im.enabled 时建（客户端带超时、poller 单飞、回调共用 decide）
+    // 10) 飞书卡片：只在 im.enabled 时建（客户端带超时、poller 单飞、回调共用 decide、回调入站走长连接）
     let imPoller: ReviewCardPoller | undefined
     let cardActionHandler: CardActionHandler | undefined
+    let imConnection: CardActionConnection | undefined
     if (config.im.enabled) {
       try {
         const messenger =
@@ -684,9 +706,31 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
             appId: config.im.appId,
             appSecret: config.im.appSecret,
             timeoutMs: DEFAULT_FEISHU_TIMEOUT_MS,
-            ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+            ...(options.larkSdk === undefined ? {} : { sdk: options.larkSdk }),
             warn,
           })
+        // 文档导入：配了 doc_folder_token 才建（缺了只 warn，卡片产物链接回退文件名，发卡照常）
+        let resolveLinks: ReviewLinksResolver | undefined
+        if (config.im.docFolderToken === '') {
+          warn(
+            WIRING_TAG +
+              ' 缺少 im.doc_folder_token：文档导入未启用，卡片产物链接回退文件名（要链接请配云文档目录 token）',
+          )
+        } else {
+          try {
+            const importer = createDocImporter({
+              appId: config.im.appId,
+              appSecret: config.im.appSecret,
+              folderToken: config.im.docFolderToken,
+              timeoutMs: DEFAULT_FEISHU_TIMEOUT_MS,
+              ...(options.larkSdk === undefined ? {} : { sdk: options.larkSdk }),
+              warn,
+            })
+            resolveLinks = createDocLinkResolver({ importer, files, info, warn })
+          } catch (error) {
+            warn(WIRING_TAG + ' 文档导入装配失败（卡片产物链接回退文件名）：' + messageOf(error))
+          }
+        }
         imPoller = createReviewCardPoller({
           runtime: triggeredRuntime,
           db,
@@ -694,6 +738,7 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
           config: { allowedChatIds: config.im.allowedChatIds, maxCards: config.im.maxCards },
           now,
           resolveProjectName: (projectId) => readProject(db, projectId)?.name,
+          ...(resolveLinks === undefined ? {} : { resolveLinks }),
           info,
           warn,
         })
@@ -704,11 +749,28 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
           info,
           warn,
         })
+        // 回调入站：长连接（WSClient + EventDispatcher）；整 Host 只建一条（守卫在上面），启动失败只 warn
+        try {
+          imConnection = createCardActionConnection({
+            appId: config.im.appId,
+            appSecret: config.im.appSecret,
+            handler: cardActionHandler,
+            ...(options.larkSdk === undefined ? {} : { sdk: options.larkSdk }),
+            info,
+            warn,
+          })
+        } catch (error) {
+          warn(
+            WIRING_TAG +
+              ' 飞书长连接装配失败（卡片回调暂时不可用；轮询发卡 / Web 收件箱照常）：' +
+              messageOf(error),
+          )
+        }
       } catch (error) {
         warn(WIRING_TAG + ' 飞书卡片装配失败（im 已配置但客户端建不起来）：' + messageOf(error))
       }
     } else {
-      info(WIRING_TAG + ' im.enabled=false：不建卡片轮询器与回调')
+      info(WIRING_TAG + ' im.enabled=false：不建卡片轮询器、回调与长连接')
     }
 
     const pollCards = async (): Promise<unknown> => {
@@ -752,6 +814,8 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
       disposed = true
       for (const timer of timers) clearInterval(timer)
       timers.length = 0
+      // 长连接先停：停完不会再有卡片回调落进来（库马上要关）
+      imConnection?.stop()
       // 工具反注册（逆序；停掉之后 agent 再调就是 UNKNOWN_TOOL，不会打到已关的库上）
       rollbackTools()
       // 等在飞的轮次收尾，但**有上界**：一轮挂住时不能让拆卸跟着挂住（关库后剩下的轮次会自己失败并 warn）
@@ -773,6 +837,7 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
       files,
       imPoller,
       cardActionHandler,
+      imConnection,
       registeredTools: toolDisposers.length === 0 ? [] : [...WORKITEM_TOOL_NAMES],
       tick: async (): Promise<void> => {
         requestPass({ kind: 'tick' })
@@ -782,7 +847,9 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
       settle,
       dispose,
     }
-    // 12) Host 启动：回收上一进程遗留的 working，再扫全部 queued（fire-and-forget，失败只 warn）
+    // 12) 长连接启动（fire-and-forget；`start()` 永不 reject，失败只 warn，不阻断宿主）
+    if (imConnection !== undefined) void imConnection.start()
+    // 13) Host 启动：回收上一进程遗留的 working，再扫全部 queued（fire-and-forget，失败只 warn）
     requestPass({ kind: 'startup' })
 
     return stack
