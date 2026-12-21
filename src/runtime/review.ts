@@ -20,7 +20,7 @@
  *
  * 决定后的会话唤醒（方案 §2.3）：
  * - 打回 → 调注入的 `onReviewRejected(workitemId)`（调度器的「审核驳回」钩子）；
- * - 通过 → 调注入的 `onDependencyResolved(workitemId)`（工单落 done，可能解锁 blocked_by；调度器按项目扫候选）；
+ * - 通过 → 调注入的 `onReviewApproved(workitemId)`（通知处理该工单的 agent，并解锁 blocked_by）；
  * - 钩子从外面注入，**不依赖真实调度器**；不注入就只落库、不做唤醒（result.wake.hook 为 `null`）；
  * - 唤醒在队列**外**触发：调度钩子会再进 runtime（claim / list），放进 `runWrite` 回调会撞队列重入；
  * - 唤醒钩子抛错不回滚已落库的决定：warn 一声并在 result.wake.error 里带出来（决定已经生效，
@@ -56,13 +56,13 @@ export interface ReviewDecideInput {
   decided_by: string
 }
 
-/** 唤醒钩子（签名与调度器 `onReviewRejected` / `onDependencyResolved` 兼容，返回值忽略）。 */
+/** 唤醒钩子（签名与调度器 `onReviewRejected` / `onReviewApproved` 兼容，返回值忽略）。 */
 export type ReviewWakeHook = (workitemId: string) => unknown
 
 /** 可注入的唤醒钩子；不注入就只落库（钩子与真实调度器解耦，单测用 spy / fake）。 */
 export interface ReviewWakeHooks {
   onReviewRejected?: ReviewWakeHook
-  onDependencyResolved?: ReviewWakeHook
+  onReviewApproved?: ReviewWakeHook
 }
 
 /** 构造审核决定器需要的依赖。 */
@@ -80,7 +80,7 @@ export interface ReviewDeciderDeps {
 }
 
 /** 决定后实际调用的唤醒钩子名；`null` 表示没注入对应钩子。 */
-export type ReviewWakeHookName = 'onReviewRejected' | 'onDependencyResolved'
+export type ReviewWakeHookName = 'onReviewRejected' | 'onReviewApproved'
 
 /** 唤醒结果：调了哪个钩子；抛错时 `error` 带消息（决定已落库，不回滚）。 */
 export interface ReviewWakeOutcome {
@@ -126,7 +126,7 @@ export function createReviewDecider(deps: ReviewDeciderDeps): ReviewDecider {
     decision: ReviewDecision,
   ): Promise<ReviewWakeOutcome> => {
     const hookName: ReviewWakeHookName =
-      decision === 'approve' ? 'onDependencyResolved' : 'onReviewRejected'
+      decision === 'approve' ? 'onReviewApproved' : 'onReviewRejected'
     const hook = wake[hookName]
     if (hook === undefined) return { hook: null }
     try {

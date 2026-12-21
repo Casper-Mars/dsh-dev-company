@@ -103,20 +103,23 @@ describe('双 preset 完整链路', () => {
       decision: 'approve',
       decided_by: 'human:web',
     })
-    expect(approved.wake.hook).toBe('onDependencyResolved')
+    expect(approved.wake.hook).toBe('onReviewApproved')
     expect(approved.wake.error).toBeUndefined()
     await booted.settle()
 
-    // ④ 唤醒：同会话下一条（second）被派出去，复用同一个会话（不新建）
+    // ④ 唤醒：先通知处理该工单的 agent 审核通过，再派发同会话下一条（second），复用同一个会话（不新建）
     const secondNow = await remote.getWorkitem(second.id)
     expect(secondNow.state).toBe('working')
     expect(secondNow.attempt).toBe(1)
     expect(secondNow.lease_id).not.toBe(dispatched.lease_id)
     expect(booted.host.records).toHaveLength(1) // 会话复用，没有新建会话
     const prompts = booted.host.followupsOf(projectId + '--dev')
-    expect(prompts).toHaveLength(2)
-    expect(prompts[1]).toContain('工单：' + second.id)
-    expect(prompts[1]).toContain('lease_id=' + secondNow.lease_id)
+    expect(prompts).toHaveLength(3)
+    expect(prompts[1]).toContain('【审核通过】')
+    expect(prompts[1]).toContain('工单：' + first.id)
+    expect(prompts[1]).toContain('状态：done')
+    expect(prompts[2]).toContain('工单：' + second.id)
+    expect(prompts[2]).toContain('lease_id=' + secondNow.lease_id)
   })
 
   it('打回（reason 必填）→ queued + reason → 唤醒重新派发，attempt 累加', async () => {

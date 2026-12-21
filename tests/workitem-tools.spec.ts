@@ -380,22 +380,27 @@ describe('AC② 非法状态迁移被拒绝', () => {
     expect(done.message).toContain('done')
   })
 
-  it('update 在 in_review / done 上被拒，字段没被改', () => {
+  it('update 在 in_review 可以改（agent 审核中也能更新）；done / 终态被拒且字段没被改', () => {
     create()
     claim('w1')
     tools.workitem_submit({ id: 'w1', lease_id: 'lease-w1', output_content: '完成' })
 
-    const inReview = workitemError(() => tools.workitem_update({ id: 'w1', title: '改标题' }))
-    expect(inReview.code).toBe('invalid_transition')
-    expect(inReview.field).toBe('state')
-    expect(inReview.message).toContain('in_review')
-    expect(inReview.message).toContain('只允许 queued')
-    expect(tools.workitem_get({ id: 'w1' }).title).toBe('写方案')
+    // in_review：lease 已清空，agent 不带 lease 也能更新标题 / 内容
+    const updatedInReview = tools.workitem_update({
+      id: 'w1',
+      title: '审核中改过的标题',
+      input_content: '## 审核中补充',
+    })
+    expect(updatedInReview.state).toBe('in_review')
+    expect(updatedInReview.title).toBe('审核中改过的标题')
+    expect(updatedInReview.input_content).toBe('## 审核中补充')
+    expect(updatedInReview.lease_id).toBeNull()
 
     approve('w1')
     const done = workitemError(() => tools.workitem_update({ id: 'w1', title: '再改' }))
     expect(done.code).toBe('invalid_transition')
     expect(done.message).toContain('done')
+    expect(tools.workitem_get({ id: 'w1' }).title).toBe('审核中改过的标题')
   })
 
   it('cancel 在 in_review / done 上被拒，终态 submit 被拒', () => {

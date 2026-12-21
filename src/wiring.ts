@@ -20,8 +20,8 @@
  * **五个触发钩子接到哪里**（方案 §2.3）：
  * - `onWorkitemCreated`：工单写操作落库后（`workitem_create` / `runWrite` 返回一条 `queued` 工单）——
  *   按该工单所属项目扫候选；
- * - `onDependencyResolved`：工单落 `done` / `cancelled` 之后，以及审核通过（`review.ts` 的
- *   `wake.onDependencyResolved`）；按项目扫；
+ * - `onDependencyResolved`：工单落 `done` / `cancelled` 之后；按项目扫；
+ * - `onReviewApproved`：审核通过后先通知处理该工单的 agent，再按项目扫依赖；
  * - `onReviewRejected`：审核打回（`wake.onReviewRejected`）；
  * - `onHostStartup`：接线末尾打一次（回收上一进程遗留的 `working`，再扫全部 `queued`）；
  * - `onTick`：**一个** `setInterval`（`config.tick_interval`，缺省 30s），**不叠加**。
@@ -654,11 +654,11 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
     })
 
     // 7) 唯一一个审核决定器：唤醒钩子等派发轮次，最多等 WAKE_TIMEOUT_MS（决定已落库，失败只 warn）
-    const wakeHook = (kind: 'rejected' | 'dependency') => (workitemId: string): Promise<void> =>
+    const wakeHook = (kind: 'rejected' | 'approved') => (workitemId: string): Promise<void> =>
       waitAtMost(
         kind === 'rejected'
           ? dispatcher.onReviewRejected(workitemId)
-          : dispatcher.onDependencyResolved(workitemId),
+          : dispatcher.onReviewApproved(workitemId),
         WAKE_TIMEOUT_MS,
         '审核' + (kind === 'rejected' ? '打回' : '通过') + '后的唤醒（workitem=' + workitemId + '）',
         warn,
@@ -670,7 +670,7 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
       now,
       wake: {
         onReviewRejected: wakeHook('rejected'),
-        onDependencyResolved: wakeHook('dependency'),
+        onReviewApproved: wakeHook('approved'),
       },
       warn,
     })

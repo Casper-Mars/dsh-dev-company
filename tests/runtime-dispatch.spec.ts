@@ -611,6 +611,36 @@ describe('⑥ 五种触发时机', () => {
     expect(deliveries[1]?.text).toContain('输出缺验收证据')
   })
 
+  it('触发 4：审核通过（in_review → done）通知处理该工单的 agent，再解锁依赖', async () => {
+    const item = await createWorkitem({ title: '等人审的', requires_review: true })
+    const pass1 = await dispatcher.onTick()
+    expect(dispatchedIds(pass1)).toEqual([item.id])
+    const claimed = runtime.workitem_get({ id: item.id })
+    await runtime.workitem_submit({
+      id: item.id,
+      lease_id: claimed.lease_id as string,
+      output_content: '完成待审',
+    })
+    // 模拟审核通过落 done（review decide 已由 review-decide 用例覆盖）
+    await runtime.runWrite(() =>
+      writeWorkitem(db, item.id, (current) => {
+        if (current === null) throw new Error('工单不存在')
+        return { record: { ...current, state: 'done', updated_at: new Date(clockMs).toISOString() } }
+      }),
+    )
+    const deliveriesBefore = deliveries.length
+    const pass = await dispatcher.onReviewApproved(item.id)
+    expect(pass.trigger).toBe('review_approved')
+    // 通过通知发到原角色会话（已有会话复用，不新建）
+    expect(created).toHaveLength(1)
+    expect(deliveries.length).toBe(deliveriesBefore + 1)
+    const notice = deliveries[deliveriesBefore]
+    expect(notice?.agentId).toBe('proj-1--dev')
+    expect(notice?.text).toContain('【审核通过】')
+    expect(notice?.text).toContain('工单：' + item.id)
+    expect(notice?.text).toContain('状态：done')
+  })
+
   it('触发 4：Host 启动回收遗留 working 后重新派发', async () => {
     const item = await createWorkitem({ title: '上一进程没做完的一张' })
     // 上一进程认领过（working + lease），进程没了：live 会话表是空的

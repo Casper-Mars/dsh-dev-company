@@ -4,7 +4,7 @@
  *
  * 对应卡片行为清单：
  * ③ 卡片回调 mock 能把工单推到 done / queued 并触发会话唤醒（打回走 onReviewRejected、通过走
- *    onDependencyResolved），decided_by 记为飞书 open_id；
+ *    onReviewApproved），decided_by 记为飞书 open_id；
  * ④ fingerprint 未变时不重发卡片；内容变了 patch 原卡；工单离开 in_review 后卡片被 patch 成终态
  *    （灰头、去表单、正文给处理结果）；
  * ⑤ requires_review=false 的工单不产生卡片。
@@ -95,8 +95,8 @@ beforeEach(() => {
       onReviewRejected: (workitemId: string): void => {
         wakes.push({ hook: 'onReviewRejected', workitem_id: workitemId })
       },
-      onDependencyResolved: (workitemId: string): void => {
-        wakes.push({ hook: 'onDependencyResolved', workitem_id: workitemId })
+      onReviewApproved: (workitemId: string): void => {
+        wakes.push({ hook: 'onReviewApproved', workitem_id: workitemId })
       },
     },
     warn: (message: string) => warns.push(message),
@@ -646,7 +646,7 @@ describe('单飞 / 配置校验 / 读层失败 / 原因标签', () => {
 })
 
 describe('③ 卡片回调（与 Web 收件箱共用 decide）', () => {
-  it('通过：工单落 done，gate_decisions 的 decided_by 记飞书 open_id，唤醒 onDependencyResolved，下一轮关单', async () => {
+  it('通过：工单落 done，gate_decisions 的 decided_by 记飞书 open_id，唤醒 onReviewApproved，下一轮关单', async () => {
     const item = await createInReview()
     const poller = makePoller()
     await poller.tick()
@@ -671,7 +671,7 @@ describe('③ 卡片回调（与 Web 收件箱共用 decide）', () => {
       reason: null,
     })
     expect(decisions[0]?.decided_by).toContain('ou_abc123')
-    expect(wakes).toEqual([{ hook: 'onDependencyResolved', workitem_id: item.id }])
+    expect(wakes).toEqual([{ hook: 'onReviewApproved', workitem_id: item.id }])
 
     const closedTick = await poller.tick()
     expect(closedTick.closed).toEqual([item.id])

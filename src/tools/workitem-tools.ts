@@ -13,7 +13,7 @@
  *
  * 状态口径（方案 §2.5 / §3 / §6 + 人承接提交的裁定）：
  * - `workitem_create` 落 `queued`；`requires_review` 缺省 `true`（同 store 列默认值），`max_attempts` 缺省 3；
- * - `workitem_update` 只允许 `queued`，或 `working` 且带匹配的 `lease_id`（非 human 承接）；改 `blocked_by`
+ * - `workitem_update` 允许 `queued`、`working`（非 human 需带匹配 `lease_id`）或 `in_review`（agent 审核中也可更新）；改 `blocked_by`
  *   且 `working` 时回到 `queued` 并清 lease；
  * - `workitem_submit`：人承接（`to` = `human` / `human:*`）可从 `queued` / `working` 提交，不带 `lease_id`
  *   也行（Leader 裁定 2026-12-20，非人工拍板）；agent 承接只允许从 `working` 提交且必须带 `lease_id`；
@@ -227,9 +227,11 @@ function leaseLost(current: WorkItem, action: 'workitem_update' | 'workitem_subm
   )
 }
 
-/** `workitem_update` 的状态门：只允许 `queued`，或 `working` 且带匹配的 `lease_id`（非 human 承接）。 */
+/** `workitem_update` 的状态门：允许 queued、working（非 human 需带匹配 lease_id）或 in_review。 */
 function assertUpdateAllowed(current: WorkItem, leaseId: string | undefined): void {
   if (current.state === 'queued') return
+  // 审核中的工单也允许更新：提交时 lease 已清空，agent 不带 lease 也可改
+  if (current.state === 'in_review') return
   if (current.state === 'working') {
     if (isHumanTarget(current.to)) return
     if (leaseId === undefined) {
@@ -250,7 +252,7 @@ function assertUpdateAllowed(current: WorkItem, leaseId: string | undefined): vo
       current.id +
       ' 当前状态是 ' +
       current.state +
-      '，不能更新字段（workitem_update 只允许 queued，或 working 且带匹配的 lease_id）',
+      '，不能更新字段（workitem_update 只允许 queued、working 且带匹配 lease_id，或 in_review）',
     'state',
   )
 }

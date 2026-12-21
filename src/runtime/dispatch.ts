@@ -13,8 +13,8 @@
  *   6. ensure / followup 失败：`runtime.releaseLease` 按 `attempt / max_attempts` 分支（方案 §2.2）——未到上限
  *      清 lease 退回 `queued`（下一轮重试），到上限落 `failed`（`reason = 'dispatch_failed'`，不再重试）。
  *
- * 触发时机（方案 §2.3）对应五个钩子：`onWorkitemCreated`（新工单创建）、`onDependencyResolved`（依赖
- * 工单变 done / cancelled）、`onReviewRejected`（审核驳回）、`onHostStartup`（Host 启动）、`onTick`
+ * 触发时机（方案 §2.3）对应六个钩子：`onWorkitemCreated`（新工单创建）、`onDependencyResolved`（依赖
+ * 工单变 done / cancelled）、`onReviewRejected`（审核驳回）、`onReviewApproved`（审核通过：通知原 agent + 解锁依赖）、`onHostStartup`（Host 启动）、`onTick`
  * （定时扫：续租 + 过期回收 + 失败重试）。三个带工单号的钩子按该工单所属**项目**扫候选，不是只扫那一张：
  * 派发顺序是会话内 FIFO（方案 §2.2「空出后取该会话最早的候选」），只派指定 id 会插队。
  *
@@ -93,6 +93,7 @@ export type DispatchTrigger =
   | 'new_workitem'
   | 'dependency_resolved'
   | 'review_rejected'
+  | 'review_approved'
   | 'host_startup'
   | 'tick'
 
@@ -212,7 +213,7 @@ export interface SessionDispatcherDeps {
 }
 
 /**
- * 调度器：五个触发钩子，每个跑一轮派发并返回这一轮的结果。
+ * 调度器：六个触发钩子，每个跑一轮派发并返回这一轮的结果。
  *
  * **整个 Host 一个实例**：钩子内部排一条 FIFO 链（单飞），并发触发排队、各自拿到自己那一轮的结果；前一轮抛错
  * 不挡后一轮，只有那一轮的调用方收到 reject。实例级单飞是会话占用的闸门，多个实例 = 闸门失效（见
@@ -227,9 +228,11 @@ export interface SessionDispatcher {
   onDependencyResolved(workitemId?: string): Promise<DispatchPass>
   /** 触发 3：审核驳回（in_review → queued）。按该工单所属项目扫候选。 */
   onReviewRejected(workitemId: string): Promise<DispatchPass>
-  /** 触发 4：Host 启动——`recoverOnStartup` 回收上一进程遗留的 working，再全量扫 queued。 */
+  /** 触发 4：审核通过（in_review → done）。通知处理该工单的 agent，再按项目扫候选解锁依赖。 */
+  onReviewApproved(workitemId: string): Promise<DispatchPass>
+  /** 触发 5：Host 启动——`recoverOnStartup` 回收上一进程遗留的 working，再全量扫 queued。 */
   onHostStartup(): Promise<DispatchPass>
-  /** 触发 5：定时 tick——续租 → 过期回收（失败重试）→ 全量扫 queued。 */
+  /** 触发 6：定时 tick——续租 → 过期回收（失败重试）→ 全量扫 queued。 */
   onTick(): Promise<DispatchPass>
 }
 
@@ -276,7 +279,22 @@ export function renderDispatchPrompt(workitem: WorkItem): string {
   return lines.join('\n')
 }
 
-/** 建调度器：一份 deps 建出五个触发钩子，共用同一份 runtime / ensureSession / deliver。 */
+/**
+ * 渲染审核通过通知（发给处理该工单的 agent 会话）。只放工单事实，不放操作指示。
+ */
+export function renderReviewApprovedPrompt(workitem: WorkItem): string {
+  return [
+    '【审核通过】',
+    '',
+    '工单：' + workitem.id,
+    '标题：' + workitem.title,
+    '项目：' + workitem.project_id,
+    '承接方：' + workitem.to,
+    '状态：' + workitem.state,
+  ].join('\n')
+}
+
+/** 建调度器：一份 deps 建出六个触发钩子，共用同一份 runtime / ensureSession / deliver。 */
 export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDispatcher {
   const { runtime, ensureSession } = deps
   const deliver = deps.deliver ?? defaultDelivery
@@ -501,6 +519,35 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
     return runPass(trigger, scope, () => Promise.resolve(NO_RECLAIM))
   }
 
+  /** 审核通过后通知处理该工单的 agent 会话（to=human 不通知；失败只 warn，不影响后续依赖派发）。 */
+  const notifyReviewApproved = async (item: WorkItem): Promise<void> => {
+    if (isHumanTarget(item.to)) return
+    let ensured: EnsureSessionResult | undefined
+    try {
+      ensured = await ensureSession({ project_id: item.project_id, preset: item.to })
+    } catch (error) {
+      warn(TAG + ' 审核通过通知 ensureSession 抛错（workitem=' + item.id + '）：' + messageOf(error))
+      return
+    }
+    if (ensured === undefined) {
+      warn(TAG + ' 审核通过未能确保会话（workitem=' + item.id + '，role=' + item.to + '），跳过通知')
+      return
+    }
+    try {
+      await deliver(ensured.agent, renderReviewApprovedPrompt(item))
+    } catch (error) {
+      warn(
+        TAG +
+          ' 审核通过通知 followup 失败（workitem=' +
+          item.id +
+          ', session=' +
+          ensured.sessionId +
+          '）：' +
+          messageOf(error),
+      )
+    }
+  }
+
   /**
    * 单飞链：**同一个调度器实例**同一时间只跑一轮 pass，并发触发按到达顺序排队，各自拿到自己那一轮的结果。
    *
@@ -555,6 +602,15 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
     },
     onReviewRejected(workitemId: string): Promise<DispatchPass> {
       return enqueuePass(() => passForWorkitem('review_rejected', workitemId))
+    },
+    onReviewApproved(workitemId: string): Promise<DispatchPass> {
+      return enqueuePass(async () => {
+        const scope = scopeOfWorkitem(workitemId, 'review_approved')
+        if (scope === undefined) return emptyPass('review_approved')
+        const item = runtime.workitem_get({ id: workitemId })
+        await notifyReviewApproved(item)
+        return runPass('review_approved', scope, () => Promise.resolve(NO_RECLAIM))
+      })
     },
     onHostStartup(): Promise<DispatchPass> {
       return enqueuePass(() =>
