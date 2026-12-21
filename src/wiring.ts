@@ -13,6 +13,7 @@
  * | 审核回调 | `createCardActionHandler({ db, decide, allowedChatIds })` | 只在 `im.enabled` 时建 |
  * | Typert 服务 | `ctx.plugin(DevCompanyRemoteService, deps)` | 浏览器数据通道（十六个 `@Remote` 方法） |
  * | 文件服务 | `createLocalFileService({ filesDir })` | `files.*` 处理器与数据服务 |
+ * | agent 工具面 | `createWorkitemToolDefinitions({ runtime })` → `ctx.tools.register(...)` | **六个 `workitem_*` 工具**（create / list / get / update / submit / cancel）；execute 走同一个 `triggeredRuntime`（写排串行队列、读透传），`ctx.tools` 缺失只 warn 不阻断接线 |
  *
  * **五个触发钩子接到哪里**（方案 §2.3）：
  * - `onWorkitemCreated`：工单写操作落库后（`workitem_create` / `runWrite` 返回一条 `queued` 工单）——
@@ -259,15 +260,23 @@ export async function resolveWorkspaceRoot(
   let registry = activeWorkspaceRegistry(ctx)
   if (registry === undefined) {
     // 未激活：可选注入等它（调用方没写进 inject，缺这个服务的 profile 不会因此不激活）
-    const arrived = new Promise<WorkspaceRegistryLike | undefined>((resolveArrived) => {
-      const fiber = ctx.inject(['workspaceRegistry'], () => {
-        // 回调里先读「已激活」的（strict）；读不到再退一步读服务本身（注入刚触发时的竞态）
-        resolveArrived(activeWorkspaceRegistry(ctx) ?? asWorkspaceRegistry(peekService(ctx, 'workspaceRegistry')))
-      })
-      void fiber
+    let resolveArrived: (value: WorkspaceRegistryLike | undefined) => void = () => {}
+    const arrived = new Promise<WorkspaceRegistryLike | undefined>((resolvePromise) => {
+      resolveArrived = resolvePromise
+    })
+    const injectFiber = ctx.inject(['workspaceRegistry'], () => {
+      // 回调里先读「已激活」的（strict）；读不到再退一步读服务本身（注入刚触发时的竞态）
+      resolveArrived(activeWorkspaceRegistry(ctx) ?? asWorkspaceRegistry(peekService(ctx, 'workspaceRegistry')))
     })
     const TIMEOUT = Symbol('workspaceRegistry-timeout')
     const raced = await Promise.race([arrived, delay(waitMs).then(() => TIMEOUT)])
+    // 不管等没等到，这个注入 fiber 都只为一件事存在（等服务就绪）：用完就撤销，不留常驻的注入监听
+    // （超时分支尤其要撤——否则每个缺 workspaceRegistry 的 profile 都会永远挂着一个等不到的 fiber）
+    try {
+      await injectFiber.dispose()
+    } catch (error) {
+      warn(WIRING_TAG + ' 撤销 workspaceRegistry 注入 fiber 失败（不影响结论）：' + messageOf(error))
+    }
     if (raced === TIMEOUT) {
       const pending = peekService(ctx, 'workspaceRegistry')
       return fallback(
@@ -412,7 +421,21 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
   if (config.storePath !== ':memory:') mkdirSync(dirname(config.storePath), { recursive: true })
   const db = openStoreAndMigrate(config.storePath)
 
-  // 从第 2 步起整段包一层 try：中途抛错先把库关掉再抛（不留半开的连接）
+  // 已注册工具的 disposer 要提到 build 外层：`ctx.plugin` 与工具注册之后的步骤（`setInterval` 等）仍可能抛，
+  // 那时 build 里那份局部数组已经随栈一起丢了——失败路径得把它们一并回滚（连同库连接）。
+  const toolDisposers: Array<() => void> = []
+  const rollbackTools = (): void => {
+    for (let index = toolDisposers.length - 1; index >= 0; index -= 1) {
+      try {
+        toolDisposers[index]?.()
+      } catch (error) {
+        warn(WIRING_TAG + ' 回滚 agent 工具注册失败：' + messageOf(error))
+      }
+    }
+    toolDisposers.length = 0
+  }
+
+  // 从第 2 步起整段包一层 try：中途抛错先把工具注册回滚、库关掉再抛（不留半开连接与孤儿注册）
   const build = (): DevCompanyStack => {
     // 2) 会话 live 探针：`agents.get(<project>--<preset>)` 命中即 live（与 ensureSession 同一出口）
     const agentsPort: EnsureAgentsLike = {
@@ -638,7 +661,6 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
 
     // 9.5) 六个工单工具挂到 agent 工具面：execute 走同一个 runtime（不直调同步工具绕队列）
     const tools = hostTools(ctx)
-    const toolDisposers: Array<() => void> = []
     if (tools === undefined) {
       warn(
         WIRING_TAG +
@@ -731,14 +753,7 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
       for (const timer of timers) clearInterval(timer)
       timers.length = 0
       // 工具反注册（逆序；停掉之后 agent 再调就是 UNKNOWN_TOOL，不会打到已关的库上）
-      for (let index = toolDisposers.length - 1; index >= 0; index -= 1) {
-        try {
-          toolDisposers[index]?.()
-        } catch (error) {
-          warn(WIRING_TAG + ' 反注册 agent 工具失败：' + messageOf(error))
-        }
-      }
-      toolDisposers.length = 0
+      rollbackTools()
       // 等在飞的轮次收尾，但**有上界**：一轮挂住时不能让拆卸跟着挂住（关库后剩下的轮次会自己失败并 warn）
       await Promise.race([settle().catch(() => undefined), delay(DISPOSE_SETTLE_TIMEOUT_MS)])
       if (activeStack === stack) activeStack = null
@@ -778,6 +793,8 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
     activeStack = stack
     return stack
   } catch (error) {
+    // 失败路径：已注册的工具先回滚，再关库（两件都不能把原始错误盖掉）
+    rollbackTools()
     try {
       db.close()
     } catch {

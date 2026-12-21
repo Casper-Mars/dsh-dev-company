@@ -117,6 +117,40 @@ describe('工作区根：等 workspaceRegistry 就绪再解析', () => {
     expect(probe.detail).toContain('始终不存在')
   })
 
+  it('等满预算后撤销注入 fiber：不留常驻监听（ctx.registry 上不多出插件）', async () => {
+    const ctx = makeContext()
+    const before = ctx.registry.size
+    const probe = await resolveWorkspaceRoot(ctx, {}, { waitMs: 20, warn: () => {} })
+    expect(probe.source).toBe('fallback')
+    // 注入 fiber 用完就撤（超时分支尤其要撤）：registry 回到调用前的样子
+    expect(ctx.registry.size, '注入 fiber 没被撤销，留了个永远等不到的监听').toBe(before)
+    // 撤销之后补 provide 也不会再触发任何注入回调
+    ctx.provide(
+      'workspaceRegistry' as never,
+      fakeRegistry(() => [{ path: '/tmp/late-workspace', sessionIds: ['s1'] }]) as never,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(ctx.registry.size).toBe(before)
+  })
+
+  it('注册表晚到并解析成功：注入 fiber 同样用完即撤', async () => {
+    const ws = makeWorkspace()
+    workspaces.push(ws)
+    const ctx = makeContext()
+    const before = ctx.registry.size
+    const pending = resolveWorkspaceRoot(ctx, {}, { waitMs: 500, warn: () => {} })
+    setTimeout(() => {
+      ctx.provide(
+        'workspaceRegistry' as never,
+        fakeRegistry(() => [{ path: ws.root, sessionIds: ['s1'] }]) as never,
+      )
+    }, 20)
+    const probe = await pending
+    expect(probe.source).toBe('registry')
+    expect(probe.root).toBe(ws.root)
+    expect(ctx.registry.size, '解析完了注入 fiber 还挂着').toBe(before)
+  })
+
   it('list() 抛错：回落 + warn 带异常原文（不再静默吞掉）', async () => {
     const ws = makeWorkspace()
     workspaces.push(ws)

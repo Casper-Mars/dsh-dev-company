@@ -64,9 +64,14 @@ export interface ToolTextBlock {
   readonly text: string
 }
 
-/** 工具执行上下文里本层用得到的部分（`exec.agent.id` 取调用方身份）。 */
+/** 工具执行上下文里本层用得到的部分：`agent`（`from` 的调用方身份）与 `signal`（调用方取消）。 */
 export interface ToolExecLike {
   readonly agent?: { readonly id?: string }
+  /**
+   * 调用方取消信号（dsh-tools 契约：`execute` 必须 observe / forward `exec.signal`）。
+   * 只声明本层用得到的两个成员，真 `AbortSignal` 结构兼容。
+   */
+  readonly signal?: { readonly aborted?: boolean; throwIfAborted?: () => void }
 }
 
 /**
@@ -142,6 +147,40 @@ function actorOf(exec: ToolExecLike | undefined): string | undefined {
   return typeof id === 'string' && id !== '' ? AGENT_ACTOR_PREFIX + id : undefined
 }
 
+/**
+ * 观察调用方的取消信号（dsh-tools 契约要求 `execute` observe / forward `exec.signal`）。
+ *
+ * 在动手之前查：已经取消就别再进 runtime（写操作是同步事务，一旦开局就撤不回来）。真 `AbortSignal`
+ * 有 `throwIfAborted()`（抛它的 `reason`）；没有该方法的结构替身按 `aborted` 判。
+ */
+function throwIfAborted(exec: ToolExecLike | undefined, tool: string): void {
+  const signal = exec?.signal
+  if (signal === undefined) return
+  if (typeof signal.throwIfAborted === 'function') {
+    signal.throwIfAborted()
+    return
+  }
+  if (signal.aborted === true) {
+    throw new Error('[aborted] ' + tool + ' 已被调用方取消（exec.signal 已触发）')
+  }
+}
+
+/**
+ * 参数根必须是普通对象（dsh-tools 的流水线会给解析过的模型实参，但本层的工具定义是手写的、
+ * 没走 `defineTool` 那层参数校验）——`null` / 数组 / 字符串先在这里拦，别让它变成裸 `TypeError`。
+ *
+ * @returns 同一个对象（已窄化，字段校验仍交给工具层的领域校验）。
+ */
+function requireArgsObject(args: unknown, tool: string): Record<string, unknown> {
+  if (typeof args === 'object' && args !== null && !Array.isArray(args)) {
+    return args as Record<string, unknown>
+  }
+  const received = args === null ? 'null' : Array.isArray(args) ? 'array' : typeof args
+  throw new Error(
+    '[invalid_argument] ' + tool + ' 的参数必须是对象（收到 ' + received + '）（字段 args）',
+  )
+}
+
 /** 建工单工具依赖：只用 runtime 一个门面（写排同一条队列、读透传）。 */
 export interface WorkitemToolFaceOptions {
   /** 接线栈唯一那个 runtime（`triggeredRuntime` 也一样：写落库后还要触发派发）。 */
@@ -200,8 +239,10 @@ export function createWorkitemToolDefinitions(
       async execute(args, exec) {
         const actor = actorOf(exec)
         try {
+          throwIfAborted(exec, 'workitem_create')
+          const input = requireArgsObject(args, 'workitem_create') as unknown as WorkitemCreateArgs
           const create = (): Promise<JsonObject> =>
-            runtime.workitem_create(args as WorkitemCreateArgs).then(asJsonObject)
+            runtime.workitem_create(input).then(asJsonObject)
           // 调用方身份走 AsyncLocalStorage：runtime 的 from 解析器读它（不把 from 塞进入参）
           return await (actor === undefined ? create() : actorStorage.run(actor, create))
         } catch (error) {
@@ -223,9 +264,11 @@ export function createWorkitemToolDefinitions(
         },
       },
       output: { schema: workitemListOutputSchema, render: renderValue },
-      async execute(args) {
+      async execute(args, exec) {
         try {
-          return asJsonObjectArray(runtime.workitem_list(args as WorkitemListArgs))
+          throwIfAborted(exec, 'workitem_list')
+          const input = requireArgsObject(args, 'workitem_list') as unknown as WorkitemListArgs
+          return asJsonObjectArray(runtime.workitem_list(input))
         } catch (error) {
           throw toReadableError(error)
         }
@@ -240,9 +283,11 @@ export function createWorkitemToolDefinitions(
         required: ['id'],
       },
       output: { schema: workitemOutputSchema, render: renderValue },
-      async execute(args) {
+      async execute(args, exec) {
         try {
-          return asJsonObject(runtime.workitem_get(args as WorkitemGetArgs))
+          throwIfAborted(exec, 'workitem_get')
+          const input = requireArgsObject(args, 'workitem_get') as unknown as WorkitemGetArgs
+          return asJsonObject(runtime.workitem_get(input))
         } catch (error) {
           throw toReadableError(error)
         }
@@ -268,9 +313,11 @@ export function createWorkitemToolDefinitions(
         required: ['id'],
       },
       output: { schema: workitemOutputSchema, render: renderValue },
-      async execute(args) {
+      async execute(args, exec) {
         try {
-          return asJsonObject(await runtime.workitem_update(args as WorkitemUpdateArgs))
+          throwIfAborted(exec, 'workitem_update')
+          const input = requireArgsObject(args, 'workitem_update') as unknown as WorkitemUpdateArgs
+          return asJsonObject(await runtime.workitem_update(input))
         } catch (error) {
           throw toReadableError(error)
         }
@@ -293,9 +340,11 @@ export function createWorkitemToolDefinitions(
         required: ['id', 'output_content'],
       },
       output: { schema: workitemOutputSchema, render: renderValue },
-      async execute(args) {
+      async execute(args, exec) {
         try {
-          return asJsonObject(await runtime.workitem_submit(args as WorkitemSubmitArgs))
+          throwIfAborted(exec, 'workitem_submit')
+          const input = requireArgsObject(args, 'workitem_submit') as unknown as WorkitemSubmitArgs
+          return asJsonObject(await runtime.workitem_submit(input))
         } catch (error) {
           throw toReadableError(error)
         }
@@ -313,9 +362,11 @@ export function createWorkitemToolDefinitions(
         required: ['id'],
       },
       output: { schema: workitemOutputSchema, render: renderValue },
-      async execute(args) {
+      async execute(args, exec) {
         try {
-          return asJsonObject(await runtime.workitem_cancel(args as WorkitemCancelArgs))
+          throwIfAborted(exec, 'workitem_cancel')
+          const input = requireArgsObject(args, 'workitem_cancel') as unknown as WorkitemCancelArgs
+          return asJsonObject(await runtime.workitem_cancel(input))
         } catch (error) {
           throw toReadableError(error)
         }

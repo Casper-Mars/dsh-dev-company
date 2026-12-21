@@ -11,7 +11,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { apply as applyHost } from '../../src/host.js'
-import { activeWiring, createDevCompanyWiring, WAKE_TIMEOUT_MS } from '../../src/wiring.js'
+import { activeWiring, createDevCompanyWiring, WAKE_TIMEOUT_MS, type DevCompanyStack } from '../../src/wiring.js'
 import { parseDevCompanyConfig } from '../../src/config.js'
 import { bootHost, createFakeHost, defaultTestConfig, makeWorkspace, type BootedHost } from './harness.js'
 

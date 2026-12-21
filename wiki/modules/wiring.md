@@ -13,7 +13,7 @@
 
 - **装配入口只有一处**：`src/host.ts` 的 `apply(ctx, config)` 先装权限切换（老职责），再调 `wireDevCompany(ctx, config, logger)` → `createDevCompanyWiring`（`src/wiring.ts`）。整 Host 只建**一个**：`createWorkitemRuntime`（写队列 + lease）、`createSessionDispatcher`（单飞派发链）、`createReviewDecider`（Web 收件箱与飞书卡片共用一份 `decide`）、`createReviewCardPoller` + `createCardActionHandler`（只在 `im.enabled=true` 时）、`DevCompanyRemoteService`（`ctx.plugin(...)` 挂上去的 Typert Remote 服务，十六个 `@Remote` 方法）、`createLocalFileService`（`filesDir`）。这些实例挂在 `ctx.devCompany`（`DevCompanyStack`）上，自测 / 运维拿它当入口（`tick()` / `pollCards()` / `settle()` / `dispose()`）。
 - **注入面**：`leaseTtlMs` / `maxAttempts` / `rolePreset` / `filesDir` / `storePath` 来自配置；`isSessionLive` 是 `createSessionLiveProbe({ agents, rolePreset })`（`agents.get(<project>--<preset>)` 命中即 live）；`ensureSession` 的依赖（`agents` / `sessionPersistence` / `agentPresets` / `agentDefaultModel`）**每次调用按当前 ctx 探**（服务可能晚于本插件就绪），`cwd` 是工作区根。宿主服务全是 `peekService`（不吃 inject），缺了只降级 + warn。
-- **工作区根要等 `workspaceRegistry` 就绪（激活顺序竞态，dev09 返工修）**：`dsh-workspace` 的 init 是异步的，而 `dev-domain` 只 inject `agents`——激活时直接读会拿到未初始化实例，异常被吞掉就**静默**回落进程目录，`store_path` / `files_dir` / 新会话 cwd 三处落点随激活顺序漂移。现在 `resolveWorkspaceRoot` 是 async：显式 `workspace_root` 直接用；否则先看**已激活**（strict `ctx.get(name, true)`）的 `workspaceRegistry`，没就绪就 `ctx.inject(['workspaceRegistry'], ...)` 等它（**不写进** `dev-domain` 的 `inject`——缺这个服务的 profile 也要能接线、权限切换照常；预算 `WORKSPACE_WAIT_MS` 2s），再取会话数最多的那个工作区（`sessionIds.length` 最大）。等不到 / `list()` 抛错 / 列表为空 / 全是 0 会话 → **warn 一行带探测结果**（服务在不在、list 结果、异常原文）并回落 `process.cwd()`。`wireDevCompany` 因此是 async 的：**先按 `workspace_root`（或进程目录）验一遍配置**（配置错当场报，不该先去等两秒），验过才等工作区根、再按真实根解析相对路径。
+- **工作区根要等 `workspaceRegistry` 就绪（激活顺序竞态，dev09 返工修）**：`dsh-workspace` 的 init 是异步的，而 `dev-domain` 只 inject `agents`——激活时直接读会拿到未初始化实例，异常被吞掉就**静默**回落进程目录，`store_path` / `files_dir` / 新会话 cwd 三处落点随激活顺序漂移。现在 `resolveWorkspaceRoot` 是 async：显式 `workspace_root` 直接用；否则先看**已激活**（strict `ctx.get(name, true)`）的 `workspaceRegistry`，没就绪就 `ctx.inject(['workspaceRegistry'], ...)` 等它（**不写进** `dev-domain` 的 `inject`——缺这个服务的 profile 也要能接线、权限切换照常；预算 `WORKSPACE_WAIT_MS` 2s），再取会话数最多的那个工作区（`sessionIds.length` 最大）。等不到 / `list()` 抛错 / 列表为空 / 全是 0 会话 → **warn 一行带探测结果**（服务在不在、list 结果、异常原文）并回落 `process.cwd()`。代价写在明处：**缺 `workspaceRegistry` 的 profile 启动时会多等 2s 才建栈**（`WORKSPACE_WAIT_MS`，只 warn、权限切换不受影响——那半段是同步装的）；等完（不管等到没等到）那个注入 fiber 立刻 `dispose`，不留常驻监听（`tests/integration/workspace-root.spec.ts` 钉着 `ctx.registry` 回到调用前的样子）。`wireDevCompany` 因此是 async 的：**先按 `workspace_root`（或进程目录）验一遍配置**（配置错当场报，不该先去等两秒），验过才等工作区根、再按真实根解析相对路径。
 - **五个触发钩子接在哪（方案 §2.3）**：`onWorkitemCreated` ← 写操作落库后返回的 `queued` 工单（`workitem_create` / `runWrite` 的结果判形，**Web 数据通道用自己的工具实例**，所以拦截点在 runtime 门面而不是工具上）；`onDependencyResolved` ← 工单落 `done` / `cancelled` 之后 + 审核通过（`wake.onDependencyResolved`）；`onReviewRejected` ← 审核打回（`wake.onReviewRejected`）；`onHostStartup` ← 接线末尾打一次（回收上一进程遗留 `working`）；`onTick` ← **一个** `setInterval`（`tick_interval`，缺省 30s）。卡片轮询另挂**一个** `setInterval`（`im.poll_interval`），`im.enabled=false` 时一个定时器都不挂。定时器都 `unref`，拆卸时 `clearInterval`。
 - **触发合并（`dispatch.ts` 留给接线层的那件事）**：在飞的一轮没结束时，新的触发只留**一条**待跑（`pending`），轮次结束再补跑——`setInterval` 与连续写操作不会把单飞链堆成长队。`settle()` 是 fire-and-forget 之后的对账点（自测与验收用它对齐时序）。
 - **唤醒的 3 秒预算**：`decide` 会 await 唤醒钩子（见 `modules/review`），接线层给的钩子是「等这次派发轮，最多 `WAKE_TIMEOUT_MS`（3s），超时 warn 一行就返回」，钩子失败只 warn（决定已落库，重试只会撞 `invalid_transition`）——飞书回调不会被一轮慢派发挂住。
@@ -37,6 +37,8 @@
 - `src/tools/agent-tools.ts#createWorkitemToolDefinitions` — 六个 `workitem_*` agent 工具定义（execute 只走 runtime，错误形状可读，`from` 取调用方）
 - `src/tools/agent-tools.ts#WORKITEM_TOOL_NAMES` — 六工具名清单（注册与断言共用）
 - `src/tools/agent-tools.ts#currentToolActor` — 调用方身份出口（接线层接给 runtime 的 `from` 解析器）
+- `src/tools/agent-tools.ts#requireArgsObject` — 参数根必须是普通对象（非对象报 `[invalid_argument]…（字段 args）`，不撞裸 TypeError）
+- `src/tools/agent-tools.ts#throwIfAborted` — 观察 `exec.signal`（已取消就不进 runtime；dsh-tools 契约要求 observe / forward）
 - `tests/integration/agent-tools.spec.ts` — 文件级：六工具已注册、execute 打到同一个 runtime、错误形状可读、`ctx.tools` 缺失只 warn
 - `tests/integration/workspace-root.spec.ts` — 文件级：workspaceRegistry 晚到 / 缺失 / list 抛错 / 列表为空四种情形的根解析与 warn
 - `src/wiring.ts#DEV_COMPANY_STACK_KEY` — 接线栈的服务名（`devCompany`），与数据通道的 `DEV_COMPANY_REMOTE_KEY` 区分开
@@ -46,7 +48,9 @@
 - `src/config.ts#parseDurationMs` — 时长只认带单位的字符串（裸数字与无单位串一律拒）
 - `src/config.ts#receivedType` — 凭据与整段 config 报错时只报类型不回显值
 - `src/im/feishu.ts#createFeishuMessenger` — 飞书出站客户端：每次调用自带超时，token 缓存，传输层可注入
-- `src/host.ts#apply` — 宿主插件入口：权限切换 + `wireDevCompany`，配置错也不让宿主启动失败
+- `src/host.ts#apply` — 宿主插件入口：权限切换（同步） + `wireDevCompany`（async）；配置错也不让宿主启动失败
+- `src/host.ts#installStack` — 把栈挂到 ctx；**挂不上就自己 dispose**（插件 fiber 在那 ≤2s 窗口里被卸载时 `ctx.provide` 抛 `INACTIVE_EFFECT`，否则库连接 / 工具注册 / 定时器 / 守卫都会漏）
+- `tests/integration/install-stack.spec.ts` — 文件级：`installStack` 抛错时自行拆卸（库关闭、工具注册回滚、守卫清空）
 - `src/runtime/workitem-runtime.ts#WorkitemRuntimeDeps` — `leaseTtlMs` / `maxAttempts` / `isSessionLive` 三处从配置注入（构造处不含一次性守卫）
 - `cordis.patch.yml#insert[id=dev-domain].config` — 包内自带的配置（rolePreset / lease_ttl / max_attempts / files_dir / store_path / tick_interval / im）
 - `scripts/verify.mjs#VERIFY_STEPS` — 六段门禁的顺序与判据（`pnpm verify`）

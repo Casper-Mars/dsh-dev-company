@@ -8,6 +8,7 @@
  * 工单会停在 `working` 一直续租（回收分支轮不到，也不报警）。
  */
 import { afterEach, describe, expect, it } from 'vitest'
+import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
 import { WORKITEM_TOOL_NAMES } from '../../src/tools/agent-tools.js'
 import { bootHost, makeWorkspace, type BootedHost } from './harness.js'
 
@@ -28,16 +29,35 @@ async function boot(): Promise<{ booted: BootedHost; remote: any }> {
   return { booted, remote: booted.ctx.get('devCompanyRemote') as any }
 }
 
-/** 模拟一次工具调用（exec 只给本层用得到的 agent 身份）。 */
+/** 模拟一次工具调用（exec 只给本层用得到的 agent 身份与取消信号）。 */
 function callTool(
   booted: BootedHost,
   name: string,
   args: unknown,
   agentId?: string,
+  signal?: { readonly aborted?: boolean; throwIfAborted?: () => void },
 ): Promise<unknown> {
   const definition = booted.toolDefinitions.get(name)
   if (definition === undefined) throw new Error('工具没注册：' + name)
-  return definition.execute(args, agentId === undefined ? {} : { agent: { id: agentId } })
+  const exec: Record<string, unknown> = {}
+  if (agentId !== undefined) exec.agent = { id: agentId }
+  if (signal !== undefined) exec.signal = signal
+  return definition.execute(args, exec)
+}
+
+/** 取一条工具定义（带本层要断言的字段）。 */
+function definitionOf(booted: BootedHost, name: string): {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+  output: {
+    schema: Record<string, unknown>
+    render(args: unknown, value: unknown): Array<{ type: string; text: string }>
+  }
+} {
+  const found = booted.toolDefinitions.get(name)
+  if (found === undefined) throw new Error('工具没注册：' + name)
+  return found as never
 }
 
 async function seedProject(remote: any, projectName = '工具项目'): Promise<string> {
@@ -80,6 +100,84 @@ describe('六个工单工具挂到 agent 工具面', () => {
     expect(blocks).toHaveLength(1)
     expect(blocks[0]!.type).toBe('text')
     expect(blocks[0]!.text).toContain('"w1"')
+  })
+
+  it('schema 过 dsh-tools 自己的校验：output.schema 与 parameters 都是受支持的 JSON Schema 子集', async () => {
+    // 集成用例的 ctx.tools 是替身（不跑真 register）：手动调真校验，钉子扎在「手写的工具定义」上
+    const { booted } = await boot()
+    expect([...booted.toolDefinitions.keys()].sort()).toEqual([...WORKITEM_TOOL_NAMES].sort())
+    for (const name of WORKITEM_TOOL_NAMES) {
+      const definition = definitionOf(booted, name)
+      // 这两条正是 ToolsService.register 会调的真校验（assertSupportedJsonSchema）
+      expect(() => assertSupportedJsonSchema(definition.output.schema), name + ' output.schema').not.toThrow()
+      expect(() => assertSupportedJsonSchema(definition.parameters), name + ' parameters').not.toThrow()
+      // 字面形状：对象根 + properties（模型可见）、output 是开放对象 / 对象数组
+      expect(definition.parameters.type, name + ' parameters.type').toBe('object')
+      expect(typeof definition.parameters.properties, name + ' parameters.properties').toBe('object')
+      expect(typeof definition.output.render, name + ' output.render').toBe('function')
+      const schema = definition.output.schema
+      if (schema.type === 'array') {
+        expect(schema.items).toEqual({ type: 'object', additionalProperties: true })
+      } else {
+        expect(schema).toEqual({ type: 'object', additionalProperties: true })
+      }
+    }
+    // 非法的对照样本必须被真校验拒（证明上面那几条不是空转）
+    expect(() => assertSupportedJsonSchema({ type: 'object', additionalProperties: 'yes' })).toThrow()
+    expect(() => assertSupportedJsonSchema({ type: 'nonsense' })).toThrow()
+  })
+
+  it('参数根不是对象（null / 数组 / 字符串）：先被参数门拦住，报 [invalid_argument]…（字段 args），不进 runtime', async () => {
+    const { booted, remote } = await boot()
+    await seedProject(remote)
+    const calls: string[] = []
+    const runtime = booted.stack.runtime
+    for (const method of ['workitem_create', 'workitem_list', 'workitem_get', 'workitem_update', 'workitem_submit', 'workitem_cancel'] as const) {
+      const original = runtime[method].bind(runtime)
+      runtime[method] = ((input: unknown) => {
+        calls.push(method)
+        return original(input as never)
+      }) as never
+    }
+    for (const bad of [null, ['x'], 'workitem_get', 42, true]) {
+      for (const name of WORKITEM_TOOL_NAMES) {
+        await expect(callTool(booted, name, bad), name + ' ← ' + JSON.stringify(bad)).rejects.toThrow(
+          /\[invalid_argument\].*参数必须是对象.*（字段 args）/,
+        )
+      }
+    }
+    // 一个都没进 runtime（不是先撞 TypeError，也不是已经写了库）
+    expect(calls).toEqual([])
+    // 对照：合法对象进 runtime（证明上面拒的是参数形状，不是工具坏了）
+    const ok = (await callTool(booted, 'workitem_list', {})) as unknown[]
+    expect(Array.isArray(ok)).toBe(true)
+    expect(calls).toEqual(['workitem_list'])
+  })
+
+  it('观察 callers 的取消信号：exec.signal 已中止时不进 runtime，错误带原因', async () => {
+    const { booted, remote } = await boot()
+    await seedProject(remote)
+    const calls: string[] = []
+    const runtime = booted.stack.runtime
+    const originalList = runtime.workitem_list.bind(runtime)
+    runtime.workitem_list = (input) => {
+      calls.push('workitem_list')
+      return originalList(input)
+    }
+    const controller = new AbortController()
+    controller.abort(new Error('调用方取消'))
+    await expect(
+      callTool(booted, 'workitem_list', {}, undefined, controller.signal),
+    ).rejects.toThrow(/调用方取消/)
+    expect(calls, '已取消的调用不该进 runtime').toEqual([])
+    // 没有 throwIfAborted 的结构替身按 aborted 判
+    await expect(
+      callTool(booted, 'workitem_get', { id: 'w_any' }, undefined, { aborted: true }),
+    ).rejects.toThrow(/\[aborted\].*已被调用方取消/)
+    expect(calls).toEqual([])
+    // 对照：没取消的调用照常进 runtime
+    expect([...(await callTool(booted, 'workitem_list', {}, undefined, new AbortController().signal) as unknown[])].length).toBe(0)
+    expect(calls).toEqual(['workitem_list'])
   })
 
   it('execute 打到同一个 runtime：create → 派发（写落库后触发）→ get / list / submit 全流程走工具', async () => {

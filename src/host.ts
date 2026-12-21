@@ -203,8 +203,19 @@ export function apply(ctx: Context, config?: unknown): Promise<void> {
 
   // WorkItem 接线（配置错误 / 装配失败都只 warn：宿主照常启动，权限切换不受影响）
   return wireDevCompany(ctx, config, logger).then(
-    (stack) => {
-      if (stack !== undefined) installStack(ctx, stack, logger)
+    async (stack) => {
+      if (stack === undefined) return
+      try {
+        installStack(ctx, stack, logger)
+      } catch (error) {
+        // 插件 fiber 在这段等待（最多等 workspaceRegistry 2s）里被卸载时，ctx.provide / ctx.effect 会抛
+        // INACTIVE_EFFECT：这时栈还没挂上 ctx，**没有人**会来 dispose 它（库连接、六个工具注册、定时器、
+        // 一次性构造守卫都会留着）。这里自己拆干净再 warn——dispose 是幂等的，重复调用无害。
+        logger.warn('接线栈挂到 ctx 上失败（插件已卸载？），已自行拆卸', error)
+        await stack.dispose().catch((disposeError: unknown) => {
+          logger.warn('拆卸 WorkItem 接线栈失败', disposeError)
+        })
+      }
     },
     (error: unknown) => {
       logger.warn('WorkItem 接线失败，本次未启用', error)
