@@ -132,7 +132,7 @@ describe('工单与产品/项目工具挂到 agent 工具面', () => {
 
   it('参数根不是对象（null / 数组 / 字符串）：先被参数门拦住，报 [invalid_argument]…（字段 args），不进 runtime', async () => {
     const { booted, remote } = await boot()
-    await seedProject(remote)
+    const projectId = await seedProject(remote)
     const calls: string[] = []
     const runtime = booted.stack.runtime
     for (const method of ['workitem_create', 'workitem_list', 'workitem_get', 'workitem_update', 'workitem_submit', 'workitem_cancel'] as const) {
@@ -152,14 +152,17 @@ describe('工单与产品/项目工具挂到 agent 工具面', () => {
     // 一个都没进 runtime（不是先撞 TypeError，也不是已经写了库）
     expect(calls).toEqual([])
     // 对照：合法对象进 runtime（证明上面拒的是参数形状，不是工具坏了）
-    const ok = (await callTool(booted, 'workitem_list', {})) as unknown[]
+    const ok = (await callTool(booted, 'workitem_list', { project_id: projectId })) as unknown[]
     expect(Array.isArray(ok)).toBe(true)
+    expect(calls).toEqual(['workitem_list'])
+    // project_id 必传：缺了在工具层就被拒，不进 runtime（避免跨项目拉取污染上下文）
+    await expect(callTool(booted, 'workitem_list', {})).rejects.toThrow(/\[invalid_argument\].*project_id/)
     expect(calls).toEqual(['workitem_list'])
   })
 
   it('观察 callers 的取消信号：exec.signal 已中止时不进 runtime，错误带原因', async () => {
     const { booted, remote } = await boot()
-    await seedProject(remote)
+    const projectId = await seedProject(remote)
     const calls: string[] = []
     const runtime = booted.stack.runtime
     const originalList = runtime.workitem_list.bind(runtime)
@@ -170,7 +173,7 @@ describe('工单与产品/项目工具挂到 agent 工具面', () => {
     const controller = new AbortController()
     controller.abort(new Error('调用方取消'))
     await expect(
-      callTool(booted, 'workitem_list', {}, undefined, controller.signal),
+      callTool(booted, 'workitem_list', { project_id: projectId }, undefined, controller.signal),
     ).rejects.toThrow(/调用方取消/)
     expect(calls, '已取消的调用不该进 runtime').toEqual([])
     // 没有 throwIfAborted 的结构替身按 aborted 判
@@ -179,7 +182,7 @@ describe('工单与产品/项目工具挂到 agent 工具面', () => {
     ).rejects.toThrow(/\[aborted\].*已被调用方取消/)
     expect(calls).toEqual([])
     // 对照：没取消的调用照常进 runtime
-    expect([...(await callTool(booted, 'workitem_list', {}, undefined, new AbortController().signal) as unknown[])].length).toBe(0)
+    expect([...(await callTool(booted, 'workitem_list', { project_id: projectId }, undefined, new AbortController().signal) as unknown[])].length).toBe(0)
     expect(calls).toEqual(['workitem_list'])
   })
 

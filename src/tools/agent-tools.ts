@@ -270,22 +270,32 @@ export function createWorkitemToolDefinitions(
     {
       name: 'workitem_list',
       description:
-        '列订单：按创建时间 FIFO。可按 project_id / state / to 过滤，limit 是正整数上限。',
+        '列订单：必须带 project_id（限定在单个项目内，避免跨项目拉取污染上下文）；' +
+        '按创建时间 FIFO，可按 state / to 过滤，limit 是正整数上限。',
       parameters: {
         type: 'object',
         properties: {
-          project_id: text('只看这个项目的工单'),
+          project_id: text('所属项目编号（必传）'),
           state: text('只看这个状态：queued / working / in_review / done / failed / cancelled'),
           to: text('只看这个承接方的工单'),
           limit: int('最多返回多少条（正整数）'),
         },
+        required: ['project_id'],
       },
       output: { schema: workitemListOutputSchema, render: renderValue },
       async execute(args, exec) {
         try {
           throwIfAborted(exec, 'workitem_list')
           const input = requireArgsObject(args, 'workitem_list') as unknown as WorkitemListArgs
-          return asJsonObjectArray(runtime.workitem_list(input))
+          const projectId = typeof input.project_id === 'string' ? input.project_id.trim() : ''
+          if (projectId === '') {
+            throw new WorkitemError(
+              'invalid_argument',
+              'workitem_list 需要 project_id：必须限定在单个项目内查询，避免跨项目拉取污染上下文',
+              'project_id',
+            )
+          }
+          return asJsonObjectArray(runtime.workitem_list({ ...input, project_id: projectId }))
         } catch (error) {
           throw toReadableError(error)
         }
