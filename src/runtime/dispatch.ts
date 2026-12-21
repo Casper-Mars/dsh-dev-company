@@ -7,7 +7,7 @@
  *   2. 候选（方案 §2.2）：`state=queued` 且 `blocked_by` 全部 `done` / `cancelled`，按 `created_at, id` FIFO
  *      （`listWorkitems` 的排序就是 FIFO）；
  *   3. 逐个候选判「该不该派」：`to` 是人 → 不派（方案 §2.2）；会话已有 working → 不派（一 session 一条 working）；
- *      `rolePreset` 里没这个角色 → 不派（串不进去会话）；都不拦才走下一步；
+ *      承接方就是 preset id（`to` 直接决定会话与 preset）；都不拦才走下一步；
  *   4. 认领（`runtime.claim`，队列内 CAS）：`rowsAffected = 1` 才算成功；
  *   5. `ensureSession` → `followup`（`renderDispatchPrompt` 渲染的文本）；
  *   6. ensure / followup 失败：`runtime.releaseLease` 按 `attempt / max_attempts` 分支（方案 §2.2）——未到上限
@@ -42,11 +42,10 @@
  * 回收段的异常（例如 `agents.get` 探针抛错）**不吞**：直接冒给钩子调用方，由接线层的 ticker 兜（与 runtime
  * 探针「异常冒给调用方」同口径）；吞掉反而会让「会话探针坏了」表现为静默不派发。
  *
- * 依赖注入：runtime（整个 Host 只建一个实例）、ensureSession、rolePreset、deliver 全部从外面传，
+ * 依赖注入：runtime（整个 Host 只建一个实例）、ensureSession、deliver 全部从外面传，
  * 单测可以全部 fake；本层不读 `ctx`、不直接依赖宿主服务。
  *
  * 方案没写死、已由 Leader 裁定（2026-12-20，非人工拍板；回写进方案 §2.1 / §2.2 / §2.5）：
- * - `rolePreset` 没配某角色 → **不派发**（跳过 + warn，不猜默认 preset）；
  * - 派发失败（ensure / followup 失败）后按 `attempt / max_attempts` 分两路：未到上限清 lease 回 `queued`
  *   （attempt 不回退，下一次认领再 +1），到上限落 `failed` + `reason = 'dispatch_failed'`（见 `releaseLease`）；
  * - followup 文本只放工单事实、不放操作指示（`renderDispatchPrompt`，与 kit `dispatch-format.ts` 同口径）；
@@ -89,17 +88,6 @@ const TAG = '[dsh-dev-company/dispatch]'
  */
 const DEPENDENCY_SATISFIED_STATES: readonly WorkitemState[] = ['done', 'cancelled']
 
-/** `to`（角色）→ preset 映射（方案 §5.2 的 `rolePreset` 配置）。 */
-export type RolePresetMap = Readonly<Record<string, string | undefined>>
-
-/**
- * 取某个承接方的 preset id；没配 / 空白返回 `undefined`（此时调度器不派发这张工单，见文件头）。
- */
-export function presetOfRole(rolePreset: RolePresetMap, to: string): string | undefined {
-  const preset = rolePreset[to]
-  return typeof preset === 'string' && preset.trim() !== '' ? preset.trim() : undefined
-}
-
 /** 派发触发时机（方案 §2.3 的五条，与五个钩子一一对应）。 */
 export type DispatchTrigger =
   | 'new_workitem'
@@ -126,7 +114,6 @@ export type DispatchTrigger =
  */
 export type DispatchSkipReason =
   | 'human_target'
-  | 'no_role_preset'
   | 'session_busy'
   | 'not_queued'
   | 'not_found'
@@ -160,8 +147,8 @@ export interface DispatchPass {
   /**
    * 本轮**快照**里被跳过的候选（不是「所有尚未派发的工单」）：全量扫的触发（`onTick` / `onHostStartup`，
    * 以及不带工单号的 `onDependencyResolved`）会扫到每个项目，所以其中必然含**所有** `to=human` 的待办
-   * （`human_target`）、所有被会话占用挡下的候选（`session_busy`）与没配 `rolePreset` 的角色
-   * （`no_role_preset`）。按项目的触发只含该项目的候选。调用方别把 `skipped` 当待办队列用。
+   * （`human_target`）与所有被会话占用挡下的候选（`session_busy`）。按项目的触发只含该项目的候选。
+   * 调用方别把 `skipped` 当待办队列用。
    *
    * 派发失败分两种：`ensure_failed` / `followup_failed` 是**回 queued 等重试**（`attempt < max_attempts`）；
    * `dispatch_failed` 是**到上限落 failed**（终态）。终态那一种记在这里而不是本结构的 `failed`——
@@ -216,8 +203,6 @@ export interface SessionDispatcherDeps {
   runtime: WorkitemRuntime
   /** 会话确保（`session-ensure.ts` 的 `ensureSession`，或单测的 fake）：确保会话就绪后返回 agent。 */
   ensureSession: (target: SessionTarget) => Promise<EnsureSessionResult | undefined>
-  /** `to`（角色）→ preset 映射（方案 §5.2）；没配的角色不派发。 */
-  rolePreset: RolePresetMap
   /** followup 投递；缺省 `createUserMessage` + `agent.followup`。 */
   deliver?: DispatchDelivery
   /** info 日志（成功路径）。 */
@@ -291,27 +276,16 @@ export function renderDispatchPrompt(workitem: WorkItem): string {
   return lines.join('\n')
 }
 
-/** 建调度器：一份 deps 建出五个触发钩子，共用同一份 runtime / ensureSession / rolePreset / deliver。 */
+/** 建调度器：一份 deps 建出五个触发钩子，共用同一份 runtime / ensureSession / deliver。 */
 export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDispatcher {
-  const { runtime, ensureSession, rolePreset } = deps
+  const { runtime, ensureSession } = deps
   const deliver = deps.deliver ?? defaultDelivery
   const info = deps.info ?? ((): void => {})
   const warn = deps.warn ?? ((message: string): void => console.warn(message))
 
-  /**
-   * 会话键：有 `rolePreset` 映射就用会话号 `<project_id>--<preset>`（方案 §2.1）——两个角色映射到同一个
-   * preset 时它们共用一个会话，也要互相阻塞；没配 preset 的角色退回 `(project_id, to)`，与 DB 唯一索引
-   * `ux_workitems_session_working` 同键。
-   *
-   * 会话占用的闸门是「单飞 pass + 本键的 busy 快照」：DB 那条 `(project_id, to)` 唯一索引只兜同角色同项目
-   * 的重复 working，拦不住上面那种「两角色同 preset」的碰撞。
-   */
-  const sessionKeyOf = (item: { project_id: string; to: string }): string => {
-    const preset = presetOfRole(rolePreset, item.to)
-    return preset === undefined
-      ? 'to:' + item.project_id + '\u0000' + item.to
-      : composeSessionId(item.project_id, preset)
-  }
+  /** 会话键：`<project_id>--<to>`（承接角色即 preset id）。 */
+  const sessionKeyOf = (item: { project_id: string; to: string }): string =>
+    composeSessionId(item.project_id, item.to)
 
   /**
    * 当前有 working 工单的会话键。单飞 pass 保证这份快照在整轮里不被别的 pass 作废，轮内派出的会话由
@@ -414,21 +388,7 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
         skipped.push({ workitem_id: candidate.id, reason: 'session_busy' })
         continue
       }
-      const preset = presetOfRole(rolePreset, candidate.to)
-      if (preset === undefined) {
-        warn(
-          TAG +
-            ' 角色 ' +
-            candidate.to +
-            ' 没有 rolePreset 映射，工单 ' +
-            candidate.id +
-            ' 不派发（在配置里补 rolePreset.' +
-            candidate.to +
-            '）',
-        )
-        skipped.push({ workitem_id: candidate.id, reason: 'no_role_preset' })
-        continue
-      }
+      const preset = candidate.to
 
       const claimed = await runtime.claim(candidate.id)
       if (!claimed.claimed) {
@@ -620,19 +580,12 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
 /**
  * 会话 live 探针（方案 §2.5：tick 只给「working 且会话 live」的工单续租）：`agents.get(会话号)` 命中即 live。
  *
- * - 会话号 = `<project_id>--<preset>`（`composeSessionId`，与 `ensureSession` 同一出口）；
- * - 角色没有 `rolePreset` 映射时判不出会话号，按「不 live」返回 `false`：不续租 → lease 到期回收，
- *   与 runtime 缺省探针（永远 false）同口径，不会把 lease 挂死在 working 上；
+ * - 会话号 = `<project_id>--<to>`（`composeSessionId`，与 `ensureSession` 同一出口）；
  * - 不吞 `agents.get` 的异常：按 runtime 的口径把异常冒给调用方（那一轮不续租）。
  */
-export function createSessionLiveProbe(deps: {
-  agents: EnsureAgentsLike
-  rolePreset: RolePresetMap
-}): SessionLiveProbe {
+export function createSessionLiveProbe(deps: { agents: EnsureAgentsLike }): SessionLiveProbe {
   return (session) => {
-    const preset = presetOfRole(deps.rolePreset, session.to)
-    if (preset === undefined) return false
-    const live = deps.agents.get(composeSessionId(session.project_id, preset))
+    const live = deps.agents.get(composeSessionId(session.project_id, session.to))
     return live !== undefined && live !== null
   }
 }

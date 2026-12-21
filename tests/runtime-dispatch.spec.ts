@@ -28,9 +28,7 @@ import {
   DispatchReentrancyError,
   createSessionDispatcher,
   createSessionLiveProbe,
-  presetOfRole,
   type DispatchPass,
-  type RolePresetMap,
   type SessionDispatcher,
   type SessionDispatcherDeps,
 } from '../src/runtime/dispatch.js'
@@ -56,8 +54,6 @@ const NOW = '2026-01-01T00:00:00.000Z'
 const LEASE_TTL_MS = 60_000
 /** 新建会话的 cwd：工作区根（方案 §2.1，不按项目建子目录）。 */
 const WORKSPACE_ROOT = '/workspace/root'
-/** 方案 §5.2 的 `rolePreset` 配置口径（dev 映射到 dev-leader，其余同名）。 */
-const ROLE_PRESET: RolePresetMap = { cto: 'cto', pm: 'pm', uiux: 'uiux', dev: 'dev-leader' }
 
 interface FakeAgent extends EnsureAgent {
   readonly id: string
@@ -104,7 +100,7 @@ beforeEach(() => {
     deliveries.push({ agentId: agent.id, text })
   }
   // 会话 live 探针由本卡提供（agents.get(会话号) 命中即 live）；默认 healthy，用例可换成会抛的那个
-  healthyProbe = createSessionLiveProbe({ agents: agentsLike, rolePreset: ROLE_PRESET })
+  healthyProbe = createSessionLiveProbe({ agents: agentsLike })
   probeBehavior = healthyProbe
   runtime = createWorkitemRuntime({
     db,
@@ -197,7 +193,6 @@ function makeDispatcher(overrides: Partial<SessionDispatcherDeps> = {}): Session
   return createSessionDispatcher({
     runtime,
     ensureSession: (target) => ensureSession(target, ensureDeps()),
-    rolePreset: ROLE_PRESET,
     deliver: (agent, text) => deliverBehavior(agent, text),
     warn: (message: string) => warns.push(message),
     ...overrides,
@@ -240,7 +235,7 @@ describe('① 一个会话同时只派一条', () => {
     expect(dispatchedIds(pass1)).toEqual([first.id])
     // 第二条没被派：同一会话已被占（不是「没进候选」——它在候选里，被会话忙拦下）
     expect(pass1.skipped).toEqual([{ workitem_id: second.id, reason: 'session_busy' }])
-    expect(pass1.dispatched[0]?.session_id).toBe('proj-1--dev-leader')
+    expect(pass1.dispatched[0]?.session_id).toBe('proj-1--dev')
     expect(pass1.dispatched[0]?.outcome).toBe('created')
 
     const claimed = runtime.workitem_get({ id: first.id })
@@ -301,21 +296,21 @@ describe('② 会话粒度：一 project × 一角色一个会话', () => {
     expect(dispatchedIds(pass)).toHaveLength(2)
     expect(pass.dispatched.map((item) => item.session_id).sort()).toEqual([
       'proj-1--cto',
-      'proj-1--dev-leader',
+      'proj-1--dev',
     ])
     // 两个会话各建一次，meta 带 cwd = 工作区根 + agentPreset，create 带 agentOptions
     expect(created.map((options) => options.sessionId).sort()).toEqual([
       'proj-1--cto',
-      'proj-1--dev-leader',
+      'proj-1--dev',
     ])
     expect(created.map((options) => options.meta)).toEqual(
       expect.arrayContaining([
-        { cwd: WORKSPACE_ROOT, agentPreset: 'dev-leader' },
+        { cwd: WORKSPACE_ROOT, agentPreset: 'dev' },
         { cwd: WORKSPACE_ROOT, agentPreset: 'cto' },
       ]),
     )
     expect(created.every((options) => options.agentOptions?.model === 'deepseek-chat')).toBe(true)
-    expect(mountCalls.sort()).toEqual(['cto', 'dev-leader'])
+    expect(mountCalls.sort()).toEqual(['cto', 'dev'])
   })
 
   it('已有会话被 resume 而不是重建（Host 重启后只剩持久化）', async () => {
@@ -341,67 +336,15 @@ describe('② 会话粒度：一 project × 一角色一个会话', () => {
     advance(1000)
     const pass = await dispatcher.onTick()
     expect(dispatchedIds(pass)).toEqual([secondDev.id])
-    expect(pass.dispatched[0]?.session_id).toBe('proj-1--dev-leader')
+    expect(pass.dispatched[0]?.session_id).toBe('proj-1--dev')
     expect(pass.dispatched[0]?.outcome).toBe('resumed')
-    // 没有重建会话：dev-leader 会话只 create 过一次，这一次走的是 resume
-    expect(created.filter((options) => options.sessionId === 'proj-1--dev-leader')).toHaveLength(1)
-    expect(resumed.map((options) => options.resumeSessionId)).toEqual(['proj-1--dev-leader'])
+    // 没有重建会话：dev 会话只 create 过一次，这一次走的是 resume
+    expect(created.filter((options) => options.sessionId === 'proj-1--dev')).toHaveLength(1)
+    expect(resumed.map((options) => options.resumeSessionId)).toEqual(['proj-1--dev'])
     expect(resumed[0]?.agentOptions?.model).toBe('deepseek-chat')
-    expect(mountCalls.filter((preset) => preset === 'dev-leader')).toHaveLength(2)
+    expect(mountCalls.filter((preset) => preset === 'dev')).toHaveLength(2)
   })
 
-  it('两个角色映射到同一个 preset + 并发触发：只派一条 working（单飞 pass + busy 快照）', async () => {
-    // 会话键是会话号 <project>--<preset>：dev 与 leader 都映射到 dev-leader，共用同一个会话。
-    // claim 的占用预检与 DB 唯一索引的键却是 (project_id, to) —— 两条并发 pass 时分别认领 dev / leader
-    // 的工单，预检互相看不到，两张就都会投进同一个会话（本轮返工的 major 就是这条）。
-    const shared = makeDispatcher({ rolePreset: { dev: 'dev-leader', leader: 'dev-leader' } })
-    const devItem = await createWorkitem({ to: 'dev', title: '同会话角色 1' })
-    const leaderItem = await createWorkitem({ to: 'leader', title: '同会话角色 2' })
-
-    // 占住 runtime 的串行队列：让两路 pass 的 busy 快照都落在「谁都没认领」的窗口里
-    // （真实 Host 里队列被别的写占住就是这个时序；不占住的话先到那路的 claim 先提交，快照就绕过了窗口）
-    let releaseGate = (): void => {}
-    const gate = new Promise<void>((resolve) => {
-      releaseGate = resolve
-    })
-    const hold = runtime.runWrite(() => gate)
-    const passA = shared.onWorkitemCreated(devItem.id)
-    const passB = shared.onWorkitemCreated(leaderItem.id)
-    // 让两路 pass 都取完快照、把 claim 排上队，再放行
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    releaseGate()
-    const [a, b] = await Promise.all([passA, passB])
-    await hold
-
-    expect(deliveries).toHaveLength(1)
-    expect([...dispatchedIds(a), ...dispatchedIds(b)]).toEqual([devItem.id])
-    // 两角色同 preset → 会话号只有一个
-    expect([...a.dispatched, ...b.dispatched].map((item) => item.session_id)).toEqual([
-      'proj-1--dev-leader',
-    ])
-    expect(created.map((options) => options.sessionId)).toEqual(['proj-1--dev-leader'])
-    const rows = [runtime.workitem_get({ id: devItem.id }), runtime.workitem_get({ id: leaderItem.id })]
-    expect(rows.filter((row) => row.state === 'working')).toHaveLength(1)
-    expect(rows.filter((row) => row.state === 'queued')).toHaveLength(1)
-    // 第二张被会话占用挡下（不是没进候选）
-    const skips = [...a.skipped, ...b.skipped].filter((item) => item.workitem_id === leaderItem.id)
-    expect(skips.map((item) => item.reason)).toContain('session_busy')
-  })
-
-  it('角色没有 rolePreset 映射时不派发、留 queued 并 warn', async () => {
-    const item = await createWorkitem({ to: 'pm', title: '没有映射的角色' })
-    // 配置里只映射了 dev：pm 这个角色串不进会话
-    const narrow = makeDispatcher({ rolePreset: { dev: 'dev-leader' } })
-    const pass = await narrow.onTick()
-    expect(pass.dispatched).toEqual([])
-    expect(pass.skipped).toEqual([{ workitem_id: item.id, reason: 'no_role_preset' }])
-    expect(created).toEqual([])
-    expect(runtime.workitem_get({ id: item.id }).state).toBe('queued')
-    expect(warns.some((line) => line.includes('rolePreset'))).toBe(true)
-    expect(presetOfRole(ROLE_PRESET, 'pm')).toBe('pm')
-    expect(presetOfRole({}, 'pm')).toBeUndefined()
-    expect(presetOfRole({ pm: '   ' }, 'pm')).toBeUndefined()
-  })
 })
 
 describe('③ followup 内容自包含（id / lease_id / title / input_content / inputs）', () => {
@@ -419,7 +362,7 @@ describe('③ followup 内容自包含（id / lease_id / title / input_content /
     const leaseId = runtime.workitem_get({ id: item.id }).lease_id as string
     expect(deliveries).toHaveLength(1)
     const text = deliveries[0]?.text ?? ''
-    expect(deliveries[0]?.agentId).toBe('proj-1--dev-leader')
+    expect(deliveries[0]?.agentId).toBe('proj-1--dev')
     expect(text).toContain(item.id)
     expect(text).toContain('lease_id=' + leaseId)
     expect(text).toContain('实现调度器与会话派发')
@@ -823,16 +766,13 @@ describe('单飞链的边界（一轮抛错不挡后一轮、重入被拒而非�
 })
 
 describe('会话 live 探针（createSessionLiveProbe）', () => {
-  it('agents.get(会话号) 命中才算 live；没配 preset 的角色判不了会话号，按不 live', () => {
-    const probe = createSessionLiveProbe({ agents: agentsLike, rolePreset: ROLE_PRESET })
+  it('agents.get(<project>--<to>) 命中才算 live', () => {
+    const probe = createSessionLiveProbe({ agents: agentsLike })
     expect(probe({ project_id: 'proj-1', to: 'dev' })).toBe(false)
-    live.set('proj-1--dev-leader', makeAgent('proj-1--dev-leader'))
+    live.set('proj-1--dev', makeAgent('proj-1--dev'))
     expect(probe({ project_id: 'proj-1', to: 'dev' })).toBe(true)
     expect(probe({ project_id: 'proj-1', to: 'cto' })).toBe(false)
     live.set('proj-1--cto', makeAgent('proj-1--cto'))
     expect(probe({ project_id: 'proj-1', to: 'cto' })).toBe(true)
-
-    const narrow = createSessionLiveProbe({ agents: agentsLike, rolePreset: { dev: 'dev-leader' } })
-    expect(narrow({ project_id: 'proj-1', to: 'cto' })).toBe(false)
   })
 })

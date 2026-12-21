@@ -99,7 +99,7 @@ check_one() {
     fi
 
     local missing=0
-    for needle in "id: agent-preset-registry" "default: cto" "id: preset-cto" "id: preset-pm" "id: preset-uiux" "id: preset-dev-leader" "id: preset-dev-developer" "id: preset-dev-tester" "id: preset-dev-reviewer" "@casper-mars/dsh-dev-company/assets/cto" "@casper-mars/dsh-dev-company/assets/dev-leader"; do
+    for needle in "id: agent-preset-registry" "default: cto" "id: preset-cto" "id: preset-pm" "id: preset-uiux" "id: preset-dev" "id: preset-dev-developer" "id: preset-dev-tester" "id: preset-dev-reviewer" "@casper-mars/dsh-dev-company/assets/cto" "@casper-mars/dsh-dev-company/assets/dev"; do
       if ! grep -qF "$needle" "$work/dump.yml"; then
         err "组合结果缺少「$needle」"
         missing=1

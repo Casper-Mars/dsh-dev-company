@@ -38,7 +38,7 @@
       "types": "./dist-server/types/roles/uiux/assets.d.ts",
       "default": "./dist-server/roles/uiux/assets.js"
     },
-    "./assets/dev-leader": {
+    "./assets/dev": {
       "types": "./dist-server/types/roles/dev/assets-leader.d.ts",
       "default": "./dist-server/roles/dev/assets-leader.js"
     },

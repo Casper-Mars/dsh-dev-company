@@ -19,6 +19,7 @@ import { CTO_DOMAIN } from '../src/roles/cto/domain.js'
 import { PM_DOMAIN } from '../src/roles/pm/domain.js'
 import { UIUX_DOMAIN } from '../src/roles/uiux/domain.js'
 import { apply as applyHost, delegationDepthOf } from '../src/host.js'
+import { sharedWorkflowSkill } from '../src/shared-skills.js'
 import {
   DEVELOPER_PERSONA,
   LEADER_PERSONA,
@@ -102,13 +103,13 @@ function createPrompt() {
 }
 
 describe('preset 层资产插件', () => {
-  it('cto-assets 注册 12 个 Skill 与 CTO persona', () => {
+  it('cto-assets 注册 12 个角色 Skill + 1 个共享流程 Skill 与 CTO persona', () => {
     const skills = createSkillRegistry()
     const prompt = createPrompt()
     const ctx = new FakeCtx({ skills, systemPrompt: prompt })
     expect(ctoName).toBe('cto-assets')
     applyCtoAssets(ctx as never)
-    expect([...skills.entries.keys()].sort()).toEqual(CTO_DOMAIN.skills.map((s) => s.name).sort())
+    expect([...skills.entries.keys()].sort()).toEqual([...CTO_DOMAIN.skills.map((s) => s.name), sharedWorkflowSkill().name].sort())
     expect(prompt.sections.get('deployment:persona-prefix')?.text).toBe(CTO_DOMAIN.personaMarkdown)
   })
 
@@ -120,7 +121,7 @@ describe('preset 层资产插件', () => {
       const skills = createSkillRegistry()
       const prompt = createPrompt()
       apply(new FakeCtx({ skills, systemPrompt: prompt }) as never)
-      expect([...skills.entries.keys()].sort()).toEqual(domain.skills.map((s) => s.name).sort())
+      expect([...skills.entries.keys()].sort()).toEqual([...domain.skills.map((s) => s.name), sharedWorkflowSkill().name].sort())
       expect(prompt.sections.get('deployment:persona-prefix')?.text).toBe(domain.personaMarkdown)
     }
   })
@@ -146,7 +147,7 @@ describe('preset 层资产插件', () => {
     const prompt = createPrompt()
     const ctx = new FakeCtx({ skills, systemPrompt: prompt })
     applyCtoAssets(ctx as never)
-    expect(skills.entries.size).toBe(12)
+    expect(skills.entries.size).toBe(13)
     for (const effect of ctx.effects) effect.dispose()
     expect(skills.entries.size).toBe(0)
     expect(prompt.sections.size).toBe(0)
@@ -155,7 +156,7 @@ describe('preset 层资产插件', () => {
   it('缺少 systemPrompt 时不阻断 Skill 注册', () => {
     const skills = createSkillRegistry()
     applyPmAssets(new FakeCtx({ skills }) as never)
-    expect(skills.entries.size).toBe(10)
+    expect(skills.entries.size).toBe(11)
   })
 })
 
@@ -208,8 +209,8 @@ describe('宿主插件 dev-domain 权限切换', () => {
     const { ctx, agent, switched, permissionPresets } = setup()
     const dispose = await applyHostInTest(ctx)
     try {
-      agent.session.header = { agentPreset: 'dev-leader' }
-      agent.ctx = new FakeCtx({ agentPresets: { composedPreset: () => 'dev-leader' }, permissionPresets })
+      agent.session.header = { agentPreset: 'dev' }
+      agent.ctx = new FakeCtx({ agentPresets: { composedPreset: () => 'dev' }, permissionPresets })
       ctx.emit('agent/created', { agent, source: 'test' })
       expect(switched).toHaveLength(1)
       expect(switched[0]?.name).toBe('danger-full-access')
@@ -235,9 +236,9 @@ describe('宿主插件 dev-domain 权限切换', () => {
     const { ctx, agent, switched } = setup()
     const dispose = await applyHostInTest(ctx)
     try {
-      agent.session.header = { agentPreset: 'dev-leader' }
+      agent.session.header = { agentPreset: 'dev' }
       agent.options = { subagentDepth: 1 }
-      agent.ctx = new FakeCtx({ agentPresets: { composedPreset: () => 'dev-leader' } })
+      agent.ctx = new FakeCtx({ agentPresets: { composedPreset: () => 'dev' } })
       ctx.emit('agent/created', { agent, source: 'test' })
       expect(switched).toHaveLength(0)
     } finally {

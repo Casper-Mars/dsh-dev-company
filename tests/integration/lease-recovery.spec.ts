@@ -83,7 +83,7 @@ describe('租约回收与重启恢复', () => {
     expect(renewed.lease_until).toBe(new Date(clock.now().getTime() + 30_000).toISOString())
 
     // ② 会话没了：不再续租 → 过期回收（attempt 1 < 3 回 queued）→ 同一轮再派（attempt 2）
-    booted.host.dropAgent(projectId + '--dev-leader')
+    booted.host.dropAgent(projectId + '--dev')
     clock.advance(40_000)
     await booted.tick()
     const redispatched = await remote.getWorkitem(created.id)
@@ -92,7 +92,7 @@ describe('租约回收与重启恢复', () => {
     expect(redispatched.lease_id).not.toBe(working.lease_id)
     // 重新派发要建回会话（上一轮只剩第二条 followup 的那次 create）
     expect(booted.host.records.filter((record) => record.kind === 'create')).toHaveLength(2)
-    expect(booted.host.followupsOf(projectId + '--dev-leader')).toHaveLength(2)
+    expect(booted.host.followupsOf(projectId + '--dev')).toHaveLength(2)
   })
 
   it('max_attempts 到上限：租约过期落 failed（reason = lease_expired），不再派发', async () => {
@@ -126,7 +126,7 @@ describe('租约回收与重启恢复', () => {
     expect(first.max_attempts).toBe(2)
 
     // 第一次过期：attempt 1 < 2 → 回 queued 再派（attempt 2）
-    booted.host.dropAgent(projectId + '--dev-leader')
+    booted.host.dropAgent(projectId + '--dev')
     clock.advance(40_000)
     await booted.tick()
     const second = await remote.getWorkitem(created.id)
@@ -134,7 +134,7 @@ describe('租约回收与重启恢复', () => {
     expect(second.attempt).toBe(2)
 
     // 第二次过期：attempt 2 >= 2 → failed + reason lease_expired + finished_at，不再被派发
-    booted.host.dropAgent(projectId + '--dev-leader')
+    booted.host.dropAgent(projectId + '--dev')
     clock.advance(40_000)
     await booted.tick()
     const failed = await remote.getWorkitem(created.id)
@@ -146,7 +146,7 @@ describe('租约回收与重启恢复', () => {
     // 落 failed 的下一轮 tick 不会再把它拎起来
     await booted.tick()
     expect((await remote.getWorkitem(created.id)).state).toBe('failed')
-    expect(booted.host.followupsOf(projectId + '--dev-leader')).toHaveLength(2)
+    expect(booted.host.followupsOf(projectId + '--dev')).toHaveLength(2)
   })
 
   it('Host 重启：上一进程遗留的 working 在启动轮被回收（不看 lease_until），随后重新派发', async () => {
@@ -194,6 +194,6 @@ describe('租约回收与重启恢复', () => {
     expect(recovered.attempt).toBe(2)
     expect(recovered.lease_id).not.toBe(beforeRestart.lease_id)
     expect(second.host.records.map((record) => record.kind)).toEqual(['create'])
-    expect(second.host.followupsOf(projectId + '--dev-leader')).toHaveLength(1)
+    expect(second.host.followupsOf(projectId + '--dev')).toHaveLength(1)
   })
 })

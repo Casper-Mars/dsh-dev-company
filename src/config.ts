@@ -6,7 +6,6 @@
  * ```yaml
  * - id: dev-domain
  *   config:
- *     rolePreset: { cto: cto, pm: pm, uiux: uiux, dev: dev-leader }
  *     lease_ttl: 60s
  *     max_attempts: 3
  *     files_dir: .dev-company/files
@@ -73,21 +72,11 @@ export const DEFAULT_FILES_DIR = '.dev-company/files'
 /** store 库文件的默认相对路径（方案第六节：store 模块自管 SQLite 连接）。 */
 export const DEFAULT_STORE_PATH = '.dev-company/dev-company.sqlite'
 
-/** 默认的 `to`（角色）→ preset 映射（方案 §5.2 的值）。 */
-export const DEFAULT_ROLE_PRESET: Readonly<Record<string, string>> = Object.freeze({
-  cto: 'cto',
-  pm: 'pm',
-  uiux: 'uiux',
-  dev: 'dev-leader',
-})
-
 /** `tick_interval` 的下界：低于它每一轮都会在上一轮没跑完时触发，纯属空转。 */
 export const MIN_TICK_INTERVAL_MS = 100
 
 /** 解析后（已填默认值、已换算成毫秒与绝对语义）的运行期配置。 */
 export interface ResolvedDevCompanyConfig {
-  /** `to`（角色）→ preset 映射；缺项的角色不派发（方案 §2.1）。 */
-  readonly rolePreset: Readonly<Record<string, string>>
   /** lease 时长（毫秒），1..24h。 */
   readonly leaseTtlMs: number
   /** 每张工单的尝试上限（正整数）。 */
@@ -275,32 +264,6 @@ function readBoolean(
   return raw
 }
 
-/** `rolePreset`：普通对象、键值都是非空字符串（角色名与 preset id）。 */
-function readRolePreset(input: Record<string, unknown>, problems: string[]): Record<string, string> {
-  const raw = input.rolePreset
-  if (raw === undefined || raw === null) return { ...DEFAULT_ROLE_PRESET }
-  if (!isPlainObject(raw)) {
-    problems.push('rolePreset：应为「角色 → preset」映射对象，收到 ' + received(raw))
-    return { ...DEFAULT_ROLE_PRESET }
-  }
-  const resolved: Record<string, string> = {}
-  for (const [rawRole, rawPreset] of Object.entries(raw)) {
-    const role = rawRole.trim()
-    if (role === '') {
-      problems.push('rolePreset：角色名不能是空字符串')
-      continue
-    }
-    if (typeof rawPreset !== 'string' || rawPreset.trim() === '') {
-      problems.push(
-        'rolePreset.' + role + '：应为非空 preset id（字符串），收到 ' + received(rawPreset),
-      )
-      continue
-    }
-    resolved[role] = rawPreset.trim()
-  }
-  return resolved
-}
-
 /** `im` 段：缺省 / `null` 取默认值；`enabled=true` 时凭据与群列表必需。 */
 function readIm(input: Record<string, unknown>, problems: string[]): ResolvedImConfig {
   const raw = input.im
@@ -362,7 +325,6 @@ function readIm(input: Record<string, unknown>, problems: string[]): ResolvedImC
 
 /** 认领的配置键清单（未知键报错用；`im` 段单列）。 */
 export const DEV_COMPANY_CONFIG_KEYS: readonly string[] = [
-  'rolePreset',
   'lease_ttl',
   'max_attempts',
   'files_dir',
@@ -412,7 +374,6 @@ export function parseDevCompanyConfig(raw: unknown, base?: string): ResolvedDevC
     }
   }
 
-  const rolePreset = readRolePreset(input, problems)
   const leaseTtlMs = readDuration(input, 'lease_ttl', DEFAULT_LEASE_TTL_MS, problems, {
     min: 1,
     max: MAX_LEASE_TTL_MS,
@@ -433,7 +394,6 @@ export function parseDevCompanyConfig(raw: unknown, base?: string): ResolvedDevC
   const root = workspaceRootRaw === '' ? fallbackBase : resolveUnder(fallbackBase, workspaceRootRaw)
   const storePath = storePathRaw === ':memory:' ? ':memory:' : resolveUnder(root, storePathRaw)
   return {
-    rolePreset,
     leaseTtlMs,
     maxAttempts,
     filesDir: resolveUnder(root, filesDirRaw),

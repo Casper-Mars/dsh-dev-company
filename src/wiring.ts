@@ -7,7 +7,7 @@
  * | 组件 | 怎么建 | 谁用 |
  * |------|--------|------|
  * | runtime | `createWorkitemRuntime({ db, from, leaseTtlMs, maxAttempts, isSessionLive })` | 调度器、审核决定器、Web 数据通道、工具层 |
- * | 调度器 | `createSessionDispatcher({ runtime, ensureSession, rolePreset })` | 五个钩子（见下） |
+ * | 调度器 | `createSessionDispatcher({ runtime, ensureSession })` | 五个钩子（见下） |
  * | 审核决定器 | `createReviewDecider({ runtime, db, wake })` | Web 收件箱与飞书卡片共用一份 `decide` |
  * | 卡片轮询器 | `createReviewCardPoller({ runtime, db, messenger, config, resolveProjectName, resolveLinks })` | 只在 `im.enabled` 时建 |
  * | 审核回调 | `createCardActionHandler({ db, decide, allowedChatIds })` | 只在 `im.enabled` 时建 |
@@ -483,7 +483,7 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
         return service.resume(resumeOptions)
       },
     }
-    const isSessionLive = createSessionLiveProbe({ agents: agentsPort, rolePreset: config.rolePreset })
+    const isSessionLive = createSessionLiveProbe({ agents: agentsPort })
 
     // 3) 唯一一个 runtime：lease_ttl / max_attempts / isSessionLive 都从配置与宿主探针注入；
     //    from 按次解析——agent 经工具面建工单时是 agent:<会话 id>，其余（Web / 无身份）是 human:web
@@ -646,7 +646,6 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
     dispatcher = createSessionDispatcher({
       runtime: triggeredRuntime,
       ensureSession: ensure,
-      rolePreset: config.rolePreset,
       info,
       warn,
     })

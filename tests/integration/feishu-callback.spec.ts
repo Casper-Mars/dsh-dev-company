@@ -143,7 +143,7 @@ describe('飞书卡片回调（mock）', () => {
     await booted.settle()
     const redispatched = await remote.getWorkitem(created.id)
     expect(redispatched.lease_id).not.toBe(working.lease_id)
-    const prompts = booted.host.followupsOf(project.project_id + '--dev-leader')
+    const prompts = booted.host.followupsOf(project.project_id + '--dev')
     expect(prompts.at(-1)).toContain('上次驳回 / 失败原因：还差验收标准')
   })
 

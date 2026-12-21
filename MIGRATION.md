@@ -9,7 +9,7 @@
 |------|--------|--------|------|
 | `@casper-mars/dsh-agent-cto` | 0.10.3 | `cto` | 已并入，仓库已归档 |
 | `@casper-mars/dsh-agent-pm` | 0.9.1 | `pm` | 已并入，仓库已归档 |
-| `@casper-mars/dsh-agent-dev` | 0.14.0 | `dev-leader` / `dev-developer` / `dev-tester` / `dev-reviewer` | 已并入，仓库已归档 |
+| `@casper-mars/dsh-agent-dev` | 0.14.0 | `dev` / `dev-developer` / `dev-tester` / `dev-reviewer` | 已并入，仓库已归档 |
 | `@casper-mars/dsh-agent-uiux` | 0.2.1 | `uiux` | 已并入，仓库已归档 |
 | — | — | 合计 | `@casper-mars/dsh-dev-company@0.1.0`（7 preset / 49 Skill；pm-repo-ops 与 uiux-handoff 后续已移除，现为 48） |
 

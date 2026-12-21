@@ -389,7 +389,7 @@ describe('长连接回调 → 审核决定 → toast（mock 全链路）', () =>
     const after = await remote.getWorkitem(workitemId)
     expect(after.state).toBe('working')
     expect(after.attempt).toBe(2)
-    expect(booted.host.followupsOf(projectId + '--dev-leader').at(-1)).toContain(
+    expect(booted.host.followupsOf(projectId + '--dev').at(-1)).toContain(
       '上次驳回 / 失败原因：还差验收标准',
     )
   })

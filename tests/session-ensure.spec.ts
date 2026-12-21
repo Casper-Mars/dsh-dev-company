@@ -110,7 +110,7 @@ function deps(overrides: Partial<EnsureSessionDeps> = {}): EnsureSessionDeps {
 describe('会话号 composeSessionId', () => {
   it('按 <project_id>--<preset_id> 拼（方案 §2.1 的分隔符）', () => {
     expect(SESSION_ID_SEPARATOR).toBe('--')
-    expect(composeSessionId('proj-1', 'dev-leader')).toBe('proj-1--dev-leader')
+    expect(composeSessionId('proj-1', 'dev')).toBe('proj-1--dev')
     expect(composeSessionId(' proj-1 ', ' cto ')).toBe('proj-1--cto')
   })
 
@@ -123,11 +123,11 @@ describe('会话号 composeSessionId', () => {
 
 describe('ensureSession 三步', () => {
   it('第 1 步：会话 live → 直接复用，不 stat / resume / create', async () => {
-    live.set('proj-1--dev-leader', makeAgent('proj-1--dev-leader'))
-    const result = await ensureSession({ project_id: 'proj-1', preset: 'dev-leader' }, deps())
+    live.set('proj-1--dev', makeAgent('proj-1--dev'))
+    const result = await ensureSession({ project_id: 'proj-1', preset: 'dev' }, deps())
     expect(result?.outcome).toBe('reuse')
-    expect(result?.sessionId).toBe('proj-1--dev-leader')
-    expect(result?.agent.id).toBe('proj-1--dev-leader')
+    expect(result?.sessionId).toBe('proj-1--dev')
+    expect(result?.agent.id).toBe('proj-1--dev')
     expect(result?.handle).toBeUndefined()
     expect(statCalls).toEqual([])
     expect(created).toEqual([])
@@ -135,26 +135,26 @@ describe('ensureSession 三步', () => {
   })
 
   it('第 2 步：已持久化 → resume（不 create），cwd / meta 一律以 header 为准', async () => {
-    persisted.set('proj-1--dev-leader', {
-      header: { cwd: '/old/workspace', agentPreset: 'dev-leader' },
+    persisted.set('proj-1--dev', {
+      header: { cwd: '/old/workspace', agentPreset: 'dev' },
     })
-    const result = await ensureSession({ project_id: 'proj-1', preset: 'dev-leader' }, deps())
+    const result = await ensureSession({ project_id: 'proj-1', preset: 'dev' }, deps())
     expect(result?.outcome).toBe('resumed')
     expect(created).toEqual([])
     expect(resumed).toHaveLength(1)
-    expect(resumed[0]?.resumeSessionId).toBe('proj-1--dev-leader')
+    expect(resumed[0]?.resumeSessionId).toBe('proj-1--dev')
     // resume 也带 agentOptions（缺了模型会话回合空转）与 preset 的 setup
     expect(resumed[0]?.agentOptions).toEqual({ provider: 'deepseek', model: 'deepseek-chat' })
-    expect(mountCalls).toEqual(['dev-leader'])
+    expect(mountCalls).toEqual(['dev'])
     // 只传 resumeSessionId + agentOptions + setup，不重写 meta（cwd 不覆盖）
     expect(Object.keys(resumed[0] ?? {}).sort()).toEqual(['agentOptions', 'resumeSessionId', 'setup'])
   })
 
   it('第 2 步：resume 的 preset 以 header 的 agentPreset 为准（不是本次请求的那个）', async () => {
-    persisted.set('proj-1--cto', { header: { cwd: CWD, agentPreset: 'dev-leader' } })
+    persisted.set('proj-1--cto', { header: { cwd: CWD, agentPreset: 'dev' } })
     const result = await ensureSession({ project_id: 'proj-1', preset: 'cto' }, deps())
     expect(result?.outcome).toBe('resumed')
-    expect(mountCalls).toEqual(['dev-leader'])
+    expect(mountCalls).toEqual(['dev'])
   })
 
   // 方案 §2.1 字面写「header 缺 agentPreset → 不挂 preset 继续 resume」；本卡按 kit 的口径实现
@@ -188,15 +188,15 @@ describe('ensureSession 三步', () => {
   })
 
   it('第 3 步：都没有 → create（sessionId / meta / agentOptions / setup 挂 preset）', async () => {
-    const result = await ensureSession({ project_id: 'proj-1', preset: 'dev-leader' }, deps())
+    const result = await ensureSession({ project_id: 'proj-1', preset: 'dev' }, deps())
     expect(result?.outcome).toBe('created')
-    expect(result?.sessionId).toBe('proj-1--dev-leader')
+    expect(result?.sessionId).toBe('proj-1--dev')
     expect(resumed).toEqual([])
     expect(created).toHaveLength(1)
-    expect(created[0]?.sessionId).toBe('proj-1--dev-leader')
-    expect(created[0]?.meta).toEqual({ cwd: CWD, agentPreset: 'dev-leader' })
+    expect(created[0]?.sessionId).toBe('proj-1--dev')
+    expect(created[0]?.meta).toEqual({ cwd: CWD, agentPreset: 'dev' })
     expect(created[0]?.agentOptions).toEqual({ provider: 'deepseek', model: 'deepseek-chat' })
-    expect(mountCalls).toEqual(['dev-leader'])
+    expect(mountCalls).toEqual(['dev'])
     expect(result?.handle).toBeDefined()
   })
 

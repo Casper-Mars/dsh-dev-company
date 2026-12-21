@@ -59,7 +59,7 @@ describe('双 preset 完整链路', () => {
     })
     await booted.settle()
 
-    // ① 派发：认领写 lease + attempt 1，会话号 = <project_id>--<preset>，preset 来自 rolePreset.dev
+    // ① 派发：认领写 lease + attempt 1，会话号 = <project_id>--<to>，preset 直接取角色名
     const dispatched = await remote.getWorkitem(first.id)
     expect(dispatched.state).toBe('working')
     expect(dispatched.attempt).toBe(1)
@@ -67,13 +67,13 @@ describe('双 preset 完整链路', () => {
     expect(booted.host.records).toHaveLength(1)
     expect(booted.host.records[0]).toMatchObject({
       kind: 'create',
-      sessionId: projectId + '--dev-leader',
-      agentPreset: 'dev-leader',
+      sessionId: projectId + '--dev',
+      agentPreset: 'dev',
       cwd: ws.root,
-      mountedPresets: ['dev-leader'],
+      mountedPresets: ['dev'],
     })
     // followup 里只有工单事实（编号 / lease / 标题 / 交接内容）
-    const prompt = booted.host.followupsOf(projectId + '--dev-leader')[0] ?? ''
+    const prompt = booted.host.followupsOf(projectId + '--dev')[0] ?? ''
     expect(prompt).toContain('【工单派发】')
     expect(prompt).toContain('工单：' + first.id)
     expect(prompt).toContain('lease_id=' + dispatched.lease_id)
@@ -113,7 +113,7 @@ describe('双 preset 完整链路', () => {
     expect(secondNow.attempt).toBe(1)
     expect(secondNow.lease_id).not.toBe(dispatched.lease_id)
     expect(booted.host.records).toHaveLength(1) // 会话复用，没有新建会话
-    const prompts = booted.host.followupsOf(projectId + '--dev-leader')
+    const prompts = booted.host.followupsOf(projectId + '--dev')
     expect(prompts).toHaveLength(2)
     expect(prompts[1]).toContain('工单：' + second.id)
     expect(prompts[1]).toContain('lease_id=' + secondNow.lease_id)
@@ -166,12 +166,12 @@ describe('双 preset 完整链路', () => {
     expect(redispatched.state).toBe('working')
     expect(redispatched.attempt).toBe(2)
     expect(redispatched.lease_id).not.toBe(working.lease_id)
-    const prompts = booted.host.followupsOf(projectId + '--dev-leader')
+    const prompts = booted.host.followupsOf(projectId + '--dev')
     expect(prompts).toHaveLength(2)
     expect(prompts[1]).toContain('上次驳回 / 失败原因：还差验收标准')
   })
 
-  it('双 preset 并存：dev 工单落到 --dev-leader 会话，pm 工单落到 --pm 会话', async () => {
+  it('双 preset 并存：dev 工单落到 --dev 会话，pm 工单落到 --pm 会话', async () => {
     const ws = makeWorkspace()
     workspaces.push(ws)
     const { booted, remote } = await boot({ root: ws.root })
@@ -193,9 +193,9 @@ describe('双 preset 完整链路', () => {
     await booted.settle()
 
     const sessions = booted.host.records.map((record) => record.sessionId).sort()
-    expect(sessions).toEqual([projectId + '--dev-leader', projectId + '--pm'].sort())
+    expect(sessions).toEqual([projectId + '--dev', projectId + '--pm'].sort())
     // 各自的会话各收到一条 followup（两个角色互不阻塞）
-    expect(booted.host.followupsOf(projectId + '--dev-leader')).toHaveLength(1)
+    expect(booted.host.followupsOf(projectId + '--dev')).toHaveLength(1)
     expect(booted.host.followupsOf(projectId + '--pm')).toHaveLength(1)
     expect((await remote.getWorkitem(devItem.id)).state).toBe('working')
     expect((await remote.getWorkitem(pmItem.id)).state).toBe('working')
@@ -245,7 +245,7 @@ describe('双 preset 完整链路', () => {
     await booted.settle()
     expect((await remote.getWorkitem(downstream.id)).state).toBe('working')
     expect(booted.host.records.map((record) => record.sessionId).sort()).toEqual(
-      [projectId + '--cto', projectId + '--dev-leader'].sort(),
+      [projectId + '--cto', projectId + '--dev'].sort(),
     )
   })
 })

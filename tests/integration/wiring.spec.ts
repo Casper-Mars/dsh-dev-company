@@ -145,8 +145,8 @@ describe('唤醒钩子的 3 秒预算', () => {
       const project = await remote.createProject({ product_id: 'prod-w', name: '唤醒项目' })
       const projectId = project.project_id as string
 
-      // 让 `<project>--dev-leader` 的 create 挂住：这一轮派发会卡在 ensureSession
-      host.hangCreate.add(projectId + '--dev-leader')
+      // 让 `<project>--dev` 的 create 挂住：这一轮派发会卡在 ensureSession
+      host.hangCreate.add(projectId + '--dev')
       const created = await remote.createWorkitem({
         project_id: projectId,
         title: '会卡住的派发',
@@ -179,7 +179,7 @@ describe('唤醒钩子的 3 秒预算', () => {
       expect(result.gate.decision).toBe('reject')
 
       // 放行挂住的 create，收尾（换回真定时器，避免拆卸的等待被假定时器卡住）
-      host.releaseCreate(projectId + '--dev-leader')
+      host.releaseCreate(projectId + '--dev')
       vi.useRealTimers()
       await booted.settle()
     } finally {

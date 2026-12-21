@@ -1,5 +1,5 @@
 /**
- * 四个领域数据与全部 48 个 Skill 的完整性。
+ * 四个领域数据、48 个角色 Skill 与 1 个共享工作流转 Skill 的完整性。
  */
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -10,7 +10,8 @@ import { CTO_DOMAIN } from '../src/roles/cto/domain.js'
 import { PM_DOMAIN } from '../src/roles/pm/domain.js'
 import { DEV_DOMAIN } from '../src/roles/dev/domain.js'
 import { UIUX_DOMAIN } from '../src/roles/uiux/domain.js'
-import { ROLE_SKILLS } from '../scripts/verify-install.mjs'
+import { ROLE_SKILLS, SHARED_SKILLS } from '../scripts/verify-install.mjs'
+import { sharedWorkflowSkill } from '../src/shared-skills.js'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
@@ -36,9 +37,25 @@ describe('领域 Skill 清单', () => {
     }
   })
 
-  it('全包 48 个 Skill 名不重复', () => {
-    const all = Object.values(DOMAINS).flatMap((domain) => domain.skills.map((skill) => skill.name))
+  it('全包 48 个角色 Skill + 1 个共享 Skill 名不重复', () => {
+    const all = [
+      ...Object.values(DOMAINS).flatMap((domain) => domain.skills.map((skill) => skill.name)),
+      ...SHARED_SKILLS,
+    ]
+    expect(all).toHaveLength(49)
     expect(new Set(all).size).toBe(all.length)
+  })
+
+  it('共享工作流转 Skill 存在、可解析且不在角色 domain 里', () => {
+    const skill = sharedWorkflowSkill()
+    expect(SHARED_SKILLS).toContain(skill.name)
+    expect(skill.dir).toBe(path.join(ROOT, 'skills', 'shared', 'dev-company-workflow'))
+    expect(existsSync(skill.dir)).toBe(true)
+    const parsed = parseFirmwareSkillMarkdown(readFileSync(path.join(skill.dir, 'SKILL.md'), 'utf8'), skill.dir)
+    expect(parsed.name).toBe(skill.name)
+    expect(parsed.description.length).toBeGreaterThan(0)
+    expect(parsed.description).not.toContain('\n')
+    expect(Object.keys(skill).sort()).toEqual(['dir', 'name'])
   })
 
   it('每个 Skill 目录存在、SKILL.md 可解析、frontmatter.name 与声明名一致', () => {

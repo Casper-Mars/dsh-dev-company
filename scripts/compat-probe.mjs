@@ -32,15 +32,18 @@ export const ROLE_SKILLS = {
   ],
 }
 
-export const EXPECTED_SKILLS = Object.entries(ROLE_SKILLS).flatMap(([role, names]) =>
-  names.map((name) => `${role}/${name}`),
-)
+export const SHARED_SKILLS = ['dev-company-workflow']
+
+export const EXPECTED_SKILLS = [
+  ...Object.entries(ROLE_SKILLS).flatMap(([role, names]) => names.map((name) => `${role}/${name}`)),
+  ...SHARED_SKILLS.map((name) => `shared/${name}`),
+]
 
 export const EXPECTED_PRESETS = [
   'cto',
   'pm',
   'uiux',
-  'dev-leader',
+  'dev',
   'dev-developer',
   'dev-tester',
   'dev-reviewer',
@@ -53,7 +56,7 @@ export const EXPECTED_ASSET_PLUGINS = {
   cto: '@casper-mars/dsh-dev-company/assets/cto',
   pm: '@casper-mars/dsh-dev-company/assets/pm',
   uiux: '@casper-mars/dsh-dev-company/assets/uiux',
-  'dev-leader': '@casper-mars/dsh-dev-company/assets/dev-leader',
+  'dev': '@casper-mars/dsh-dev-company/assets/dev',
   'dev-developer': '@casper-mars/dsh-dev-company/assets/dev-developer',
   'dev-tester': '@casper-mars/dsh-dev-company/assets/dev-tester',
   'dev-reviewer': '@casper-mars/dsh-dev-company/assets/dev-reviewer',

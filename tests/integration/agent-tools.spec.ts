@@ -215,7 +215,7 @@ describe('六个工单工具挂到 agent 工具面', () => {
     expect(created.from).toBe('agent:sess-1')
     expect(created.max_attempts).toBe(3)
 
-    // 写落库后触发派发：等一轮 → working，且 followup 已投进 <project>--dev-leader
+    // 写落库后触发派发：等一轮 → working，且 followup 已投进 <project>--dev
     await booted.settle()
     const working = (await callTool(booted, 'workitem_get', { id: created.id })) as {
       id: string
@@ -225,7 +225,7 @@ describe('六个工单工具挂到 agent 工具面', () => {
     }
     expect(working.state).toBe('working')
     expect(working.attempt).toBe(1)
-    expect(booted.host.followupsOf(projectId + '--dev-leader')).toHaveLength(1)
+    expect(booted.host.followupsOf(projectId + '--dev')).toHaveLength(1)
 
     // workitem_list：按项目 / 状态过滤
     const listed = (await callTool(booted, 'workitem_list', {

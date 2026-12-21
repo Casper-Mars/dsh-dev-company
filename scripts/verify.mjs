@@ -8,7 +8,7 @@
  * 退出码：全绿 0；某一段非 0 是 1（清单里会指出是哪一段、退出码多少）；命令没跑成（`pnpm` 不可用 / 定位不到仓库根）是 2。
  *
  * 集成用例在哪：`tests/integration/`（跨卡的四条：双 preset 完整链路 / 飞书回调 mock / 租约回收与重启恢复 /
- * 改 `rolePreset` 后派发跟着变），另有 `tests/config.spec.ts`（配置 schema 与默认值）、
+ * 按角色直接派发），另有 `tests/config.spec.ts`（配置 schema 与默认值）、
  * `tests/im-feishu.spec.ts`（飞书客户端超时与错误）；它们都跑在 `pnpm test` 这一段里。
  */
 import { spawnSync } from 'node:child_process'
@@ -98,7 +98,7 @@ function formatReport(root, results) {
   }
   if (results.length === VERIFY_STEPS.length) {
     lines.push('  全部通过：' + VERIFY_STEPS.length + ' 段门禁都是 exit 0')
-    lines.push('  集成用例：tests/integration/（双 preset 链路 / 飞书回调 mock / 租约回收与重启恢复 / rolePreset 变化）')
+    lines.push('  集成用例：tests/integration/（双 preset 链路 / 飞书回调 mock / 租约回收与重启恢复 / 按角色直接派发）')
     lines.push('  仓库根：' + root)
   }
   return lines

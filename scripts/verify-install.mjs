@@ -1,5 +1,5 @@
 /**
- * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 48 个领域 Skill 的
+ * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 48 个角色领域 Skill + 1 个共享工作流转 Skill 的
  * `SKILL.md` 与清单里列的随包文件齐全且非空；另查客户端接线（`./client` 导出 → `dist-client/client.js`、
  * `dsh.client` 声明、构建脚本，以及已构建产物的 lazy-CJS factory 格式）。不接受任何参数。
  *
@@ -71,10 +71,14 @@ export const ROLE_SKILLS = {
   ],
 }
 
-/** 期望的 48 个领域 Skill，路径形如 `cto/cto-adr`。 */
-export const EXPECTED_SKILLS = Object.entries(ROLE_SKILLS).flatMap(([role, names]) =>
-  names.map((name) => `${role}/${name}`),
-)
+/** 跨角色共享 Skill（不隶属单个角色 domain，路径形如 `shared/dev-company-workflow`）。 */
+export const SHARED_SKILLS = ['dev-company-workflow']
+
+/** 期望的 48 个角色 Skill + 1 个共享 Skill，路径形如 `cto/cto-adr`。 */
+export const EXPECTED_SKILLS = [
+  ...Object.entries(ROLE_SKILLS).flatMap(([role, names]) => names.map((name) => `${role}/${name}`)),
+  ...SHARED_SKILLS.map((name) => `shared/${name}`),
+]
 
 export const EXPECTED_ASSETS = [
   { skill: 'cto/cto-adr', file: 'assets/adr-template.md' },

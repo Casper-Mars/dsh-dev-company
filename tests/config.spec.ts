@@ -14,7 +14,6 @@ import {
   DEFAULT_IM_POLL_INTERVAL_MS,
   DEFAULT_LEASE_TTL_MS,
   DEFAULT_MAX_ATTEMPTS,
-  DEFAULT_ROLE_PRESET,
   DEFAULT_STORE_PATH,
   DEFAULT_TICK_INTERVAL_MS,
   DevCompanyConfigError,
@@ -78,7 +77,6 @@ describe('默认值', () => {
   it('不写 config（undefined / null / 空对象）全部取默认值', () => {
     for (const raw of [undefined, null, {}]) {
       const resolved = parseDevCompanyConfig(raw, '/workspace/w')
-      expect(resolved.rolePreset).toEqual(DEFAULT_ROLE_PRESET)
       expect(resolved.leaseTtlMs).toBe(DEFAULT_LEASE_TTL_MS)
       expect(resolved.maxAttempts).toBe(DEFAULT_MAX_ATTEMPTS)
       expect(resolved.tickIntervalMs).toBe(DEFAULT_TICK_INTERVAL_MS)
@@ -97,12 +95,11 @@ describe('默认值', () => {
     }
   })
 
-  it('默认值就是方案 §5.2 写的那些：lease_ttl 60s / max_attempts 3 / max_cards 10 / rolePreset 四条', () => {
+  it('默认值就是方案 §5.2 写的那些：lease_ttl 60s / max_attempts 3 / max_cards 10', () => {
     expect(DEFAULT_LEASE_TTL_MS).toBe(60_000)
     expect(DEFAULT_MAX_ATTEMPTS).toBe(3)
     expect(DEFAULT_IM_MAX_CARDS).toBe(10)
     expect(DEFAULT_IM_POLL_INTERVAL_MS).toBe(30_000)
-    expect(DEFAULT_ROLE_PRESET).toEqual({ cto: 'cto', pm: 'pm', uiux: 'uiux', dev: 'dev-leader' })
     expect(DEFAULT_TICK_INTERVAL_MS).toBe(30_000)
     expect(DEFAULT_FILES_DIR).toBe('.dev-company/files')
     expect(DEFAULT_STORE_PATH).toBe('.dev-company/dev-company.sqlite')
@@ -111,7 +108,6 @@ describe('默认值', () => {
   it('显式值覆盖默认值：单位换算成毫秒，相对路径按工作区根 resolve', () => {
     const resolved = parseDevCompanyConfig(
       {
-        rolePreset: { dev: ' dev-developer ', pm: 'pm' },
         lease_ttl: '2m',
         max_attempts: 5,
         files_dir: 'data/files',
@@ -121,7 +117,6 @@ describe('默认值', () => {
       },
       '/workspace/w',
     )
-    expect(resolved.rolePreset).toEqual({ dev: 'dev-developer', pm: 'pm' })
     expect(resolved.leaseTtlMs).toBe(120_000)
     expect(resolved.maxAttempts).toBe(5)
     expect(resolved.tickIntervalMs).toBe(5000)
@@ -169,9 +164,10 @@ describe('可读校验错误（不静默跳过）', () => {
   })
 
   it('未知配置键报错（拼错的键不该静默走默认值）', () => {
-    const problems = problemsOf({ leaseTTL: '60s', im: { enabled: false, max_cars: 3 } })
+    const problems = problemsOf({ leaseTTL: '60s', rolePreset: { dev: 'dev' }, im: { enabled: false, max_cars: 3 } })
     const text = (problems as readonly string[]).join('\n')
     expect(text).toMatch(/未知配置键 "leaseTTL"/)
+    expect(text).toMatch(/未知配置键 "rolePreset"/)
     expect(text).toMatch(/未知配置键 "im\.max_cars"/)
   })
 
@@ -256,7 +252,6 @@ describe('cordis.patch.yml 的 dev-domain 配置', () => {
     const raw = patchConfig()
     expect(raw, 'dev-domain 那一行没有 config').toBeDefined()
     const resolved = parseDevCompanyConfig(raw, '/workspace/w')
-    expect(resolved.rolePreset).toEqual({ cto: 'cto', pm: 'pm', uiux: 'uiux', dev: 'dev-leader' })
     expect(resolved.leaseTtlMs).toBe(60_000)
     expect(resolved.maxAttempts).toBe(3)
     expect(resolved.tickIntervalMs).toBe(30_000)

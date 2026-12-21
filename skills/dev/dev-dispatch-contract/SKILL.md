@@ -31,7 +31,7 @@ description: Leader 派发契约：11 字段上下文卡片（含行为清单与
 - **交付动作**（任务分支 / worktree 创建、`git commit` / `push` 任务分支、开任务 PR）：写进 `dev-developer` 卡片，属 Developer 交付动作；实测 Leader 代做占 15 次调用且易出错。它挡的风险是「主线被污染 / 改动不可追溯」，永远不可省。
 - **需求拆解、进度汇报、Wiki 维护**：Leader 元操作，不派发，也没有「省略」可言。
 
-- `subagent` 的 `agent_preset` 枚举只有 `dev-developer` / `dev-reviewer` / `dev-tester` 三项，`dev-leader` 不可作为派发目标；漏传时兜底落到 `dev-tester`，reviewer 必须显式传。
+- `subagent` 的 `agent_preset` 枚举只有 `dev-developer` / `dev-reviewer` / `dev-tester` 三项，`dev` 不可作为派发目标；漏传时兜底落到 `dev-tester`，reviewer 必须显式传。
 - 评审与验收串行：reviewer 出结论后才派 Tester，不同时起跑。
 - `maxDepth: 1`：子 agent 无法再向下派发。需要多人协作时，由 Leader 串行拆成多次派发，禁止让子 agent「自己找人」。
 - 一次派发只装一个可独立验收的任务；两个不相关任务塞一张卡片 = 返工。
