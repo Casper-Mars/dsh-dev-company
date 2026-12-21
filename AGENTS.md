@@ -19,6 +19,8 @@
 | 飞书卡片 | `src/im/` | 验收卡片纯渲染（`card.ts`）、轮询 / 指纹 / 补丁 / 关单（`poller.ts`）、回调转审核决定（`callback.ts`）；飞书客户端与配置全部依赖注入；口径见 `wiki/modules/im-card.md` |
 | 工具 | `src/tools/` | 方案第六节六个 WorkItem 工具（create / list / get / update / submit / cancel）与产品 / 项目五个工具（`product_create` / `product_list` / `project_create` / `project_list` / `project_close`），落库在 `*-rows.ts`（行取值共用 `row-values.ts`），写路径收敛到导出写入口（`writeWorkitem` / `writeProduct` / `writeProject`）；同目录 `files-tools.ts` 是 files.list / read / upload 三个文件处理器；口径见 `wiki/modules/workitem-model.md`、`wiki/modules/product-project.md` 与 `wiki/modules/files.md` |
 | 本地文件 | `src/files/` | 文件本体落盘（`<filesDir>/<workitem_id>/`，默认工作区下 `.dev-company/files`，无版本链）、名单点归一与越界拒绝；口径见 `wiki/modules/files.md` |
+| Web 数据通道 | `src/web/` | 插件自有精确 Fetch 路由 `POST /api/dev-company/rpc` 的 JSON 信封（`rpc.ts`）、注册点（`channel.ts`，宿主装配归 dev09 接线）、十六个方法的数据服务（`data-service.ts`：写路径走既有导出，actor 固定 `human:web`）；为什么不用 Typert Remote 与接法见 `wiki/modules/web-client.md` |
+| 客户面板 | `src/client/` | DSH Web Client 面板（React + `dsh.client` 插件）：入口 `index.tsx` 的 `apply` 注册 `sidebar.panellist` 与 `main`（keyed），五页（产品 / 项目 / 看板 / WorkItem 详情 / 收件箱）+ hash 路由，四态与 15s 轮询在 `use-resource.ts`；bundle 由 `scripts/build-client.mjs` 打成 lazy-CJS factory（`dist-client/client.js`）；口径与 dev09 接线点见 `wiki/modules/web-client.md` |
 | 装配 | `cordis.patch.yml` | 单 insert：dev-domain + registry + 7 preset；顶层 tool-subagent 覆盖 |
 | 知识库 | `wiki/` | agent 维护的项目知识层；唯一入口 `wiki/index.md`，规则见本文「知识库（wiki/）」 |
 
@@ -38,8 +40,9 @@
 | `pnpm install` | 安装 devDependencies |
 | `pnpm typecheck` | 类型检查 |
 | `pnpm test` | vitest 全部用例 |
-| `pnpm build` | 产出 `dist-server/` |
-| `pnpm verify:install` | 93 项包内资产自检 |
+| `pnpm build` | 产出 `dist-server/` 与 `dist-client/client.js` |
+| `pnpm build:client` | 只构建客户端 bundle（`dist-client/client.js`，lazy-CJS factory） |
+| `pnpm verify:install` | 93 项包内资产自检 + 客户端接线自检 |
 | `pnpm compat` | 安装准入 → patch 组合 → 冷启动探针 |
 | `pnpm lint:wiki` | 知识库结构校验四项（目录名 / 一级标题 / 锚点存活 / 索引与链接一致） |
 

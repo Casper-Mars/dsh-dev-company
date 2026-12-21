@@ -151,3 +151,4 @@ vite.config.ts.timestamp-*
 # Build output（构建产物）
 dist/
 dist-server/
+dist-client/

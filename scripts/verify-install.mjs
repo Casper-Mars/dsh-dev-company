@@ -1,11 +1,12 @@
 /**
  * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 48 个领域 Skill 的
- * `SKILL.md` 与清单里列的随包文件齐全且非空。不接受任何参数。
+ * `SKILL.md` 与清单里列的随包文件齐全且非空；另查客户端接线（`./client` 导出 → `dist-client/client.js`、
+ * `dsh.client` 声明、构建脚本，以及已构建产物的 lazy-CJS factory 格式）。不接受任何参数。
  *
  * 检查目标是**包内**资产，与是否安装到 profile 无关。
- * 退出码：全 PASS 为 0，有 FAIL 为 1，参数 / 环境错误为 2。
+ * 退出码：两段都全 PASS 为 0，有 FAIL 为 1，参数 / 环境错误为 2。
  */
-import { realpathSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -178,6 +179,116 @@ export function verifyInstall({ skillsRoot, source = 'package' }) {
   }
 }
 
+/** 客户端接线检查的产物相对路径（与 `package.json` 的 `exports["./client"]` 对齐）。 */
+export const CLIENT_BUNDLE_EXPORT = './dist-client/client.js'
+
+/** `dsh.client.inject` 里必须列出的宿主客户端包（面板注册 `sidebar.panellist` 与 `main` 用到的两个）。 */
+export const CLIENT_REQUIRED_INJECT = ['@deepseek-ai/dsh-client-ui-layout', '@deepseek-ai/dsh-client-ui-sidebar']
+
+function clientCheck(kind, name, file, reason) {
+  return { kind, name, path: file, ok: reason === '', reason }
+}
+
+/**
+ * 客户端接线的自检（`./client` 导出与 bundle 资产）：查 `package.json` 的接线、构建脚本在不在，
+ * 以及已构建产物 `dist-client/client.js` 是不是 lazy-CJS factory（模块 id = 包名）。
+ *
+ * 没构建时产物那项不跑（返回 `bundleChecked: false`，由调用方打一条提示）——`verify:install` 在
+ * 干净的安装树里也要能过；产物格式在 `pnpm build:client` 里已经拦过一次。
+ * @param {{ root?: string, bundleFile?: string }} targets `root` 仓库根，`bundleFile` 指定另一份产物（测试用）
+ * @returns {{ root: string, checks: Array<{ kind: string, name: string, path: string, ok: boolean, reason: string }>, passed: number, failed: number, ok: boolean, bundleChecked: boolean }}
+ */
+export function verifyClientWiring(targets = {}) {
+  const root = targets.root ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+  const manifestPath = path.join(root, 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const checks = []
+  const clientExport = manifest.exports?.['./client']?.default
+  checks.push(
+    clientCheck(
+      'client',
+      "exports['./client']",
+      manifestPath,
+      clientExport === CLIENT_BUNDLE_EXPORT ? '' : "exports['./client'].default 应为 " + CLIENT_BUNDLE_EXPORT,
+    ),
+  )
+  checks.push(
+    clientCheck(
+      'client',
+      'files 列出客户端产物',
+      manifestPath,
+      Array.isArray(manifest.files) && manifest.files.includes('dist-client/client.js')
+        ? ''
+        : 'package.json 的 files 里没有 dist-client/client.js',
+    ),
+  )
+  const clientDecl = manifest.dsh?.client
+  const injectList = Array.isArray(clientDecl?.inject) ? clientDecl.inject : []
+  const missingInject = CLIENT_REQUIRED_INJECT.filter((name) => !injectList.includes(name))
+  checks.push(
+    clientCheck(
+      'client',
+      'dsh.client 声明',
+      manifestPath,
+      clientDecl?.platform === 'web' && missingInject.length === 0
+        ? ''
+        : 'dsh.client 应为 platform=web 且 inject 含 ' + CLIENT_REQUIRED_INJECT.join(' / ') +
+          (missingInject.length === 0 ? '' : '（缺 ' + missingInject.join('、') + '）'),
+    ),
+  )
+  const buildScript = path.join(root, 'scripts', 'build-client.mjs')
+  const buildScriptExists = existsSync(buildScript) && statSync(buildScript).size > 0
+  checks.push(
+    clientCheck(
+      'client',
+      'build:client 脚本',
+      buildScript,
+      buildScriptExists && manifest.scripts?.['build:client'] === 'node scripts/build-client.mjs'
+        ? ''
+        : 'scripts/build-client.mjs 缺失或 build:client 没指它',
+    ),
+  )
+  const bundlePath = targets.bundleFile ?? path.join(root, 'dist-client', 'client.js')
+  const bundleChecked = existsSync(bundlePath)
+  if (bundleChecked) {
+    const text = readFileSync(bundlePath, 'utf8')
+    const id = manifest.name
+    const okFormat =
+      typeof id === 'string' &&
+      text.startsWith('window.__ModuleLoader__.load({id:') &&
+      text.includes(',factory:require=>{') &&
+      text.includes('id:' + JSON.stringify(id)) &&
+      text.includes('return module.exports}});')
+    checks.push(
+      clientCheck(
+        'bundle',
+        'dist-client/client.js（lazy-CJS factory）',
+        bundlePath,
+        okFormat ? '' : '产物不是 lazy-CJS factory 格式或模块 id 不是 ' + String(id) + '（先跑 pnpm build:client）',
+      ),
+    )
+  }
+  const passed = checks.filter((item) => item.ok).length
+  return { root, checks, passed, failed: checks.length - passed, ok: passed === checks.length, bundleChecked }
+}
+
+/** 客户端接线自检的报告行（与技能资产那段分开打）。 */
+export function formatClientReport(result) {
+  const lines = ['# verify-install：客户端接线（./client 导出与 bundle）']
+  for (const item of result.checks) {
+    lines.push(
+      item.ok
+        ? `PASS ${item.kind} ${item.name} ${item.path}`
+        : `FAIL ${item.kind} ${item.name} ${item.reason}：${item.path}`,
+    )
+  }
+  if (!result.bundleChecked) lines.push('# 提示：dist-client/client.js 尚未构建，产物格式检查跳过（pnpm build:client 会产出并自检）')
+  lines.push(
+    `# 结果：${result.passed}/${result.checks.length} 通过，${result.ok ? '退出码 0' : '有 FAIL'}`,
+  )
+  return lines
+}
+
 export function formatReport(result) {
   const lines = [`# verify-install：skills=${result.skillsRoot} 来源=${result.source}`]
   for (const item of result.checks) {
@@ -211,7 +322,9 @@ export function main(argv) {
   try {
     const result = verifyInstall(targets)
     for (const line of formatReport(result)) console.log(line)
-    return exitCode(result)
+    const clientResult = verifyClientWiring({ root: repoRoot })
+    for (const line of formatClientReport(clientResult)) console.log(line)
+    return exitCode(result) === 0 && clientResult.ok ? 0 : 1
   } catch (error) {
     console.error(`[verify-install] 自检异常：${describeError(error)}`)
     return 2

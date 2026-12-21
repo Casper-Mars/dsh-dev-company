@@ -54,6 +54,9 @@
       "types": "./dist-server/types/roles/dev/assets-reviewer.d.ts",
       "default": "./dist-server/roles/dev/assets-reviewer.js"
     },
+    "./client": {
+      "default": "./dist-client/client.js"
+    },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
@@ -61,6 +64,7 @@
     "dist-server/**/*.js",
     "dist-server/types/**/*.d.ts",
     "dist-server/**/*.md",
+    "dist-client/client.js",
     "scripts/verify-install.mjs",
     "skills/",
     "cordis.patch.yml"
@@ -68,19 +72,27 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
     }
   },
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "build": "pnpm clean && pnpm typecheck && tsc -p tsconfig.server.json && node scripts/copy-assets.mjs",
+    "build": "pnpm clean && pnpm typecheck && tsc -p tsconfig.server.json && pnpm build:client && node scripts/copy-assets.mjs",
     "build:server": "pnpm clean && tsc -p tsconfig.server.json && node scripts/copy-assets.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
+    "build:client": "node scripts/build-client.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.client-tests.json --noEmit",
     "test": "vitest run",
     "verify:install": "node scripts/verify-install.mjs",
     "lint:wiki": "node scripts/lint-wiki.mjs",
-    "clean": "rm -rf dist dist-server",
+    "clean": "rm -rf dist dist-server dist-client",
     "prepublishOnly": "pnpm build",
     "compat": "bash scripts/dsh-compat.sh"
   },
@@ -108,7 +120,15 @@
     "@deepseek-ai/dsh-skill": "0.2.2-rc.1",
     "@deepseek-ai/dsh-skill-filesystem": "0.2.2-rc.1",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.1",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
     "@types/node": "^22.13.0",
+    "@types/react": "18.3.33",
+    "@types/react-dom": "18.3.7",
+    "esbuild": "0.25.12",
+    "jsdom": "26.1.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0",
     "yaml": "^2.9.1"
