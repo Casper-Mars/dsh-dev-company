@@ -20,6 +20,15 @@ describe('dev-company-workflow Skill', () => {
     }
   })
 
+  it('description 只描述能力与触发场景，不绑具体工具名（新增工具无需改 description）', () => {
+    const frontmatter = BODY.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ''
+    const description = frontmatter.split('\n').find((line) => line.startsWith('description:')) ?? ''
+    expect(description.length).toBeGreaterThan(30)
+    expect(description).not.toMatch(/workitem_[a-z]+/)
+    expect(description).toContain('工作交接与流转')
+    expect(description).toContain('接到 issue')
+  })
+
   it('步骤可执行：看单 → 判起点 → 做事 → 决定下一站 → 写交接 → 提交即停', () => {
     for (const token of [
       '### 1. 先看单，再动手',

@@ -1,6 +1,6 @@
 ---
 name: dev-company-workflow
-description: 工作交接与流转：接到 issue / 工单后怎样确认输入、调用自己的专业能力完成、判断下一步交给谁，并用 workitem_create / workitem_list / workitem_get / workitem_update / workitem_submit / workitem_cancel 建单、挂依赖、提交。CTO 接单分诊以及任一角色开始或交出一项工作时使用。
+description: 工作交接与流转：接到 issue / 工单后如何确认输入、调用专业能力完成、判断下一步交给谁，并把交接写清提交。CTO 接单分诊以及任一角色开始或交出一项工作时使用。
 ---
 
 # 工作交接与流转
