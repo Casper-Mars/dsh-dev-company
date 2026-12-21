@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.client.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "types": ["node"],
+    "allowJs": true
+  },
+  "include": ["src/client/**/*.ts", "src/client/**/*.tsx", "tests/client/**/*.ts", "tests/client/**/*.tsx"],
+  "exclude": ["node_modules", "dist", "dist-server", "dist-client"]
+}

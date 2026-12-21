@@ -19,6 +19,9 @@
 | 飞书卡片 | `src/im/` | 验收卡片纯渲染（`card.ts`）、轮询 / 指纹 / 补丁 / 关单（`poller.ts`）、回调转审核决定（`callback.ts`）；飞书客户端与配置全部依赖注入；口径见 `wiki/modules/im-card.md` |
 | 工具 | `src/tools/` | 方案第六节六个 WorkItem 工具（create / list / get / update / submit / cancel）与产品 / 项目五个工具（`product_create` / `product_list` / `project_create` / `project_list` / `project_close`），落库在 `*-rows.ts`（行取值共用 `row-values.ts`），写路径收敛到导出写入口（`writeWorkitem` / `writeProduct` / `writeProject`）；同目录 `files-tools.ts` 是 files.list / read / upload 三个文件处理器；口径见 `wiki/modules/workitem-model.md`、`wiki/modules/product-project.md` 与 `wiki/modules/files.md` |
 | 本地文件 | `src/files/` | 文件本体落盘（`<filesDir>/<workitem_id>/`，默认工作区下 `.dev-company/files`，无版本链）、名单点归一与越界拒绝；口径见 `wiki/modules/files.md` |
+| Web 数据通道 | `src/web/` | 官方 **Typert Remote**（Leader 裁定 2026-12-21，非人工拍板）：`typert-service.ts` 的 `DevCompanyRemoteService`（`TypertRemoteService` 子类、十六个 `@Remote` 方法、namespace `devCompany`）薄壳套在 `data-service.ts` 上（写路径走既有导出，actor 固定 `human:web`；领域错误折 `RemoteError` `dev-company/<code>`，非领域折 `gateway/internal` 固定文案）；装配 `ctx.plugin(DevCompanyRemoteService, deps)` 归 dev09；私有 RPC channel / 手写信封已删 |
+| 生成产物与共享类型 | `scripts/generate-typert.mjs` / `src/shared/web-types.ts` / `lib/`（gitignored） | `pnpm generate:typert` 用官方 `@deepseek-ai/dsh-typert-generator` 从 Host 源码生成 `lib/typert.host.*`（`./typert`，Host Loader 读）与 `lib/typert.remote-client.*`（`./remote`，Client `$mount`）；生成器只认 dsh 单仓布局，所以脚本在 `.typert-workspace/` 搭脚手架后写回 `lib/`（不手写产物）；`src/shared/web-types.ts` 是 Remote 边界类型（`package.json#exports["./types"]`，零依赖、只放类型）与 `dev-company/*` 失败码声明合并；口径见 `wiki/modules/web-client.md` |
+| 客户面板 | `src/client/` | DSH Web Client 面板（React + `dsh.client` 插件）：入口 `index.tsx` 的 async `apply` 先 `ctx.remote.$mount` 本包 `/remote` 贡献、再注册 `sidebar.panellist` 与 `main`（keyed），数据走 `ctx.remote.devCompany.<method>()`（`api.ts` 的 `createRemoteApi` 包成 `DevCompanyApi`），五页（产品 / 项目 / 看板 / WorkItem 详情 / 收件箱）+ hash 路由，四态与 15s 轮询在 `use-resource.ts`；bundle 由 `scripts/build-client.mjs` 打成 lazy-CJS factory（`dist-client/client.js`，external 只有 `react` / `zod`）；口径与 dev09 接线点见 `wiki/modules/web-client.md` |
 | 装配 | `cordis.patch.yml` | 单 insert：dev-domain + registry + 7 preset；顶层 tool-subagent 覆盖 |
 | 知识库 | `wiki/` | agent 维护的项目知识层；唯一入口 `wiki/index.md`，规则见本文「知识库（wiki/）」 |
 
@@ -38,8 +41,10 @@
 | `pnpm install` | 安装 devDependencies |
 | `pnpm typecheck` | 类型检查 |
 | `pnpm test` | vitest 全部用例 |
-| `pnpm build` | 产出 `dist-server/` |
-| `pnpm verify:install` | 93 项包内资产自检 |
+| `pnpm build` | 产出 `dist-server/`、`dist-client/client.js` 与 `lib/typert.*`（经 `generate:typert`） |
+| `pnpm build:client` | 只构建客户端 bundle（`dist-client/client.js`，lazy-CJS factory）；命令里先串了 `generate:typert`（产物缺失也会给可读提示再失败） |
+| `pnpm generate:typert` | 用官方 `@deepseek-ai/dsh-typert-generator` 生成 `lib/typert.host.*` 与 `lib/typert.remote-client.*`（`typecheck` / `test` 先跑它） |
+| `pnpm verify:install` | 93 项包内资产自检 + 客户端 / Typert 接线自检 |
 | `pnpm compat` | 安装准入 → patch 组合 → 冷启动探针 |
 | `pnpm lint:wiki` | 知识库结构校验四项（目录名 / 一级标题 / 锚点存活 / 索引与链接一致） |
 

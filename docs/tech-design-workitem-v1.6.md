@@ -25,7 +25,7 @@
 | `outputs` | 输出文件列表 |
 | `created_at` / `updated_at` / `started_at` / `finished_at` | 时间 |
 
-`inputs` / `outputs` 元素：`{ id, title, kind, path }`。文件本体存本地：`filesDir`（配置，默认工作区下 `.dev-company/files/<workitem_id>/`）；Web 读取走 Remote `files.read({ workitem_id, id })`，上传走 `files.upload`。无对象存储、无版本链；需要返工时 agent 直接覆盖文件。
+`inputs` / `outputs` 元素：`{ id, title, kind, path }`。文件本体存本地：`filesDir`（配置，默认工作区下 `.dev-company/files/<workitem_id>/`）；Web 读取走数据通道方法 `readFile`（`files.read` 处理器，`{ workitem_id, id }`），上传走 `uploadFile`（`files.upload` 处理器）。无对象存储、无版本链；需要返工时 agent 直接覆盖文件。
 
 > **Leader 追认（2026-12-20，非人工拍板）**：原稿写 `files.read(id)`。文件 id 只存在 WorkItem 的 `inputs` / `outputs` 元数据里，不定位工单就不知道去 `<filesDir>/<workitem_id>/` 哪个目录读；因此签名定为 `files.read({ workitem_id, id })`，`files.list` / `files.upload` 同样以 `workitem_id` 定位工单目录。
 
@@ -134,7 +134,7 @@ stateDiagram-v2
 | `#/inbox` | 收件箱（待审核 / 待我处理） |
 
 - 页面只做展示与提交；状态机、调度、审核决定在 runtime（Host）。
-- 读取全部走 Typert Remote；写操作成功后立即刷新（列表失败保留上次数据 + 错误条）。
+- 数据通道（**Leader 裁定，2026-12-21，非人工拍板**）：按官方 DSH Web App 的口径走 **Typert Remote**——Host 侧服务继承 `TypertRemoteService`、十六个方法用 `@Remote` 标注（命名空间 `devCompany`）；构建期 `@deepseek-ai/dsh-typert-generator` 生成严格描述符与 codec（`lib/typert.host.*` 由 `./typert` 导出给 Host Loader，`lib/typert.remote-client.*` 由 `./remote` 导出给 Client）；Client 侧 `ctx.remote.$mount(<本包 /remote>)` 挂载后用 `ctx.remote.devCompany.<method>()` 调用，返回 `{ ok: true, value } | { ok: false, error }`。鉴权 / 信任 / 取消 / 信封 / 访问控制（Gateway 的 `ctx.remoteAccess` 非 owner 判定）都归宿主，本包不再自造 RPC channel 或 Fetch 信封（撤销同日早先「不用 Typert Remote」的裁定：理由是与官方 web app 一致，且本条原本就写 Typert Remote）。写操作成功后立即刷新（列表失败保留上次数据 + 错误条）；客户端**只传业务参数**（Gateway 按实参个数校验，Host 方法没声明 `signal` 就收不了 caller signal，多传一个会被拒），`AbortSignal` 只做本地丢弃：切页 / 卸载后结果不进页面、也不进 error。
 - 人身份固定为 `human:web`（硬编码）；不登录。
 
 ### 4.2 产品列表 `#/products`
@@ -196,7 +196,7 @@ stateDiagram-v2
 ### 4.8 组件与数据（示意）
 
 - 组件：页头（标题 + 计数）、DataTable、状态徽标、看板列 / 卡片、详情页、Markdown 渲染、文件行、空态 / 骨架 / 错误条。
-- Remote 方法：`products.list / create`、`projects.list / create / close`、`workitems.list / get / create / update / submit / cancel`、`reviews.list / decide`、`files.list / read / upload`（`files.read` 入参 `{ workitem_id, id }`，见第一节的 Leader 追认，2026-12-20）。
+- 数据通道方法（§4.8 清单；经 Typert Remote 调用——Host `@Remote` 方法以 camelCase 暴露，如 `products.list` → `listProducts`，见 §4.1 的 Leader 裁定）：`products.list / create`、`projects.list / create / close`、`workitems.list / get / create / update / submit / cancel`、`reviews.list / decide`、`files.list / read / upload`（`files.read` 入参 `{ workitem_id, id }`，见第一节的 Leader 追认，2026-12-20）。
 - 写操作以 `human:web` 记录；读按 project 过滤。
 
 ## 五、飞书通知（与 echuan 一致）
@@ -275,14 +275,14 @@ stateDiagram-v2
   - `workitem_update({ id, lease_id?, title?, input_content?, inputs?, requires_review?, blocked_by? })` → WorkItem
   - `workitem_submit({ id, lease_id?, output_content, outputs? })` → WorkItem（agent 必带 `lease_id`；人处理可不带）
   - `workitem_cancel({ id, reason? })` → WorkItem
-  - 产品 / 项目五个工具（**Leader 追认，2026-12-20，非人工拍板**：§4.2 / §4.3 只写了页面操作、§4.8 只写了 Remote 名 `products.list / create`、`projects.list / create / close`，没有工具签名；这里按 `workitem_*` 的单数惯例定名，并在方案里补记口径）：
+  - 产品 / 项目五个工具（**Leader 追认，2026-12-20，非人工拍板**：§4.2 / §4.3 只写了页面操作、§4.8 只写了数据通道方法名 `products.list / create`、`projects.list / create / close`，没有工具签名；这里按 `workitem_*` 的单数惯例定名，并在方案里补记口径）：
     - `product_create({ product_id, name, git_url, description?, license? })` → Product（`product_id` 格式 `^[A-Za-z][A-Za-z0-9_-]{0,31}$`，`product_id` / `name` / `git_url` 必填；重复 id 报冲突）
     - `product_list()` → Product[]（新建倒序）
     - `project_create({ product_id, name, context_md? })` → Project（`project_id = <product_id>-<seq_no>`，`seq_no` 在同一产品下从 1 起、写事务里取 `MAX+1`；产品不存在报不存在）
     - `project_list({ product_id?, status? })` → Project[]（新建倒序；查不到给空数组）
     - `project_close({ project_id })` → Project（只有 `open → closed` 一条边，写 `closed_at` 与 `update_time`；`closed` 是终态；不级联该项目下的 WorkItem）
   - 写路径：产品 / 项目同 WorkItem 一样收敛到单一写入入口（`writeProduct` / `writeProject`，`BEGIN IMMEDIATE` 里「读现状 → 校验 → 落库 → 读回」），别在工具外另开写事务
-- Web：`dsh.client` + Slots（`sidebar.panellist` / `main`），Typert Remote；页面见第四节。
+- Web：`dsh.client` + Slots（`sidebar.panellist` / `main`）+ Typert Remote（**Leader 裁定，2026-12-21，非人工拍板**，见 §4.1：Host `@Remote` 服务 + `./typert` / `./remote` 生成产物 + Client `ctx.remote.$mount`）；页面见第四节。
 - 约束：单写者 + CAS；一 session 一个 working；租约过期回收；`blocked_by` 无环；`done / cancelled` 才满足依赖（`failed` 不自动解锁）；派发内容自包含。
 
 ## 七、实施顺序

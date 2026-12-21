@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "src",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": [],
+    "jsx": "react",
+    "baseUrl": ".",
+    "paths": {
+      "@casper-mars/dsh-dev-company/types": ["./src/shared/web-types.ts"]
+    }
+  },
+  "include": ["src/client/**/*.ts", "src/client/**/*.tsx"],
+  "exclude": ["node_modules", "dist", "dist-server", "dist-client"]
+}

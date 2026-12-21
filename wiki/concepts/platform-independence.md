@@ -13,7 +13,7 @@
 
 结论二：平台工具面不在本包里。7 个 preset 的 `plugins` 已经没有 `echuan-tools`（2026-12-16 决定：本包独立，不依赖 echuan 平台），角色会话不再要求 `echuan` 服务在场；要用平台工具，由下游 profile 自己挂适配层。换平台、换适配层都不动本包的 `skills/` 与 preset。
 
-结论三：依赖声明里没有任何平台包：兼容面只有 `package.json` 的 `peerDependencies`（`@deepseek-ai` 的 cordis / dsh-llm / dsh-skill / dsh-skill-filesystem / dsh-tools 五个），兼容性声明的唯一住处是 `engines.dsh`（仓库规则第 6 条）。
+结论三：依赖声明里没有任何平台包：兼容面只有 `package.json` 的 `peerDependencies`（`@deepseek-ai` 的 cordis / dsh-llm / dsh-skill / dsh-skill-filesystem / dsh-tools / dsh-typert-protocol 六个），兼容性声明的唯一住处是 `engines.dsh`（仓库规则第 6 条）。
 
 结论四：现状是零引用：`skills/` 正文与人设里都不含平台工具名，也没有平台 UI 地址（`tests/platform-terms.spec.ts` 反向断言看住新的回潮，词表与映射见 `pitfalls/platform-coupling` 的「术语层」）。
 
@@ -21,7 +21,7 @@
 
 ## 锚点
 
-- `package.json#peerDependencies` — 依赖面只有 dsh 生态的五个包，不含平台包（主锚点）
+- `package.json#peerDependencies` — 依赖面只有 dsh 生态的六个包，不含平台包（主锚点）
 - `package.json#engines.dsh` — 兼容声明的唯一住处
 - `cordis.patch.yml#insert[id=preset-cto].config.plugins` — preset 的插件清单里没有任何平台插件（本包不带适配层）
 - `skills/dev/dev-dispatch-contract/SKILL.md#2. 填 11 字段卡片（直接复制改写，**不落盘**）` — 卡片不引用平台工具名的出处

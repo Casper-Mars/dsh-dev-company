@@ -18,7 +18,7 @@
   - `files.list({ workitem_id })` → 按工单的 inputs + outputs 元数据列文件（先 inputs 后 outputs，同 id 只留第一条），`path` 归一后回包，`size` 取盘上实际字节数（不在盘上给 `null`）；工单没有文件时返回 `[]` 不报错。**坏条目降级**：某条元数据 `path` 越界 / 非法、或盘上那条符号链接越界时，该条不拖垮整份 list，原样回显元数据里的 `path`、`size: null` 并带 `error` 原因；真正的 `io_error` 仍照抛。
   - `files.read({ workitem_id, id })` → 按文件 id 在元数据里找到 `path` 再读，回包是元数据 + 归一后的 `path` + `size` + `content_base64`。签名按方案 §1 / §4.8 的 **Leader 追认（2026-12-20，非人工拍板）**：文件 id 只在 inputs / outputs 元数据里，不带 `workitem_id` 就定位不到 `<filesDir>/<workitem_id>/` 目录。
   - `files.upload({ workitem_id, path, content_base64, id?, title?, kind? })` → 落盘并回一条 `{ id, title, kind, path, size }`（`WorkitemFile` 形状 + `size`），调用方把它放进 inputs / outputs 交给 workitem 工具（`validateFiles` 只取四个字段）；缺省 `id = f_<uuid>`、`title = 归一后路径的文件名`、`kind = 小写扩展名`（无扩展名或 `.env` 这类隐藏文件用 `file`）。内容一律 base64（二进制安全），严格校验字母表与补位，空串表示空文件；上传前工单必须已存在（不存在给 `not_found`，不建孤儿目录）。**文件 id 在工单内唯一**：上传的 `id` 若已在该工单 inputs / outputs 元数据里，报 `conflict`（`field: id`）且不落盘——覆盖同名文件用新 id 再更新元数据，不要复用旧 id。
-  - 方法名就是方案 §4.8 的 Remote 方法名（对象键是 `'files.list'` / `'files.read'` / `'files.upload'`）；真正的 Typert Remote 接线与 `dsh.client` 归 dev08 / dev09，本模块不改库、不动 patch。
+  - 方法名就是方案 §4.8 的数据通道方法名（对象键是 `'files.list'` / `'files.read'` / `'files.upload'`）；通道接线（Host Typert Remote 服务 + 生成产物，见 `modules/web-client`）与 `dsh.client` 归 dev08 / dev09，本模块不改库、不动 patch。
 - **错误模型（`FileError`）**：`code` = `invalid_argument`（入参 / base64 / 空串 / 控制字符 / 目标为目录 / 路径某段是已存在文件：`ENOTDIR` / `EEXIST` / `EISDIR`）/ `invalid_path`（`..`、绝对路径、结尾斜杠、workitem_id 含分隔符、符号链接越界）/ `not_found`（工单不存在、id 不在元数据、文件不在盘上）/ `conflict`（上传 id 在工单元数据里重复）/ `io_error`（**只留给真正的磁盘 IO 失败**）；`field` 指到入参（含 `inputs[0].path` / `outputs[1].path` 这种下标路径），`message` 带字段名与收到的值，原始 fs 错误放 `cause`。程序按 code / field 分支，调用方靠 message 自纠。
 - **磁盘枚举跳过无法归一的文件名**：`LocalFileService.list` 递归扫目录时逐段按系统分隔符累加相对路径，单段名归一后与原名不一致（NFD 非 ASCII、反斜杠、控制字符等）就跳过该条（目录连同子树），不拖垮整份 list；符号链接一律跳过。这与 `files.list`（以元数据为准）不同：后者读的是 inputs / outputs。
 - **已知边界（写清取舍，别当 bug 修）**：
@@ -37,12 +37,12 @@
 - `src/files/file-service.ts#ioError` — fs 错误分类：`ENOTDIR` / `EEXIST` / `EISDIR` → invalid_argument，其余 io_error
 - `src/files/file-service.ts#canonicalSegment` — 磁盘枚举单段名归一校验，无法归一的条目跳过
 - `src/tools/files-tools.ts#createFilesTools` — `files.list` / `files.read` / `files.upload` 三个处理器
-- `src/tools/files-tools.ts#FilesTools` — 处理器签名（按方案 §4.8 的 Remote 方法名）
+- `src/tools/files-tools.ts#FilesTools` — 处理器签名（按方案 §4.8 的数据通道方法名）
 - `src/domain/workitem.ts#WorkitemFile` — inputs / outputs 元数据形状 `{ id, title, kind, path }`
 - `src/domain/error-text.ts#describeValue` — 错误回显文案唯一实现，files / validation / product-project 共用
 - `src/domain/validation.ts#requireText` — 必填文本 helper 唯一实现（files / product-project 传 invalid 换错误类型）
 - `src/domain/validation.ts#optionalText` — 可选文本 helper 唯一实现
 - `docs/tech-design-workitem-v1.6.md#一、WorkItem` — 方案第一节：文件本体存本地、`filesDir` 默认、`files.read({ workitem_id, id })` 的 Leader 追认
-- `docs/tech-design-workitem-v1.6.md#组件与数据（示意）` — 方案 §4.8：`files.list / read / upload` Remote 方法
+- `docs/tech-design-workitem-v1.6.md#组件与数据（示意）` — 方案 §4.8：`files.list / read / upload` 数据通道方法
 - `tests/files-service.spec.ts` — 文件级：归一单点、越界拒绝、覆盖不产生版本、filesDir 默认与可配置、路径冲突归 invalid_argument、磁盘枚举跳过坏名
 - `tests/files-tools.spec.ts` — 文件级：三处理器与 metadata 配合、空集、覆盖语义、越界、坏条目降级、id 冲突、共享 helper 单点定义
