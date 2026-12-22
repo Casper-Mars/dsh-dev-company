@@ -190,7 +190,7 @@ function detectTableDrift(db: DatabaseSync, table: TableSpec): string[] {
  * - 都没写：只有 null。
  */
 function acceptableDefaults(column: ColumnSpec): (string | null)[] {
-  if (column.default !== undefined) return [column.default]
+  if (column.default !== undefined) return [column.default, ...(column.legacyDefaults ?? [])]
   if (column.alterDefault !== undefined) return [null, column.alterDefault]
   return [null]
 }

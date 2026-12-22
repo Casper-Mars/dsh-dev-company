@@ -38,6 +38,11 @@ export interface ColumnSpec {
    * 新库建表不用它；不填且这一列是 NOT NULL 时，迁移会直接报错。
    */
   alterDefault?: string
+  /**
+   * 历史版本里这一列用过的 `DEFAULT` 字面量。SQLite 的 ALTER TABLE 改不动默认值，
+   * 迁移比对时接受这些旧值（新库仍按 `default` 建表）。
+   */
+  legacyDefaults?: readonly string[]
 }
 
 /**
@@ -171,6 +176,7 @@ export const TABLES: readonly TableSpec[] = [
         type: 'INTEGER',
         notNull: true,
         default: '300',
+        legacyDefaults: ['3'],
         check: 'max_attempts > 0',
       },
       { name: 'reason', type: 'TEXT' },

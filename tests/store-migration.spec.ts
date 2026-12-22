@@ -14,6 +14,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openStore } from '../src/store/connection.js'
+import { TABLES, createTableSql } from '../src/store/schema.js'
 import {
   StoreMigrationError,
   addColumnSql,
@@ -424,6 +425,19 @@ describe('约束漂移的老库不静默成功', () => {
     expect(error).toBeInstanceOf(StoreMigrationError)
     expect(error.message).toContain('workitems.title NOT NULL 不一致')
     expect(error.message).toContain('workitems.state 默认值不一致')
+  })
+
+  it('workitems.max_attempts 的旧默认值 3 兼容升级（不当作结构漂移）', () => {
+    const db = tracked(openStore(path.join(dir, 'legacy-default.db')))
+    for (const table of TABLES) {
+      db.exec(
+        createTableSql(table).replace('"max_attempts" INTEGER NOT NULL DEFAULT 300', '"max_attempts" INTEGER NOT NULL DEFAULT 3'),
+      )
+    }
+    expect(() => migrate(db)).not.toThrow()
+    const row = db.prepare("SELECT dflt_value FROM pragma_table_info('workitems') WHERE name = 'max_attempts'").get()
+    expect(row?.dflt_value).toBe('3')
+    expect(readUserVersion(db)).toBe(1)
   })
 
   it('老库多出未声明的列：迁移报错（本模块不删列）', () => {
