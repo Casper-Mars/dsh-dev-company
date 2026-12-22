@@ -355,7 +355,8 @@ export function createWorkitemToolDefinitions(
       description:
         '提交交付（output_content 必填，outputs 是输出文件元数据）。' +
         'agent 承接必须带当前 lease_id（对不上报 lease_lost）；requires_review=true 落 in_review，' +
-        'false 直接 done。人承接（to = human）可不带 lease_id。',
+        'false 直接 done。人承接（to = human）可不带 lease_id。' +
+        '审核中（in_review）也可再次提交来更新交付内容：状态保持 in_review，无需 lease_id。',
       parameters: {
         type: 'object',
         properties: {

@@ -165,9 +165,9 @@ export function nextStateOnSubmit(requiresReview: boolean): 'in_review' | 'done'
  * - 人承接（`to` = `human` / `human:*`）：从 `queued` 或 `working` 都能提交——方案 §2.2 让人承接的
  *   工单留在 `queued`、§4.5 / §4.6 让人在收件箱提交；`requires_review=true` 落 `in_review`、
  *   `false` 落 `done`。其余状态（终态、`in_review`）按状态图拒，错误来自 `assertTransition`。
- * - agent 承接：只能从 `working` 提交（状态图原有的 working → in_review / done 边）；
- *   从 `queued` 等其它状态提交一律 `invalid_transition`——图上的 queued → in_review / done
- *   只属于人承接的路径。
+ * - agent 承接：`working` 提交按状态图走 working → in_review / done；`in_review` 也允许再次提交
+ *   （审核中修改交付内容：状态保持 in_review，不需要 lease_id）；从 `queued` 等其它状态提交一律
+ *   `invalid_transition`——图上的 queued → in_review / done 只属于人承接的路径。
  */
 export function resolveSubmitTarget(current: {
   id: string
@@ -177,6 +177,8 @@ export function resolveSubmitTarget(current: {
 }): 'in_review' | 'done' {
   const target = nextStateOnSubmit(current.requires_review)
   if (!isHumanTarget(current.to)) {
+    // 审核中允许再次提交（更新交付内容）：状态保持 in_review，lease 已清空，无需 lease_id。
+    if (current.state === 'in_review') return 'in_review'
     if (current.state !== 'working') {
       throw new WorkitemError(
         'invalid_transition',

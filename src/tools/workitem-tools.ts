@@ -16,7 +16,8 @@
  * - `workitem_update` 允许 `queued`、`working`（非 human 需带匹配 `lease_id`）或 `in_review`（agent 审核中也可更新）；改 `blocked_by`
  *   且 `working` 时回到 `queued` 并清 lease；
  * - `workitem_submit`：人承接（`to` = `human` / `human:*`）可从 `queued` / `working` 提交，不带 `lease_id`
- *   也行（Leader 裁定 2026-12-20，非人工拍板）；agent 承接只允许从 `working` 提交且必须带 `lease_id`；
+ *   也行（Leader 裁定 2026-12-20，非人工拍板）；agent 承接允许 `working`（带 `lease_id`）或 `in_review`
+ *   （审核中重交，状态保持 in_review、不需 `lease_id`）；
  *   `requires_review=true` 落 `in_review`，`false` 直接 `done`；
  * - `workitem_cancel` 只允许 `queued` / `working`（状态图的边），落 `cancelled` 并写 `finished_at`。
  *
@@ -415,11 +416,12 @@ export function createWorkitemTools(deps: WorkitemToolDeps): WorkitemTools {
       input.outputs === undefined ? undefined : validateFiles(input.outputs, 'outputs')
     return writeWorkitem(db, id, (current) => {
       if (current === null) throw notFound(id)
-      // 状态门：人承接可从 queued / working 提交；agent 承接只允许 working（裁定见 domain 的 resolveSubmitTarget）
+      // 状态门：人承接可从 queued / working 提交；agent 承接允许 working 与 in_review（审核中重交，
+      // 状态保持 in_review、无需 lease，裁定见 domain 的 resolveSubmitTarget）
       const target = resolveSubmitTarget(current)
-      if (!isHumanTarget(current.to)) {
+      if (!isHumanTarget(current.to) && current.state !== 'in_review') {
         // agent 承接必须带 lease_id 且与当前 lease 匹配（方案 §2.5：state='working' AND lease_id=? 才落库；
-        // 不匹配按 409 lease_lost 语义拒、不落库）。状态门已保证走到这里的 agent 工单是 working。
+        // 不匹配按 409 lease_lost 语义拒、不落库）。状态门已保证走到这里的 agent 工单是 working 或 in_review。
         if (leaseId === undefined) {
           throw new WorkitemError(
             'invalid_argument',

@@ -403,6 +403,19 @@ describe('AC② 非法状态迁移被拒绝', () => {
     expect(tools.workitem_get({ id: 'w1' }).title).toBe('审核中改过的标题')
   })
 
+  it('agent 审核中可再次 submit 更新交付内容（状态保持 in_review、无需 lease）', () => {
+    create({ requires_review: true })
+    claim('w1', 'lease-w1')
+    tools.workitem_submit({ id: 'w1', lease_id: 'lease-w1', output_content: '初版' })
+
+    const resubmitted = tools.workitem_submit({ id: 'w1', output_content: '按审核意见更新' })
+    expect(resubmitted.state).toBe('in_review')
+    expect(resubmitted.output_content).toBe('按审核意见更新')
+    expect(resubmitted.lease_id).toBeNull()
+    expect(resubmitted.finished_at).toBeNull()
+    expect(tools.workitem_get({ id: 'w1' }).output_content).toBe('按审核意见更新')
+  })
+
   it('cancel 在 in_review / done 上被拒，终态 submit 被拒', () => {
     create()
     claim('w1')

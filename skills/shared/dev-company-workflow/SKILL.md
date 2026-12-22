@@ -26,7 +26,7 @@ description: 工作交接与流转：完成一项工作后如何判断交给谁�
 | `workitem_get` | 读单张工单的完整内容、输出与依赖，确认 `lease_id` 与 `blocked_by` |
 | `workitem_create` | 建下游或前置工单：`project_id` / `title` / `input_content` / `to` / `requires_review` / `blocked_by` / `inputs` |
 | `workitem_update` | 改标题、交接内容、依赖或输入；`working` 状态必须带当前 `lease_id` |
-| `workitem_submit` | 提交本单结果：`output_content` 必填，可带 `outputs`；agent 承接必须带匹配 `lease_id` |
+| `workitem_submit` | 提交本单结果：`output_content` 必填，可带 `outputs`；agent 承接必须带匹配 `lease_id`；审核中（`in_review`）更新交付内容也用它（状态保持 `in_review`，不带 `lease_id`） |
 | `workitem_cancel` | 取消 queued / working 的工单并写原因 |
 
 新建工单时，`input_content` 固定写清这些项（没有就写「无」）：

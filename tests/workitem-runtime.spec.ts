@@ -760,13 +760,13 @@ describe('单写者串行队列（方案 §2.5）', () => {
     expect(runtime.workitem_list({ project_id: 'proj-1' })).toEqual([created])
   })
 
-  it('两路并发提交同一工单：只落先到的一条，后到的被状态门拒，事务不交叉', async () => {
+  it('两路并发操作同一工单（submit + cancel）：先到落库，后到被状态门拒，事务不交叉', async () => {
     const created = await create()
     await claimOrThrow(created.id)
     const trace = traceTransactions(db)
     const results = await Promise.allSettled([
       runtime.workitem_submit({ id: created.id, lease_id: 'lease-1', output_content: '第一路' }),
-      runtime.workitem_submit({ id: created.id, lease_id: 'lease-1', output_content: '第二路' }),
+      runtime.workitem_cancel({ id: created.id, reason: '后到的取消' }),
     ])
     expect(results[0]?.status).toBe('fulfilled')
     expect(results[1]?.status).toBe('rejected')
@@ -782,7 +782,7 @@ describe('单写者串行队列（方案 §2.5）', () => {
     expect(trace.maxDepth).toBe(1)
     expect(trace.overlaps).toBe(0)
     expect(trace.depth).toBe(0)
-    // 钩子挂在 create / claim 之后：这里只数两路提交，各开一个 BEGIN IMMEDIATE 事务
+    // 钩子挂在 create / claim 之后：这里只数两路写入，各开一个 BEGIN IMMEDIATE 事务
     expect(trace.begins).toBe(2)
   })
 
