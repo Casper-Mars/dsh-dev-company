@@ -1,6 +1,6 @@
 ---
 name: uiux-design-system
-description: 搭建设计系统：语义 token（颜色/间距/圆角/阴影/字体）、组件契约与变体、状态矩阵，以及交付契约（design_ref 与 design/ 六项齐不齐）。把视觉方向落成可复用、可交接的规范，或要确认交付物是否齐全时使用。
+description: 搭建设计系统：语义 token（颜色/间距/圆角/阴影/字体）、组件契约与变体、状态矩阵，以及文本优先的交付契约（design_ref 与可验收的 screen/component/state/flow）。把视觉方向落成可复用、可交接的规范，或要确认交付物是否齐全时使用。
 ---
 
 # 设计系统：把方向落成契约
@@ -45,16 +45,18 @@ error / empty`（列表类加 `long-list`）。
 
 ## 第五步：交付契约（design_ref）
 
-`design/` 下六项缺一不可，缺一项不算可交接：
+`design/` 下交付物以文本契约为主：缺一项不算可交接：
 
 | 项 | 内容 |
 |---|---|
+| contract | 屏、组件、状态、流程与交接口径；模板由 `uiux-description-protocol` 约定 |
 | tokens | 已填值、校验通过 |
 | components | 结构 / 变体 / 状态矩阵 / 可访问性 |
 | screens/* | 每屏：结构、token、状态、断点、交互 |
 | flows | 入口 / 步骤 / 分支 / 退出 |
-| refs/*.png | 三视口 × 状态矩阵，命名合规 |
-| design_ref | 上述内容的 commit sha |
+| design_ref | 上述文本契约的 commit sha |
+
+`refs/*.png` 是可选补充，只保留文本无法消除歧义的视觉证据；不得用截图数量代替契约完整性。
 
 - 交付时写 `design_ref: <commit sha>`，列出覆盖的屏与状态，没覆盖的写「不在本期」；评审须通过（`uiux-design-review`，0 分维度清零）。
 - `design_ref` 与「必须覆盖的状态」清单是下游拆任务与验收的输入。拆任务、派发与实现验收不由本角色做，本技能只保证这两样齐、能对上。

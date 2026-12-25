@@ -27,6 +27,7 @@ export const ROLE_SKILLS = {
     'react-ui', 'go', 'python', 'harmony-arkts', 'rust',
   ],
   uiux: [
+    'uiux-description-protocol',
     'uiux-discovery', 'uiux-pro', 'uiux-design-system', 'uiux-frontend-design',
     'uiux-wireframe', 'uiux-prototype', 'uiux-design-review',
   ],

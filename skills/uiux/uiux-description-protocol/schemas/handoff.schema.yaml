@@ -1,0 +1,11 @@
+type: object
+required: [design_ref, coverage, acceptance]
+fields:
+  design_ref:
+    required: [git_commit]
+  coverage:
+    required: [screens, components, states, viewports, excluded]
+  acceptance:
+    item_required: [id, contract, rule, evidence]
+  unresolved:
+    item_required: [id, owner, status, reason]

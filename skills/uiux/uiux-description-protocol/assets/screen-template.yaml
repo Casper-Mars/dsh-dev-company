@@ -1,0 +1,53 @@
+id: "screen.<feature>.<viewport>"
+name: "<screen name>"
+source:
+  figma_node_id: "<node id>"
+  figma_name: "<node name>"
+  figma_url: "<node URL>"
+
+purpose:
+  user: "<user role>"
+  goal: "<observable goal>"
+  success: "<success condition>"
+
+viewport:
+  breakpoint: "<mobile|tablet|desktop>"
+  width: 390
+  height: 844
+
+regions:
+  - id: "region.<screen>.<name>"
+    source_node: "<figma node id>"
+    role: "header|navigation|content|list|form|action|footer|auxiliary"
+    order: 1
+    layout:
+      mode: "vertical|horizontal|grid"
+      gap: "space.3"
+      padding:
+        top: "space.4"
+        right: "space.4"
+        bottom: "space.4"
+        left: "space.4"
+    elements:
+      - id: "element.<screen>.<name>"
+        type: "text|button|input|icon|image|list|component"
+        text: "<real text>"
+        component: "<component id, when applicable>"
+        interactive: false
+        accessibility_label: "<label or omit>"
+
+responsive:
+  mobile:
+    rule: "<reflow rule>"
+  tablet:
+    rule: "<reflow rule>"
+  desktop:
+    rule: "<reflow rule>"
+
+states:
+  - "default"
+  - "loading"
+  - "empty"
+  - "error"
+
+unresolved: []

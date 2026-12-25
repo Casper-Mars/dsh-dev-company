@@ -2,7 +2,7 @@
  * `uiux` 领域数据：Skill 元数据与设计师人设，不依赖任何外部领域包。
  *
  * 单包声明 8 个只读 Skill，覆盖 UI/UX 的完整链路：方向定位 → 设计智能推荐 →
- * 设计系统 → 前端品味层 → 线框 → 效果图 → 评审 → 交接。{@link UIUXSkill} 只存
+ * 文本描述协议 → 设计系统 → 前端品味层 → 线框 → 效果图 → 评审 → 交接。{@link UIUXSkill} 只存
  * 元数据（name / dir），SKILL.md 正文由加载器从 `dir/SKILL.md` 读取，
  * 正文不内联进 `src/`。
  *
@@ -45,6 +45,7 @@ export const UIUX_DOMAIN: UIUXDomain = {
   id: 'uiux',
   personaMarkdown: UIUX_PERSONA,
   skills: [
+    skill('uiux-description-protocol'),
     skill('uiux-discovery'),
     skill('uiux-pro'),
     skill('uiux-design-system'),

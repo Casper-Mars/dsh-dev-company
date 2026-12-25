@@ -1,0 +1,46 @@
+id: "component.<name>"
+name: "<component name>"
+source:
+  figma_node_id: "<component node id>"
+
+anatomy:
+  - id: "part.<component>.<name>"
+    role: "icon|label|value|action|container|status"
+    required: true
+    layout:
+      slot: "start|center|end|top|bottom"
+
+properties:
+  variant:
+    enum:
+      - "primary"
+      - "secondary"
+      - "ghost"
+      - "danger"
+  size:
+    enum:
+      - "sm"
+      - "md"
+      - "lg"
+
+states:
+  - "default"
+  - "hover"
+  - "focus"
+  - "active"
+  - "disabled"
+  - "loading"
+  - "error"
+
+content_rules:
+  text_length: "<min or max>"
+  overflow: "truncate|wrap|expand"
+  missing_value: "hide|placeholder|fallback"
+
+accessibility:
+  keyboard: "<keyboard behavior>"
+  focus: "<focus behavior>"
+  role: "<semantic role>"
+  name: "<accessible name rule>"
+
+unresolved: []

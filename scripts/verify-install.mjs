@@ -1,5 +1,5 @@
 /**
- * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 48 个领域 Skill 的
+ * 包内资产自检（`pnpm verify:install`）：确认本包 `skills/` 下 49 个领域 Skill 的
  * `SKILL.md` 与清单里列的随包文件齐全且非空。不接受任何参数。
  *
  * 检查目标是**包内**资产，与是否安装到 profile 无关。
@@ -60,6 +60,7 @@ export const ROLE_SKILLS = {
     'rust',
   ],
   uiux: [
+    'uiux-description-protocol',
     'uiux-discovery',
     'uiux-pro',
     'uiux-design-system',
@@ -70,7 +71,7 @@ export const ROLE_SKILLS = {
   ],
 }
 
-/** 期望的 48 个领域 Skill，路径形如 `cto/cto-adr`。 */
+/** 期望的 49 个领域 Skill，路径形如 `cto/cto-adr`。 */
 export const EXPECTED_SKILLS = Object.entries(ROLE_SKILLS).flatMap(([role, names]) =>
   names.map((name) => `${role}/${name}`),
 )
@@ -89,6 +90,17 @@ export const EXPECTED_ASSETS = [
   { skill: 'cto/cto-harness-audit', file: 'assets/harness-report.md' },
   { skill: 'cto/dev-task-plan', file: 'assets/task-plan-template.md' },
   { skill: 'cto/maintainer', file: 'assets/triage-note.md' },
+  { skill: 'uiux/uiux-description-protocol', file: 'assets/protocol.md' },
+  { skill: 'uiux/uiux-description-protocol', file: 'assets/screen-spec.md' },
+  { skill: 'uiux/uiux-description-protocol', file: 'assets/component-spec.md' },
+  { skill: 'uiux/uiux-description-protocol', file: 'assets/state-matrix.md' },
+  { skill: 'uiux/uiux-description-protocol', file: 'assets/implementation-handoff.md' },
+  { skill: 'uiux/uiux-description-protocol', file: 'assets/design-context-template.yaml' },
+  { skill: 'uiux/uiux-description-protocol', file: 'assets/screen-template.yaml' },
+  { skill: 'uiux/uiux-description-protocol', file: 'assets/component-template.yaml' },
+  { skill: 'uiux/uiux-description-protocol', file: 'assets/state-matrix-template.yaml' },
+  { skill: 'uiux/uiux-description-protocol', file: 'assets/flow-template.yaml' },
+  { skill: 'uiux/uiux-description-protocol', file: 'assets/implementation-handoff-template.yaml' },
 ]
 
 export const EXPECTED_REFERENCES = [
