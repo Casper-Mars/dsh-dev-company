@@ -642,6 +642,35 @@ describe('⑥ 五种触发时机', () => {
     expect(notice?.text).toContain('状态：done')
   })
 
+  it('触发 4：notify=false 不通知原会话，但仍解锁并派发下游', async () => {
+    const upstream = await createWorkitem({ title: '等人审的上游', requires_review: true })
+    const downstream = await createWorkitem({
+      title: '依赖上游的下游',
+      requires_review: false,
+      blocked_by: [upstream.id],
+    })
+    await dispatcher.onTick()
+    const claimed = runtime.workitem_get({ id: upstream.id })
+    await runtime.workitem_submit({
+      id: upstream.id,
+      lease_id: claimed.lease_id as string,
+      output_content: '完成待审',
+    })
+    await runtime.runWrite(() =>
+      writeWorkitem(db, upstream.id, (current) => {
+        if (current === null) throw new Error('工单不存在')
+        return { record: { ...current, state: 'done', updated_at: new Date(clockMs).toISOString() } }
+      }),
+    )
+    const deliveriesBefore = deliveries.length
+    const pass = await dispatcher.onReviewApproved(upstream.id, false)
+    expect(pass.trigger).toBe('review_approved')
+    // 只发下游的派发，没有「审核通过」通知
+    expect(deliveries.length).toBe(deliveriesBefore + 1)
+    expect(deliveries.slice(deliveriesBefore).some((item) => item.text.includes('【审核通过】'))).toBe(false)
+    expect(runtime.workitem_get({ id: downstream.id }).state).toBe('working')
+  })
+
   it('触发 4：Host 启动回收遗留 working 后重新派发', async () => {
     const item = await createWorkitem({ title: '上一进程没做完的一张' })
     // 上一进程认领过（working + lease），进程没了：live 会话表是空的

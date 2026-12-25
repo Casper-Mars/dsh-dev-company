@@ -45,7 +45,13 @@ describe('收件箱页', () => {
     renderPanel(api, '#/inbox')
     await flush()
     await click(screen.getByTestId('inbox-approve-w1'))
-    expect(api.callsOf('reviews.decide')[0]?.args).toEqual({ workitem_id: 'w1', decision: 'approve' })
+    expect(api.callsOf('reviews.decide')).toHaveLength(0)
+    await click(screen.getByTestId('inbox-confirm-approve-w1'))
+    expect(api.callsOf('reviews.decide')[0]?.args).toEqual({
+      workitem_id: 'w1',
+      decision: 'approve',
+      notify_session: false,
+    })
     expect(screen.queryByTestId('inbox-await-review-row-w1')).toBeNull()
     expect(screen.getByTestId('inbox-await-review-empty').textContent).toBe('没有待审核的 WorkItem')
     expect(screen.getByTestId('inbox-to-me-row-w2')).toBeTruthy()

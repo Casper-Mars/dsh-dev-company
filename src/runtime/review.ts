@@ -54,10 +54,17 @@ export interface ReviewDecideInput {
   reason?: string | null
   /** 决定人：Web 用 `human:web`，飞书用 `human:feishu:<open_id>`。 */
   decided_by: string
+  /** 通过时是否通知处理该工单的 agent 会话；缺省 true（飞书卡片/旧客户端），Web 弹窗显式传。 */
+  notify_session?: boolean
+}
+
+/** 唤醒钩子第二参：`notify` 为 false 时，通过只解锁依赖、不通知原 agent 会话（打回钩子忽略）。 */
+export interface ReviewWakeOptions {
+  notify: boolean
 }
 
 /** 唤醒钩子（签名与调度器 `onReviewRejected` / `onReviewApproved` 兼容，返回值忽略）。 */
-export type ReviewWakeHook = (workitemId: string) => unknown
+export type ReviewWakeHook = (workitemId: string, options: ReviewWakeOptions) => unknown
 
 /** 可注入的唤醒钩子；不注入就只落库（钩子与真实调度器解耦，单测用 spy / fake）。 */
 export interface ReviewWakeHooks {
@@ -124,13 +131,14 @@ export function createReviewDecider(deps: ReviewDeciderDeps): ReviewDecider {
   const triggerWake = async (
     workitemId: string,
     decision: ReviewDecision,
+    options: ReviewWakeOptions,
   ): Promise<ReviewWakeOutcome> => {
     const hookName: ReviewWakeHookName =
       decision === 'approve' ? 'onReviewApproved' : 'onReviewRejected'
     const hook = wake[hookName]
     if (hook === undefined) return { hook: null }
     try {
-      await hook(workitemId)
+      await hook(workitemId, options)
       return { hook: hookName }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -152,6 +160,14 @@ export function createReviewDecider(deps: ReviewDeciderDeps): ReviewDecider {
     const workitemId = requireText(input.workitem_id, 'workitem_id', { trim: true })
     const decision = validateDecision(input.decision)
     const decidedBy = requireText(input.decided_by, 'decided_by', { trim: true })
+    const notifySession = input.notify_session
+    if (notifySession !== undefined && typeof notifySession !== 'boolean') {
+      throw new WorkitemError(
+        'invalid_argument',
+        'notify_session 必须是布尔值（收到 ' + describeValue(notifySession) + '）',
+        'notify_session',
+      )
+    }
     const rawReason =
       decision === 'reject'
         ? requireText(input.reason, 'reason', { trim: true })
@@ -213,7 +229,7 @@ export function createReviewDecider(deps: ReviewDeciderDeps): ReviewDecider {
     })
 
     // 唤醒在队列外触发（见文件头）：钩子会再进 runtime
-    const wakeOutcome = await triggerWake(workitemId, decision)
+    const wakeOutcome = await triggerWake(workitemId, decision, { notify: notifySession !== false })
     return { workitem: written.workitem, gate: written.gate, wake: wakeOutcome }
   }
 

@@ -228,7 +228,13 @@ describe('看板页', () => {
     expect(screen.queryByTestId('board-approve-w3')).toBeNull()
 
     await click(screen.getByTestId('board-approve-w1'))
-    expect(api.callsOf('reviews.decide')[0]?.args).toEqual({ workitem_id: 'w1', decision: 'approve' })
+    expect(api.callsOf('reviews.decide')).toHaveLength(0)
+    await click(screen.getByTestId('board-confirm-approve-w1'))
+    expect(api.callsOf('reviews.decide')[0]?.args).toEqual({
+      workitem_id: 'w1',
+      decision: 'approve',
+      notify_session: false,
+    })
     const decideArgs = api.callsOf('reviews.decide')[0]?.args as Record<string, unknown>
     expect(decideArgs).not.toHaveProperty('decided_by')
     // 通过后写后立即刷新：工单变 done，重新出现在折叠的 done 列里（先展开才看得到）

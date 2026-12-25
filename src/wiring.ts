@@ -80,7 +80,7 @@ import {
   type DispatchPass,
   type SessionDispatcher,
 } from './runtime/dispatch.js'
-import { createReviewDecider, type ReviewDecider } from './runtime/review.js'
+import { createReviewDecider, type ReviewDecider, type ReviewWakeOptions } from './runtime/review.js'
 import {
   ensureSession,
   type EnsureAgentDefaultModelLike,
@@ -654,11 +654,13 @@ export function createDevCompanyWiring(options: DevCompanyWiringOptions): DevCom
     })
 
     // 7) 唯一一个审核决定器：唤醒钩子等派发轮次，最多等 WAKE_TIMEOUT_MS（决定已落库，失败只 warn）
-    const wakeHook = (kind: 'rejected' | 'approved') => (workitemId: string): Promise<void> =>
+    const wakeHook =
+      (kind: 'rejected' | 'approved') =>
+      (workitemId: string, options?: ReviewWakeOptions): Promise<void> =>
       waitAtMost(
         kind === 'rejected'
           ? dispatcher.onReviewRejected(workitemId)
-          : dispatcher.onReviewApproved(workitemId),
+          : dispatcher.onReviewApproved(workitemId, options?.notify ?? true),
         WAKE_TIMEOUT_MS,
         '审核' + (kind === 'rejected' ? '打回' : '通过') + '后的唤醒（workitem=' + workitemId + '）',
         warn,

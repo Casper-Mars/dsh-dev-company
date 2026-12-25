@@ -119,6 +119,8 @@ export interface DecideReviewInput {
   workitem_id: string
   decision: 'approve' | 'reject'
   reason?: string
+  /** 通过时是否通知处理该工单的 agent 会话；缺省 true（飞书卡片/旧客户端走缺省），Web 弹窗显式传。 */
+  notify_session?: boolean
 }
 
 /** 收件箱两个区块（方案 §4.6）：待审核 / 待我处理。 */

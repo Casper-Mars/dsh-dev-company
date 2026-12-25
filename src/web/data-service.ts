@@ -514,10 +514,12 @@ export function createDevCompanyDataService(deps: DevCompanyDataServiceDeps): De
         'reason',
       )
     }
+    const notifySession = optionalBoolean(args, 'notify_session')
     const result = await reviewDecider.decide({
       workitem_id: workitemId,
       decision: decision as ReviewDecision,
       ...(typeof reason === 'string' ? { reason } : {}),
+      ...(notifySession === undefined ? {} : { notify_session: notifySession }),
       decided_by: WEB_ACTOR,
     })
     return result.workitem

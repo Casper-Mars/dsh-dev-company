@@ -586,6 +586,54 @@ describe('Typert Remote 服务（typert-service.ts）', () => {
     ).rejects.toMatchObject({ code: 'dev-company/invalid_argument' })
   })
 
+  it('reviews.decide 把 notify_session 透传给 decide（false 跳过通知；非布尔被拒）', async () => {
+    seedProduct()
+    seedProject()
+    const seen: boolean[] = []
+    const spyDecider = createReviewDecider({
+      db,
+      runtime,
+      now: () => new Date(clockMs),
+      wake: {
+        onReviewApproved: (_workitemId, options) => {
+          seen.push(options.notify)
+        },
+      },
+    })
+    const { service } = await mountRemoteService({ reviewDecider: spyDecider })
+    const a = await service.createWorkitem({
+      project_id: 'prod-1-1',
+      title: '通知参数 false',
+      input_content: '内容',
+      to: WEB_ACTOR,
+      requires_review: true,
+    })
+    await service.submitWorkitem({ id: a.id, output_content: '交付了' })
+    const approved = await service.decideReview({
+      workitem_id: a.id,
+      decision: 'approve',
+      notify_session: false,
+    })
+    expect(approved.state).toBe('done')
+    expect(seen).toEqual([false])
+
+    const b = await service.createWorkitem({
+      project_id: 'prod-1-1',
+      title: '通知参数非法',
+      input_content: '内容',
+      to: WEB_ACTOR,
+      requires_review: true,
+    })
+    await service.submitWorkitem({ id: b.id, output_content: '交付了' })
+    await expect(
+      service.decideReview({
+        workitem_id: b.id,
+        decision: 'approve',
+        notify_session: 'yes' as unknown as boolean,
+      }),
+    ).rejects.toMatchObject({ code: 'dev-company/invalid_argument' })
+  })
+
   it('文件三方法：uploadFile / listFiles / readFile', async () => {
     seedProduct()
     seedProject()

@@ -1,6 +1,6 @@
 {
   "name": "@casper-mars/dsh-dev-company",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "type": "module",
   "description": "研发公司角色包（dsh）：CTO / PM / Dev / UI/UX 合一插件，7 个 agent preset、48 个角色 Skill + 1 个共享工作交接 Skill",
   "keywords": [

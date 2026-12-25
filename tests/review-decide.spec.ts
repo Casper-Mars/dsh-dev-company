@@ -165,6 +165,49 @@ describe('① 通过 / 打回写 gate_decisions', () => {
     expect(wakes).toEqual([{ hook: 'onReviewApproved', workitem_id: item.id }])
   })
 
+  it('通过 notify_session=false：钩子收到 notify=false，工单照常落 done；缺省为 notify=true', async () => {
+    const seen: Array<{ id: string; notify: boolean }> = []
+    const custom = makeDecider({
+      onReviewApproved: (workitemId, options) => {
+        seen.push({ id: workitemId, notify: options.notify })
+      },
+    })
+    const first = await createInReview()
+    const approved = await custom.decide({
+      workitem_id: first.id,
+      decision: 'approve',
+      decided_by: 'human:web',
+      notify_session: false,
+    })
+    expect(approved.workitem.state).toBe('done')
+    expect(seen).toEqual([{ id: first.id, notify: false }])
+
+    const second = await createInReview()
+    await custom.decide({
+      workitem_id: second.id,
+      decision: 'approve',
+      decided_by: 'human:web',
+    })
+    expect(seen).toEqual([
+      { id: first.id, notify: false },
+      { id: second.id, notify: true },
+    ])
+  })
+
+  it('notify_session 非布尔值被拒（invalid_argument / field=notify_session），库不动、不唤醒', async () => {
+    const item = await createInReview()
+    await expect(
+      decider.decide({
+        workitem_id: item.id,
+        decision: 'approve',
+        decided_by: 'human:web',
+        notify_session: 'yes' as unknown as boolean,
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_argument', field: 'notify_session' })
+    expect(runtime.workitem_get({ id: item.id }).state).toBe('in_review')
+    expect(wakes).toEqual([])
+  })
+
   it('打回：工单回 queued 带 reason，写一条 gate_decisions（reason 去首尾空白），唤醒 onReviewRejected', async () => {
     const item = await createInReview()
     clockMs += 7_000

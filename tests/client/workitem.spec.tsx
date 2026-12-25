@@ -80,17 +80,41 @@ describe('WorkItem 详情页', () => {
     expect(screen.getByTestId('deps-none').textContent).toBe('无依赖')
   })
 
-  it('in_review + requires_review：通过 → decideReview(approve) → 刷新成 done', async () => {
+  it('in_review + requires_review：通过先弹确认框（默认不通知 session），确认后 decideReview(approve) → 刷新成 done', async () => {
     const api = new FakeApi()
     api.workitems.push(makeWorkitem({ id: 'w1', state: 'in_review', requires_review: true, to: 'dev' }))
     renderPanel(api, '#/projects/prod-1-1/workitems/w1')
     await flush()
     await click(screen.getByTestId('approve-button'))
-    expect(api.callsOf('reviews.decide')[0]?.args).toEqual({ workitem_id: 'w1', decision: 'approve' })
+    // 弹窗打开但还没决定
+    expect(screen.getByTestId('modal')).toBeTruthy()
+    expect(api.callsOf('reviews.decide')).toHaveLength(0)
+    expect((screen.getByTestId('notify-session-checkbox') as HTMLInputElement).checked).toBe(false)
+    await click(screen.getByTestId('confirm-approve-button'))
+    expect(api.callsOf('reviews.decide')[0]?.args).toEqual({
+      workitem_id: 'w1',
+      decision: 'approve',
+      notify_session: false,
+    })
     const args = api.callsOf('reviews.decide')[0]?.args as Record<string, unknown>
     expect(args).not.toHaveProperty('decided_by')
     expect(screen.getByTestId('state-badge-done').textContent).toContain('done')
     expect(screen.queryByTestId('approve-button')).toBeNull()
+  })
+
+  it('通过确认框勾选通知 session → decideReview(approve, notify_session=true)', async () => {
+    const api = new FakeApi()
+    api.workitems.push(makeWorkitem({ id: 'w1', state: 'in_review', requires_review: true, to: 'dev' }))
+    renderPanel(api, '#/projects/prod-1-1/workitems/w1')
+    await flush()
+    await click(screen.getByTestId('approve-button'))
+    await toggle(screen.getByTestId('notify-session-checkbox'), true)
+    await click(screen.getByTestId('confirm-approve-button'))
+    expect(api.callsOf('reviews.decide')[0]?.args).toEqual({
+      workitem_id: 'w1',
+      decision: 'approve',
+      notify_session: true,
+    })
   })
 
   it('驳回：reason 必填（本地拦），填了才发 decideReview(reject) → 状态回 queued 且显示 reason', async () => {

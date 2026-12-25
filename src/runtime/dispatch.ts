@@ -228,8 +228,11 @@ export interface SessionDispatcher {
   onDependencyResolved(workitemId?: string): Promise<DispatchPass>
   /** 触发 3：审核驳回（in_review → queued）。按该工单所属项目扫候选。 */
   onReviewRejected(workitemId: string): Promise<DispatchPass>
-  /** 触发 4：审核通过（in_review → done）。通知处理该工单的 agent，再按项目扫候选解锁依赖。 */
-  onReviewApproved(workitemId: string): Promise<DispatchPass>
+  /**
+   * 触发 4：审核通过（in_review → done）。`notify=false` 时不通知处理该工单的 agent 会话，
+   * 但仍按项目扫候选解锁依赖（缺省 true，与旧行为一致）。
+   */
+  onReviewApproved(workitemId: string, notify?: boolean): Promise<DispatchPass>
   /** 触发 5：Host 启动——`recoverOnStartup` 回收上一进程遗留的 working，再全量扫 queued。 */
   onHostStartup(): Promise<DispatchPass>
   /** 触发 6：定时 tick——续租 → 过期回收（失败重试）→ 全量扫 queued。 */
@@ -603,12 +606,14 @@ export function createSessionDispatcher(deps: SessionDispatcherDeps): SessionDis
     onReviewRejected(workitemId: string): Promise<DispatchPass> {
       return enqueuePass(() => passForWorkitem('review_rejected', workitemId))
     },
-    onReviewApproved(workitemId: string): Promise<DispatchPass> {
+    onReviewApproved(workitemId: string, notify = true): Promise<DispatchPass> {
       return enqueuePass(async () => {
         const scope = scopeOfWorkitem(workitemId, 'review_approved')
         if (scope === undefined) return emptyPass('review_approved')
-        const item = runtime.workitem_get({ id: workitemId })
-        await notifyReviewApproved(item)
+        if (notify) {
+          const item = runtime.workitem_get({ id: workitemId })
+          await notifyReviewApproved(item)
+        }
         return runPass('review_approved', scope, () => Promise.resolve(NO_RECLAIM))
       })
     },

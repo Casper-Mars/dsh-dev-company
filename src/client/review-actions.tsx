@@ -14,12 +14,14 @@
 import React, { useState } from 'react'
 import type { WorkItem } from './api.js'
 import { errorMessage } from './api.js'
-import { Field, styles } from './components.js'
+import { Field, Modal, styles } from './components.js'
 
 /** 一组 testid / aria-label（同一套表单在三处的钩子）。 */
 export interface ReviewActionTestIds {
   form: string
   approve: string
+  confirmApprove: string
+  notifySession: string
   reject: string
   confirmReject: string
   reason: string
@@ -30,6 +32,8 @@ export interface ReviewActionTestIds {
 export const DETAIL_REVIEW_TEST_IDS: ReviewActionTestIds = {
   form: 'review-actions',
   approve: 'approve-button',
+  confirmApprove: 'confirm-approve-button',
+  notifySession: 'notify-session-checkbox',
   reject: 'reject-button',
   confirmReject: 'confirm-reject-button',
   reason: 'reject-reason',
@@ -41,6 +45,8 @@ export function reviewTestIds(prefix: string, workitemId: string): ReviewActionT
   return {
     form: prefix + 'review-' + workitemId,
     approve: prefix + 'approve-' + workitemId,
+    confirmApprove: prefix + 'confirm-approve-' + workitemId,
+    notifySession: prefix + 'notify-session-' + workitemId,
     reject: prefix + 'reject-' + workitemId,
     confirmReject: prefix + 'confirm-reject-' + workitemId,
     reason: prefix + 'reject-reason-' + workitemId,
@@ -57,13 +63,22 @@ export function ApproveRejectForm({
   testIds = DETAIL_REVIEW_TEST_IDS,
   align = 'flex-start',
 }: {
-  api: { decideReview(input: { workitem_id: string; decision: 'approve' | 'reject'; reason?: string }): Promise<WorkItem> }
+  api: {
+    decideReview(input: {
+      workitem_id: string
+      decision: 'approve' | 'reject'
+      reason?: string
+      notify_session?: boolean
+    }): Promise<WorkItem>
+  }
   workitem: Pick<WorkItem, 'id'>
   onDone: () => void
   onError?: (message: string | null) => void
   testIds?: ReviewActionTestIds
   align?: 'flex-start' | 'flex-end'
 }): JSX.Element {
+  const [showApprove, setShowApprove] = useState(false)
+  const [notifySession, setNotifySession] = useState(false)
   const [showReject, setShowReject] = useState(false)
   const [reason, setReason] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -81,10 +96,13 @@ export function ApproveRejectForm({
       await api.decideReview({
         workitem_id: workitem.id,
         decision,
-        ...(decision === 'reject' ? { reason: reason.trim() } : {}),
+        ...(decision === 'reject'
+          ? { reason: reason.trim() }
+          : { notify_session: notifySession }),
       })
       setReason('')
       setShowReject(false)
+      setShowApprove(false)
       onDone()
     } catch (caught) {
       const message = '审核失败：' + errorMessage(caught)
@@ -111,7 +129,8 @@ export function ApproveRejectForm({
           data-testid={testIds.approve}
           disabled={busy}
           onClick={() => {
-            void decide('approve')
+            setError(null)
+            setShowApprove(true)
           }}
         >
           通过
@@ -156,6 +175,51 @@ export function ApproveRejectForm({
             </button>
           </div>
         </div>
+      ) : null}
+      {showApprove ? (
+        <Modal
+          title="确认通过工单"
+          onClose={() => {
+            if (!busy) setShowApprove(false)
+          }}
+          footer={
+            <>
+              <button
+                type="button"
+                style={styles.buttonPrimary}
+                data-testid={testIds.confirmApprove}
+                disabled={busy}
+                onClick={() => {
+                  void decide('approve')
+                }}
+              >
+                确认
+              </button>
+              <button
+                type="button"
+                style={styles.button}
+                disabled={busy}
+                onClick={() => setShowApprove(false)}
+              >
+                取消
+              </button>
+            </>
+          }
+        >
+          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}>
+            <input
+              type="checkbox"
+              aria-label={testIds.notifySession}
+              data-testid={testIds.notifySession}
+              checked={notifySession}
+              onChange={(event) => setNotifySession(event.target.checked)}
+            />
+            通知对应的 session
+          </label>
+          <div style={{ ...styles.muted, fontSize: '12px' }}>
+            默认不通知。勾选后通过时会把通知发回处理该工单的 agent 会话；不勾选只落库并解锁依赖。
+          </div>
+        </Modal>
       ) : null}
       {error === null ? null : (
         <div role="alert" data-testid={testIds.error} style={{ color: '#b91c1c', fontSize: '12px' }}>
