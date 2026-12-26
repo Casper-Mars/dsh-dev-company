@@ -5,7 +5,9 @@ description: 按风险抽样核对 UI 实现与设计契约：默认抽 3 点（
 
 # UI 一致性审查（抽样取证）
 
-审查对象是「实现 vs 设计契约」，不是审美偏好。结论必须能指到文件行或截图。
+审查对象是「实现 vs 设计契约」，不是审美偏好。结论必须能指到文本契约、文件行或必要的截图证据。
+
+文本契约优先读 `uiux-description-protocol` 所约定的屏、组件、状态、流程与交接记录；截图不能补充未定义的需求。
 
 **复核深度按风险抽样，不按设计资产规模平移。** `design/refs` 有多少张是设计侧的事，
 不等于每个开发任务都要逐屏逐态比对一遍。
@@ -13,8 +15,14 @@ description: 按风险抽样核对 UI 实现与设计契约：默认抽 3 点（
 ## 输入
 
 - `design_ref`（设计 commit）
-- `design/screens/*.md`（屏规格与状态矩阵 —— **以项目自己的为准**，不预设数量）
-- `design/refs/*.png`（数量由项目自定，可能是 20 张、240 张，也可能 0 张）
+- `design/contract/design-context.yaml`（来源、范围和真相优先级）
+- `design/contract/screens/*.yaml`（屏规格与图层锚点）
+- `design/contract/components/*.yaml`（组件契约）
+- `design/contract/states/*.yaml`（状态矩阵）
+- `design/contract/flows/*.yaml`（交互流程）
+- `design/contract/implementation-handoff.yaml`（覆盖范围与验收口径）
+- `design/refs/*.png`（可选且只能作为节点、状态、视口已绑定的视觉证据）
+
 - 实现代码与运行环境
 
 判定规则：
@@ -36,8 +44,8 @@ description: 按风险抽样核对 UI 实现与设计契约：默认抽 3 点（
 
 ### 2. 取证
 
-按 `dev-ui-verify` 的 L0/L1 流程执行：`browser_viewport` 切视口 → `browser_navigate` +
-`browser_screenshot` → `read_image` 看图。**不要为了取证重建截图器。**
+先按 `design/contract/` 逐项核对文本契约，再按 `dev-ui-verify` 取必要的运行时证据：切视口、导航、截图或观察记录。
+截图必须对应已声明的节点、状态和视口；没有截图不影响能由文本判定的字段。**不要为了取证重建截图器。**
 
 ### 3. 过清单
 

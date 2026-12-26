@@ -1,5 +1,5 @@
 /**
- * 四个领域数据与全部 48 个 Skill 的完整性。
+ * 四个领域数据与全部 49 个 Skill 的完整性。
  */
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -22,12 +22,12 @@ const DOMAINS = {
 } as const
 
 describe('领域 Skill 清单', () => {
-  it('数量：cto 12 / pm 10 / dev 19 / uiux 7，合计 48', () => {
+  it('数量：cto 12 / pm 10 / dev 19 / uiux 8，合计 49', () => {
     expect(CTO_DOMAIN.skills).toHaveLength(12)
     expect(PM_DOMAIN.skills).toHaveLength(10)
     expect(DEV_DOMAIN.skills).toHaveLength(19)
-    expect(UIUX_DOMAIN.skills).toHaveLength(7)
-    expect(Object.values(DOMAINS).reduce((sum, domain) => sum + domain.skills.length, 0)).toBe(48)
+    expect(UIUX_DOMAIN.skills).toHaveLength(8)
+    expect(Object.values(DOMAINS).reduce((sum, domain) => sum + domain.skills.length, 0)).toBe(49)
   })
 
   it('各角色清单与 verify-install 的 ROLE_SKILLS 逐项一致', () => {
@@ -36,7 +36,7 @@ describe('领域 Skill 清单', () => {
     }
   })
 
-  it('全包 48 个 Skill 名不重复', () => {
+  it('全包 49 个 Skill 名不重复', () => {
     const all = Object.values(DOMAINS).flatMap((domain) => domain.skills.map((skill) => skill.name))
     expect(new Set(all).size).toBe(all.length)
   })

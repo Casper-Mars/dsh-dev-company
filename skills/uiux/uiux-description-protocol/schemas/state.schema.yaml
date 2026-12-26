@@ -1,0 +1,7 @@
+type: object
+required: [states]
+fields:
+  states:
+    item_required: [screen, state, trigger, visible, disabled, copy, exit]
+  visual_evidence:
+    item_required: [screen, state, viewport, figma_node_id, purpose]

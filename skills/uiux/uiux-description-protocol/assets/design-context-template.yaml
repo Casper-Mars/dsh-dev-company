@@ -1,0 +1,28 @@
+design_ref:
+  git_commit: "<git commit sha>"
+  figma_file_key: "<figma file key>"
+  figma_file_name: "<figma file name>"
+  source_revision: "<figma revision or branch>"
+  synced_at: "<iso 8601 timestamp>"
+
+scope:
+  screens:
+    - "screen.<feature>.<viewport>"
+  components:
+    - "component.<name>"
+  viewports:
+    - "mobile"
+
+authority:
+  structure: contract
+  layout: contract
+  behavior: contract
+  tokens: contract
+  screenshot: evidence_only
+
+source_of_truth:
+  structure: "design/contract/"
+  layout: "screen layout intent plus source layout diagnostics"
+  behavior: "state and flow YAML"
+  tokens: "Figma variables normalized to semantic tokens"
+  visual: "refs are optional evidence only"

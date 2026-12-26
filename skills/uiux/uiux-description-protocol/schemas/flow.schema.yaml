@@ -1,0 +1,8 @@
+type: object
+required: [id, entry, steps, branches, exit]
+id_pattern: "^flow\\.[a-z0-9-]+$"
+fields:
+  entry:
+    required: [screen, element]
+  steps:
+    item_required: [id, event, source_node, action, target]

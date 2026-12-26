@@ -1,0 +1,11 @@
+type: object
+required: [design_ref, scope, authority, source_of_truth]
+fields:
+  design_ref:
+    required: [git_commit]
+  scope:
+    required: [screens, components, viewports]
+  authority:
+    required: [structure, layout, behavior, tokens, screenshot]
+  source_of_truth:
+    required: [structure, layout, behavior, tokens, visual]

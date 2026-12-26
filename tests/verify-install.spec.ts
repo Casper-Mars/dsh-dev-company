@@ -17,20 +17,20 @@ import {
 const SKILLS_ROOT = fileURLToPath(new URL('../skills', import.meta.url))
 
 describe('verify-install', () => {
-  it('清单计数：48 个 Skill + 13 assets + 32 references = 93 项', () => {
-    expect(EXPECTED_SKILLS).toHaveLength(48)
-    expect(EXPECTED_ASSETS).toHaveLength(13)
+  it('清单计数：49 个 Skill + 24 assets + 32 references = 105 项', () => {
+    expect(EXPECTED_SKILLS).toHaveLength(49)
+    expect(EXPECTED_ASSETS).toHaveLength(24)
     expect(EXPECTED_REFERENCES).toHaveLength(32)
-    expect(EXPECTED_FILES).toHaveLength(45)
-    expect(EXPECTED_CHECK_COUNT).toBe(93)
-    expect(Object.values(ROLE_SKILLS).flat()).toHaveLength(48)
+    expect(EXPECTED_FILES).toHaveLength(56)
+    expect(EXPECTED_CHECK_COUNT).toBe(105)
+    expect(Object.values(ROLE_SKILLS).flat()).toHaveLength(49)
   })
 
-  it('包内资产全部通过（93/93）', () => {
+  it('包内资产全部通过（105/105）', () => {
     const result = verifyInstall({ skillsRoot: SKILLS_ROOT })
     const failed = result.checks.filter((item: { ok: boolean }) => !item.ok)
     expect(failed).toEqual([])
-    expect(result.passed).toBe(93)
+    expect(result.passed).toBe(105)
     expect(result.failed).toBe(0)
     expect(exitCode(result)).toBe(0)
   })

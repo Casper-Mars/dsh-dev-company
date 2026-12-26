@@ -79,7 +79,7 @@ description: Leader 派发契约：11 字段上下文卡片（含行为清单与
 9. 交付形态与环境（≤2 行）：`delivery_mode: commit|workspace`；容器名；其余按 `dev-environment` 执行
     （不得自行 `docker run` / `devcontainer up`；自建私有环境按该 skill §8 记账并登记 `name=… id=… 已回收|待回收`）
 10. UI 设计引用（UI 任务必填）：`design_ref=<commit sha>`；非 UI 任务写「无」。
-    必须能对应到 `design/screens/*.md` 与 `design/refs/` 下的截图。
+    必须能对应到 `design/contract/` 下的文本契约；截图仅作为已绑定节点、状态和视口的补充证据。
 11. 必须覆盖的状态（UI 任务必填）：按屏列出，如 `<screen>: default / empty / loading / error`；
     列表页加 `long-list`；非 UI 任务写「无」。
 ```
@@ -268,7 +268,7 @@ DISPATCH=面:src,skills｜省略:结构评审｜替代:pnpm test:exit0+tests/dis
 - 禁止在卡片内写按栈命令正文（栈 skill 里那套做法，如 `pnpm install …` / `go test ./...`）：
   边界：卡片里的门禁以**仓库既有命令表**指代（例如「按仓库 `AGENTS.md` 第 2 节命令表跑四道门」），
   AC 里仍写**预期退出码与关键输出**；卡片因此不含命令正文，不会变成按栈命令的第二份正文。
-- 禁止要求「每条 AC 一条脚本 / 一个断言」——那是在逼子 agent 先造测量装置。
+- 禁止要求「每条 AC 一条脚本」——那是在逼子 agent 先造测量装置。
 - 禁止在卡片里点名验证手段（指定某个截图脚本、要求把断言/截图脚本写进仓库）。
 - 禁止在工具参数里内联长脚本（heredoc / `node -e` / 多行 JSON > 20 行）；先 `write` 落文件再执行。
 - 禁止完成回报贴日志 / diff 全文 / 截图清单；只给关键数值与链接。
@@ -321,7 +321,7 @@ DISPATCH=面:src,skills｜省略:结构评审｜替代:pnpm test:exit0+tests/dis
 | 超时 / 无产出 | 查 `git status` / `git diff`：有产物进评审 / 验收，无产物缩范围重派 |
 | 越界改动 | 打回并要求回退越界部分，保留有效改动 |
 
-## 检查清单
+## 棘查清单
 
 ### 派发前
 
@@ -340,7 +340,7 @@ DISPATCH=面:src,skills｜省略:结构评审｜替代:pnpm test:exit0+tests/dis
 - [ ] 第 5 项写死了任务分支名、worktree 路径、基线 hash 三样；项目分支只读引用
 - [ ] 约束写明授权边界：可 push 任务分支 / 可开任务 PR（base=项目分支）；禁止 push 项目分支与默认分支、禁止合并、禁止改他人 worktree
 - [ ] 交付格式写明项目分支 + 任务 commit + **任务 PR 链接** + 命令退出码 + 未覆盖项
-- [ ] 第 9 项 `delivery_mode` 已确认（`workspace` 时写明 Tester 的取物方式）
+- [ ] 第 9项 `delivery_mode` 已确认（`workspace` 时写明 Tester 的取物方式）
 - [ ] `agent_preset` 与任务类型匹配，`cwd` 指向 worktree
 - [ ] 只装了一个可独立验收的任务
 

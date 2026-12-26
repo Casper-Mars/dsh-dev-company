@@ -16,12 +16,12 @@
   - 漏 `compat-probe.mjs`：测试断言探针侧清单与随包自检侧清单逐项相等，且当前为 47 项——两份有一份漏改就红。
   - 漏 `src/roles/dev/skills.ts`：那个 preset 面上看不见这条 Skill，或取名字时抛错。
   - 漏 README 与知识库家族页：没有机检兜底，只能靠人看，是最容易漂的两处。
-- 随包辅助文件（assets / references）不靠手写清单守：`tests/skill-references.spec.ts` 从 SKILL.md 正文反推——正文点到的文件必须存在，目录里的辅助 md 也必须被正文点到（防断链与孤立文件）。`pnpm verify:install` 的手写清单仍守着 48 份 SKILL.md + 45 个文件的底线，两者互补。
+- 随包辅助文件（assets / references）不靠手写清单守：`tests/skill-references.spec.ts` 从 SKILL.md 正文反推——正文点到的文件必须存在，目录里的辅助 md 也必须被正文点到（防断链与孤立文件）。`pnpm verify:install` 的手写清单仍守着 49 份 SKILL.md + 50 个文件的底线，两者互补。
 - 边界：新增 Skill 还要过 frontmatter 两条硬要求（见 `modules/skill-loader`），且 Skill 是只读文档、不写可执行入口。别为了对齐数量去改测试的期望值——数量断言是规则 1 的机检落点，改它等于把规则删了。
 
 ## 锚点
 
-- `scripts/verify-install.mjs#ROLE_SKILLS` — 48 条 Skill 的角色分组清单（随包自检的判据）
+- `scripts/verify-install.mjs#ROLE_SKILLS` — 49 条 Skill 的角色分组清单（随包自检的判据）
 - `scripts/compat-probe.mjs#ROLE_SKILLS` — 探针侧同名清单，两份必须逐项相等
 - `scripts/verify-install.mjs#EXPECTED_CHECK_COUNT` — 检查项总数随 Skill 数联动的算法
 - `scripts/verify-install.mjs#EXPECTED_SKILLS` — 展平等比的期望清单（`role/skill` 形态）

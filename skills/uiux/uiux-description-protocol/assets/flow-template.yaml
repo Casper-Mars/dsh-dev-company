@@ -1,0 +1,36 @@
+id: "flow.<name>"
+entry:
+  screen: "screen.<feature>.<viewport>"
+  element: "element.<screen>.<trigger>"
+
+steps:
+  - id: "step.<name>.trigger"
+    event: "click|tap|submit|change"
+    source_node: "<figma node id>"
+    preconditions:
+      - "<precondition>"
+    action: "<observable action>"
+    target:
+      screen: "screen.<next>.<viewport>"
+      state: "default"
+    transition:
+      type: "push|replace|modal|none"
+      duration_ms: 240
+      easing: "ease-out"
+
+  - id: "step.<name>.wait"
+    screen: "screen.<next>.<viewport>"
+    loading_state: "loading"
+    success_state: "default"
+    failure_state: "error"
+
+branches:
+  - id: "branch.<name>.success"
+    condition: "<success condition>"
+    target: "screen.<success>.<viewport>"
+  - id: "branch.<name>.failure"
+    condition: "<failure condition>"
+    target: "screen.<failure>.<viewport>"
+
+exit:
+  - "<back|close|submit|navigate>"

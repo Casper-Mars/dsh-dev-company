@@ -1,0 +1,59 @@
+states:
+  - screen: "screen.<feature>.<viewport>"
+    state: "default"
+    trigger: "<entry condition>"
+    visible:
+      - "region.<screen>.<name>"
+    disabled: []
+    copy:
+      title: "<real text>"
+      action: "<real text>"
+    exit:
+      success: "<success state or screen>"
+      failure: "<failure state or screen>"
+
+  - screen: "screen.<feature>.<viewport>"
+    state: "loading"
+    trigger: "<request starts>"
+    visible:
+      - "region.<screen>.skeleton"
+    disabled:
+      - "element.<screen>.<action>"
+    copy:
+      title: "<loading text>"
+      action: "<disabled action or cancel>"
+    exit:
+      success: "default"
+      failure: "error"
+
+  - screen: "screen.<feature>.<viewport>"
+    state: "empty"
+    trigger: "<request succeeds with no data>"
+    visible:
+      - "region.<screen>.empty"
+    disabled: []
+    copy:
+      title: "<empty title>"
+      action: "<empty action>"
+    exit:
+      action: "<next screen or state>"
+
+  - screen: "screen.<feature>.<viewport>"
+    state: "error"
+    trigger: "<request fails with no usable cache>"
+    visible:
+      - "region.<screen>.error"
+    disabled: []
+    copy:
+      title: "<error title>"
+      action: "<retry action>"
+    exit:
+      retry: "loading"
+      cancel: "<previous screen or state>"
+
+visual_evidence:
+  - screen: "screen.<feature>.<viewport>"
+    state: "default"
+    viewport: "390x844"
+    figma_node_id: "<node id>"
+    purpose: "<visual ambiguity or runtime evidence>"

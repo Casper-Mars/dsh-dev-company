@@ -23,7 +23,7 @@
 
 ### uiux-design-system
 
-- 干什么：搭建设计系统：语义 token（颜色 / 间距 / 圆角 / 阴影 / 字体）、组件契约与变体、状态矩阵，以及交付契约（design_ref 与 design/ 六项齐不齐）。
+- 干什么：搭建设计系统：语义 token（颜色 / 间距 / 圆角 / 阴影 / 字体）、组件契约与变体、状态矩阵，以及交付契约（design_ref 与 design/ 六项齐不齐）
 - 什么时候读：风格已定，需要产出 tokens、组件契约、状态矩阵，为某个页面 / 组件补规范，或要确认交付物是否齐全时。
 - 边界：先有语义再有数值；不产出效果图（那是 uiux-prototype）；拆任务、派发与实现验收不由本角色做。
 
@@ -45,6 +45,12 @@
 - 什么时候读：设计稿自检、他人评审、合并前把关，或验收 dev 实现与设计是否一致时。
 - 边界：出修改清单不直接改稿，不替代功能验收与代码评审。
 
+### uiux-description-protocol
+
+- 干什么：建立文本优先的屏、组件、状态、流程与交接描述协议，让开发和验收不依赖猜图。
+- 什么时候读：开始形成可实现的 UI 契约、需要跨角色交接或验收口径时。
+- 边界：截图只补充文本无法消除的歧义，不替代结构化契约与验收字段。
+
 ## 锚点
 
 - `skills/uiux/uiux-discovery/SKILL.md` — uiux-discovery 的正文来源（主锚点）
@@ -54,5 +60,6 @@
 - `skills/uiux/uiux-prototype/SKILL.md` — uiux-prototype 的正文来源
 - `skills/uiux/uiux-frontend-design/SKILL.md` — uiux-frontend-design 的正文来源
 - `skills/uiux/uiux-design-review/SKILL.md` — uiux-design-review 的正文来源
-- `src/roles/uiux/domain.ts#UIUX_DOMAIN` — 7 条 Skill 的元数据清单
+- `skills/uiux/uiux-description-protocol/SKILL.md` — 文本优先描述协议（主锚点）
+- `src/roles/uiux/domain.ts#UIUX_DOMAIN` — 8 条 Skill 的元数据清单
 - `tests/domain.spec.ts` — 数量 12 / 10 / 19 / 7 与清单一致的机检

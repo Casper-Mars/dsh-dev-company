@@ -1,0 +1,14 @@
+type: object
+required: [id, name, source, purpose, viewport, regions, states]
+id_pattern: "^screen\\.[a-z0-9-]+\\.[a-z0-9-]+$"
+fields:
+  source:
+    required: [figma_node_id]
+  purpose:
+    required: [user, goal, success]
+  viewport:
+    required: [breakpoint, width, height]
+  regions:
+    item_required: [id, source_node, role, order, layout]
+  unresolved:
+    required_when: ambiguous

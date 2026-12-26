@@ -1,7 +1,7 @@
 /**
  * 随包资源的引用完整性（补 `pnpm verify:install` 的覆盖空白）。
  *
- * verify:install 只核对一张手写清单（48 份 SKILL.md + 45 个文件），其余 70 多份 assets /
+ * verify:install 只核对一张手写清单（49 份 SKILL.md + 50 个文件），其余 70 多份 assets /
  * references 删了也不会红。这里从正文反推：SKILL.md 里点到的 `assets/x.md` 与
  * `references/x.md` 必须存在；反过来目录里的辅助 md 也必须被正文点到（防孤立文件）。
  *
@@ -52,9 +52,9 @@ function auxFilesOf(dir: string): string[] {
 }
 
 describe('随包资源的引用完整性', () => {
-  it('扫描面非空：48 条 Skill、有引用、有辅助文件', () => {
+  it('扫描面非空：49 条 Skill、有引用、有辅助文件', () => {
     const dirs = skillDirs()
-    expect(dirs.length).toBe(48)
+    expect(dirs.length).toBe(49)
     const refs = dirs.reduce((sum, d) => sum + referencesOf(d.dir).size, 0)
     const aux = dirs.reduce((sum, d) => sum + auxFilesOf(d.dir).length, 0)
     expect(refs, '一条引用都没扫到，正则会静默失效').toBeGreaterThan(50)

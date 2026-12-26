@@ -1,0 +1,38 @@
+design_ref:
+  git_commit: "<git commit sha>"
+  figma_file_key: "<figma file key>"
+  source_revision: "<figma revision>"
+
+coverage:
+  screens:
+    - "screen.<feature>.<viewport>"
+  components:
+    - "component.<name>"
+  states:
+    - "default"
+    - "loading"
+    - "empty"
+    - "error"
+  viewports:
+    - "mobile"
+  excluded:
+    - "<explicit exclusion>"
+
+acceptance:
+  - id: "acceptance.<feature>.1"
+    contract: "screen.<feature>.<viewport>"
+    rule: "<observable, text-checkable rule>"
+    evidence: "text|dom|browser"
+
+visual_evidence:
+  - screen: "screen.<feature>.<viewport>"
+    state: "default"
+    viewport: "390x844"
+    path: ".shots/<screen>__390x844__default.png"
+    purpose: "<why a screenshot is needed>"
+
+unresolved:
+  - id: "unresolved.<name>"
+    owner: "uiux"
+    status: "open"
+    reason: "<missing or ambiguous requirement>"
